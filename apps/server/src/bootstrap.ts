@@ -5,6 +5,13 @@ import { createApp } from './app.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { connectDb as defaultConnectDb, disconnectDb as defaultDisconnectDb } from './db.js';
 import { createLogger } from './lib/logger.js';
+import { createTokenService } from './modules/auth/tokens.js';
+import { createConversationService } from './modules/conversations/conversation.service.js';
+import { createMessageService } from './modules/messages/message.service.js';
+import { createSocketEmitter } from './realtime/emitter.js';
+import { closeIO, createIO } from './realtime/io.js';
+import { createPresenceService } from './realtime/presence.js';
+import type { AppServer, RealtimeEmitter } from './realtime/types.js';
 import {
   createRedisClient as defaultCreateRedisClient,
   disconnectRedis as defaultDisconnectRedis,
@@ -81,6 +88,8 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
 
   let mongoUrl: string;
   let redis: Redis;
+  let pubClient: Redis | undefined;
+  let subClient: Redis | undefined;
   let stopInMemoryMongo: (() => Promise<void>) | null = null;
 
   if (config.USE_IN_MEMORY_DB) {
@@ -92,10 +101,20 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   } else {
     mongoUrl = config.MONGO_URL!;
     redis = createRedisClient(config.REDIS_URL!);
+    pubClient = redis.duplicate();
+    subClient = redis.duplicate();
+    pubClient.on('error', (err) => {
+      logger.error({ err }, 'Redis pub client error');
+    });
+    subClient.on('error', (err) => {
+      logger.error({ err }, 'Redis sub client error');
+    });
   }
 
   const cleanupResources = async () => {
     const results = await Promise.allSettled([
+      pubClient ? disconnectRedis(pubClient) : Promise.resolve(),
+      subClient ? disconnectRedis(subClient) : Promise.resolve(),
       disconnectRedis(redis),
       disconnectDb(),
       stopInMemoryMongo ? stopInMemoryMongo() : Promise.resolve(),
@@ -108,24 +127,76 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   };
 
   let httpServer: http.Server;
+  let io: AppServer | undefined;
   try {
     await connectDb(mongoUrl);
     logger.info('Connected to MongoDB');
 
+    const isProd = config.NODE_ENV === 'production';
+    const presence = createPresenceService(redis);
+    const messageService = createMessageService();
+    const tokenService = createTokenService({
+      accessSecret: config.JWT_ACCESS_SECRET,
+      refreshSecret: config.JWT_REFRESH_SECRET,
+      isProd,
+    });
+
+    let socketEmitter: RealtimeEmitter | null = null;
+    const emitter: RealtimeEmitter = {
+      toUser(userId, event, ...args) {
+        socketEmitter?.toUser(userId, event, ...args);
+      },
+      toConversation(conversationId, event, ...args) {
+        socketEmitter?.toConversation(conversationId, event, ...args);
+      },
+      async joinConversation(userIds, conversationId) {
+        await socketEmitter?.joinConversation(userIds, conversationId);
+      },
+      async leaveConversation(userId, conversationId) {
+        await socketEmitter?.leaveConversation(userId, conversationId);
+      },
+    };
+
+    const conversationService = createConversationService({
+      messageService,
+      emitter,
+      presence,
+    });
+
     const app = createApp({
       redis,
+      emitter,
+      presence,
+      conversationService,
+      messageService,
       webOrigin: config.WEB_ORIGIN,
       logger,
       jwtAccessSecret: config.JWT_ACCESS_SECRET,
       jwtRefreshSecret: config.JWT_REFRESH_SECRET,
-      isProd: config.NODE_ENV === 'production',
+      isProd,
     });
 
-    // Task 5 attaches Socket.IO to this httpServer.
     httpServer = http.createServer(app);
+    io = createIO(httpServer, {
+      redis,
+      tokenService,
+      presence,
+      conversationService,
+      pubClient,
+      subClient,
+      webOrigin: config.WEB_ORIGIN,
+      logger,
+    });
+    socketEmitter = createSocketEmitter(io);
+
     await listenHttpServer(httpServer, config.PORT);
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Relay server listening');
   } catch (err) {
+    if (io) {
+      await closeIO(io).catch((closeErr: unknown) => {
+        logger.error({ err: closeErr }, 'Error closing Socket.IO after startup failure');
+      });
+    }
     await cleanupResources();
     throw err;
   }
@@ -143,9 +214,13 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     forceTimer.unref();
 
     try {
-      await new Promise<void>((resolve, reject) => {
-        httpServer.close((err) => (err ? reject(err) : resolve()));
-      });
+      if (io) {
+        await closeIO(io);
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          httpServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
       await cleanupResources();
       logger.info('Shutdown complete');
       process.exit(0);

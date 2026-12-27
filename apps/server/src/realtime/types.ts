@@ -1,4 +1,28 @@
-import type { ServerToClientEvents } from '@chat/shared';
+import type { ClientToServerEvents, ServerToClientEvents } from '@chat/shared';
+import type { Server, Socket } from 'socket.io';
+
+export interface SocketData {
+  userId: string;
+}
+
+export type AppServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>;
+
+export type AppSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>;
+
+export interface PresenceDisconnectResult {
+  wentOffline: boolean;
+  lastSeen: Date | null;
+}
 
 export interface RealtimeEmitter {
   toUser<E extends keyof ServerToClientEvents>(
@@ -18,6 +42,7 @@ export interface RealtimeEmitter {
 export interface PresenceService {
   connect(userId: string): Promise<boolean>;
   disconnect(userId: string): Promise<boolean>;
+  disconnectWithTimestamp?(userId: string): Promise<PresenceDisconnectResult>;
   isOnline(userIds: string[]): Promise<Record<string, boolean>>;
 }
 
@@ -37,6 +62,9 @@ export function createNoopPresence(): PresenceService {
     },
     async disconnect() {
       return false;
+    },
+    async disconnectWithTimestamp() {
+      return { wentOffline: false, lastSeen: null };
     },
     async isOnline(userIds: string[]) {
       return Object.fromEntries(userIds.map((id) => [id, false]));
