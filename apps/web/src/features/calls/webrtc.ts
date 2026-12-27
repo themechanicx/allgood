@@ -1,6 +1,6 @@
 'use client';
 
-import type { ActiveCallDTO, CallKind, IceServerDTO } from '@chat/shared';
+import type { ActiveCallDTO, CallCollabInput, CallKind, IceServerDTO } from '@chat/shared';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
@@ -446,7 +446,13 @@ class RelayCallManager {
     }
   }
 
-  sendCollab(kind: 'stroke' | 'clear' | 'note', payload: unknown): void {
+  sendCollab(kind: 'stroke', payload: StrokePayload): void;
+  sendCollab(kind: 'clear', payload: Record<string, unknown>): void;
+  sendCollab(kind: 'note', payload: NotePayload): void;
+  sendCollab(
+    kind: CallCollabInput['kind'],
+    payload: StrokePayload | Record<string, unknown> | NotePayload,
+  ): void {
     const call = useCallStore.getState().activeCall;
     if (!call) return;
 
@@ -465,7 +471,8 @@ class RelayCallManager {
       }
     }
     if (usedRelay || call.participants.length <= 1) {
-      getSocket().emit('call:collab', { callId: call.callId, kind, payload });
+      const msg = { callId: call.callId, kind, payload } as CallCollabInput;
+      getSocket().emit('call:collab', msg);
     }
   }
 
