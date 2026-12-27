@@ -18,7 +18,11 @@ import { Message } from '../src/modules/messages/message.model.js';
 import { createMessageService } from '../src/modules/messages/message.service.js';
 import { User } from '../src/modules/users/user.model.js';
 import { createSocketEmitter } from '../src/realtime/emitter.js';
-import { registerRealtimeHandlers } from '../src/realtime/handlers/index.js';
+import {
+  registerRealtimeHandlers,
+  registerTypingHandlers,
+  type TypingTimerEntry,
+} from '../src/realtime/handlers/index.js';
 import { closeIO, createIO } from '../src/realtime/io.js';
 import { createPresenceService } from '../src/realtime/presence.js';
 import type { AppServer, RealtimeEmitter } from '../src/realtime/types.js';
@@ -53,6 +57,10 @@ afterEach(async () => {
 interface CreateTestServerOptions {
   onMessage?: (conversationId: string, message: MessageDTO) => void | Promise<void>;
   typingTimeoutMs?: number;
+  registerHandlers?: Parameters<typeof createIO>[1]['registerHandlers'];
+  conversationServiceOverride?: (
+    base: ReturnType<typeof createConversationService>,
+  ) => ReturnType<typeof createConversationService>;
 }
 
 async function createTestServer(options: CreateTestServerOptions = {}): Promise<TestServerHarness> {
@@ -82,11 +90,14 @@ async function createTestServer(options: CreateTestServerOptions = {}): Promise<
     },
   };
 
-  const conversationService = createConversationService({
+  const baseConversationService = createConversationService({
     messageService,
     emitter: emitterProxy,
     presence,
   });
+  const conversationService = options.conversationServiceOverride
+    ? options.conversationServiceOverride(baseConversationService)
+    : baseConversationService;
 
   const io = createIO(httpServer, {
     redis,
@@ -94,12 +105,14 @@ async function createTestServer(options: CreateTestServerOptions = {}): Promise<
     presence,
     conversationService,
     webOrigin: WEB_ORIGIN,
-    registerHandlers: registerRealtimeHandlers({
-      redis,
-      messageService,
-      onMessage: options.onMessage,
-      typingTimeoutMs: options.typingTimeoutMs,
-    }),
+    registerHandlers:
+      options.registerHandlers ??
+      registerRealtimeHandlers({
+        redis,
+        messageService,
+        onMessage: options.onMessage,
+        typingTimeoutMs: options.typingTimeoutMs,
+      }),
   });
 
   emitterRef = createSocketEmitter(io);
@@ -806,5 +819,119 @@ describe('realtime messaging, receipts, and typing', () => {
       'rate-limited message broadcast',
     );
     expect(await Message.countDocuments({ conversationId: conv._id })).toBe(20);
+  });
+
+  it('bounds latestSeqByConv across non-member bursts and suppresses out-of-order typing events', async () => {
+    const timers = new Map<string, TypingTimerEntry>();
+    const seqMapsByUser = new Map<string, Map<string, number>>();
+    let assertCall = 0;
+    let totalAssertCalls = 0;
+    let markFirstEntered!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      markFirstEntered = resolve;
+    });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const harness = await createTestServer({
+      conversationServiceOverride: (base) => ({
+        ...base,
+        assertMember: async (conversationId, userId) => {
+          try {
+            const doc = await base.assertMember(conversationId, userId);
+            assertCall += 1;
+            if (assertCall === 1) {
+              markFirstEntered();
+              await firstGate;
+            }
+            return doc;
+          } finally {
+            totalAssertCalls += 1;
+          }
+        },
+      }),
+      registerHandlers: (socket, ctx) => {
+        const latestSeqByConv = new Map<string, number>();
+        seqMapsByUser.set(ctx.userId, latestSeqByConv);
+        registerTypingHandlers(socket, {
+          ...ctx,
+          typingTimeoutMs: 120,
+          timers,
+          latestSeqByConv,
+        });
+      },
+    });
+
+    try {
+      const [alice, bob] = await Promise.all([
+        createUser('alice@example.com', 'Alice'),
+        createUser('bob@example.com', 'Bob'),
+      ]);
+      const aliceId = alice._id.toString();
+      const bobId = bob._id.toString();
+      const conv = await createDirectConversation(alice._id, bob._id);
+      const convId = conv._id.toString();
+
+      const aliceSocket = harness.connectClient(aliceId);
+      const bobSocket = harness.connectClient(bobId);
+      await Promise.all([waitForConnect(aliceSocket), waitForConnect(bobSocket)]);
+
+      // Deterministically wait until both sockets finish joining conv:<convId>
+      for (let i = 0; i < 100; i += 1) {
+        const members = await harness.io.in(`conv:${convId}`).allSockets();
+        if (members.size === 2) break;
+        await delay(10);
+      }
+      expect((await harness.io.in(`conv:${convId}`).allSockets()).size).toBe(2);
+
+      const bobTyping: TypingEvent[] = [];
+      bobSocket.on('typing', (evt) => bobTyping.push(evt));
+
+      // Rapid out-of-order typing: wait until first (true) is trapped, then emit second (false)
+      const stopPromise = waitForEvent<TypingEvent>(bobSocket, 'typing');
+      aliceSocket.emit('typing', { conversationId: convId, isTyping: true });
+      await firstEntered;
+      aliceSocket.emit('typing', { conversationId: convId, isTyping: false });
+      expect(await stopPromise).toEqual({
+        conversationId: convId,
+        userId: aliceId,
+        isTyping: false,
+      });
+
+      // Release slow isTyping=true; it must be suppressed and leave no leaked timer or seq entry
+      releaseFirst();
+      await waitForNoEvent(
+        () => bobTyping.some((evt) => evt.isTyping),
+        100,
+        'stale out-of-order typing=true event',
+      );
+
+      const aliceSeqMap = seqMapsByUser.get(aliceId)!;
+      expect(aliceSeqMap.size).toBe(0);
+      expect(timers.size).toBe(0);
+
+      // Burst of random valid 24-hex non-member conversation IDs plus malformed IDs
+      const beforeBurst = totalAssertCalls;
+      for (let i = 0; i < 25; i += 1) {
+        aliceSocket.emit('typing', {
+          conversationId: new mongoose.Types.ObjectId().toString(),
+          isTyping: true,
+        });
+      }
+      aliceSocket.emit('typing', { conversationId: 'not-a-valid-id', isTyping: true });
+      for (let i = 0; i < 200 && totalAssertCalls < beforeBurst + 25; i += 1) {
+        await delay(10);
+      }
+      expect(totalAssertCalls).toBe(beforeBurst + 25);
+      await delay(50);
+
+      expect(aliceSeqMap.size).toBe(0);
+      expect(timers.size).toBe(0);
+      expect(bobTyping).toEqual([{ conversationId: convId, userId: aliceId, isTyping: false }]);
+    } finally {
+      releaseFirst();
+    }
   });
 });

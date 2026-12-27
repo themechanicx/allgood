@@ -18,6 +18,7 @@ export interface TypingHandlerContext extends SocketHandlerContext {
   logger?: Logger;
   typingTimeoutMs?: number;
   timers?: Map<string, TypingTimerEntry>;
+  latestSeqByConv?: Map<string, number>;
 }
 
 function tryNormalizeObjectId(value: string): string | null {
@@ -32,7 +33,8 @@ export function registerTypingHandlers(socket: AppSocket, ctx: TypingHandlerCont
   const { userId, io, conversationService, logger } = ctx;
   const typingTimeoutMs = ctx.typingTimeoutMs ?? DEFAULT_TYPING_TIMEOUT_MS;
   const timers = ctx.timers ?? new Map<string, TypingTimerEntry>();
-  const latestSeqByConv = new Map<string, number>();
+  const latestSeqByConv = ctx.latestSeqByConv ?? new Map<string, number>();
+  let nextSeq = 0;
   let disconnected = false;
 
   const emitTyping = (conversationId: string, isTyping: boolean): void => {
@@ -43,14 +45,16 @@ export function registerTypingHandlers(socket: AppSocket, ctx: TypingHandlerCont
 
   socket.on('typing', (payload) => {
     void (async () => {
+      let convId: string | null = null;
+      let seq = 0;
       try {
         const parsed = typingSchema.safeParse(payload);
         if (!parsed.success) return;
 
-        const convId = tryNormalizeObjectId(parsed.data.conversationId);
+        convId = tryNormalizeObjectId(parsed.data.conversationId);
         if (!convId) return;
 
-        const seq = (latestSeqByConv.get(convId) ?? 0) + 1;
+        seq = ++nextSeq;
         latestSeqByConv.set(convId, seq);
 
         try {
@@ -72,13 +76,14 @@ export function registerTypingHandlers(socket: AppSocket, ctx: TypingHandlerCont
 
         if (parsed.data.isTyping) {
           emitTyping(convId, true);
+          const resolvedConvId = convId;
           const timer = setTimeout(() => {
             const current = timers.get(key);
             if (current && current.timer === timer) {
               timers.delete(key);
-              io.to(conversationRoom(convId))
+              io.to(conversationRoom(resolvedConvId))
                 .except(userRoom(userId))
-                .emit('typing', { conversationId: convId, userId, isTyping: false });
+                .emit('typing', { conversationId: resolvedConvId, userId, isTyping: false });
             }
           }, typingTimeoutMs);
           timer.unref?.();
@@ -93,12 +98,17 @@ export function registerTypingHandlers(socket: AppSocket, ctx: TypingHandlerCont
         }
       } catch (err) {
         logger?.error({ err, userId, socketId: socket.id }, 'Failed to handle typing');
+      } finally {
+        if (convId !== null && latestSeqByConv.get(convId) === seq) {
+          latestSeqByConv.delete(convId);
+        }
       }
     })();
   });
 
   socket.on('disconnect', () => {
     disconnected = true;
+    latestSeqByConv.clear();
     for (const [key, entry] of Array.from(timers.entries())) {
       if (entry.socketId === socket.id) {
         clearTimeout(entry.timer);
