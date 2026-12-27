@@ -1,9 +1,10 @@
 import http from 'node:http';
 import type { Redis } from 'ioredis';
-import pino, { type Logger } from 'pino';
+import type { Logger } from 'pino';
 import { createApp } from './app.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { connectDb as defaultConnectDb, disconnectDb as defaultDisconnectDb } from './db.js';
+import { createLogger } from './lib/logger.js';
 import {
   createRedisClient as defaultCreateRedisClient,
   disconnectRedis as defaultDisconnectRedis,
@@ -70,7 +71,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   httpServer: http.Server;
   shutdown: (signal: string) => Promise<void>;
 }> {
-  const logger = deps.logger ?? pino({ level: 'info' });
+  const logger = deps.logger ?? createLogger({ level: 'info' });
   const config = deps.config ?? loadConfig();
   const connectDb = deps.connectDb ?? defaultConnectDb;
   const disconnectDb = deps.disconnectDb ?? defaultDisconnectDb;

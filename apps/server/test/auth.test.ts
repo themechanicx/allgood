@@ -1,11 +1,14 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { createLogger } from '../src/lib/logger.js';
 import { RefreshToken } from '../src/modules/auth/refreshToken.model.js';
 import { User } from '../src/modules/users/user.model.js';
-import { makeApp } from './setup.js';
+import { makeApp, TEST_JWT_ACCESS_SECRET, TEST_JWT_REFRESH_SECRET } from './setup.js';
 
 function getSetCookies(res: request.Response): string[] {
   const header = res.headers['set-cookie'];
@@ -304,5 +307,80 @@ describe('auth routes', () => {
         message: 'Too many requests',
       },
     });
+  });
+
+  it('redacts authorization, cookie, and set-cookie headers in logs even with a raw custom pino logger', async () => {
+    const { redis } = makeApp();
+    const rawLogLines: string[] = [];
+    const rawLogger = pino(
+      { level: 'info' },
+      {
+        write(chunk: string) {
+          rawLogLines.push(chunk);
+        },
+      },
+    );
+
+    const app = createApp({
+      redis,
+      logger: rawLogger,
+      jwtAccessSecret: TEST_JWT_ACCESS_SECRET,
+      jwtRefreshSecret: TEST_JWT_REFRESH_SECRET,
+      isProd: false,
+    });
+
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'redact@example.com',
+      password: 'password-1234',
+      name: 'Redact User',
+    });
+    expect(reg.status).toBe(201);
+    const accessToken = reg.body.accessToken as string;
+    const rtSetCookie = findRefreshSetCookie(reg)!;
+    const rtPair = extractCookiePair(rtSetCookie);
+    const rawRefresh = decodeURIComponent(extractCookieValue(rtSetCookie));
+
+    const me = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(me.status).toBe(200);
+
+    const ref = await request(app).post('/api/auth/refresh').set('Cookie', rtPair);
+    expect(ref.status).toBe(200);
+    const nextRefresh = decodeURIComponent(extractCookieValue(findRefreshSetCookie(ref)!));
+
+    const combinedRawLogs = rawLogLines.join('\n');
+    expect(combinedRawLogs).not.toContain(accessToken);
+    expect(combinedRawLogs).not.toContain(rawRefresh);
+    expect(combinedRawLogs).not.toContain(nextRefresh);
+
+    const parsed = rawLogLines.map(
+      (line) =>
+        JSON.parse(line) as {
+          req?: { headers?: Record<string, unknown> };
+          res?: { headers?: Record<string, unknown> };
+        },
+    );
+    expect(parsed.some((entry) => entry.req?.headers?.authorization === '[REDACTED]')).toBe(true);
+    expect(parsed.some((entry) => entry.req?.headers?.cookie === '[REDACTED]')).toBe(true);
+    expect(parsed.some((entry) => entry.res?.headers?.['set-cookie'] === '[REDACTED]')).toBe(true);
+
+    const sharedLogLines: string[] = [];
+    const sharedLogger = createLogger({
+      level: 'info',
+      destination: {
+        write(chunk: string) {
+          sharedLogLines.push(chunk);
+        },
+      },
+    });
+    sharedLogger.info({
+      req: { headers: { authorization: 'Bearer direct-secret', cookie: 'rt=direct-cookie' } },
+      res: { headers: { 'set-cookie': ['rt=direct-set-cookie'] } },
+    });
+    const combinedSharedLogs = sharedLogLines.join('\n');
+    expect(combinedSharedLogs).not.toContain('direct-secret');
+    expect(combinedSharedLogs).not.toContain('direct-cookie');
+    expect(combinedSharedLogs).not.toContain('direct-set-cookie');
   });
 });

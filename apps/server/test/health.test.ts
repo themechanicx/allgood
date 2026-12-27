@@ -9,7 +9,7 @@ import { listenHttpServer, startServer } from '../src/bootstrap.js';
 import { loadConfig } from '../src/config.js';
 import { errorHandler, HttpError } from '../src/lib/errors.js';
 import { validate } from '../src/lib/validate.js';
-import { makeApp } from './setup.js';
+import { makeApp, TEST_JWT_ACCESS_SECRET, TEST_JWT_REFRESH_SECRET } from './setup.js';
 
 describe('health and server bootstrap', () => {
   it('GET /api/health returns 200 { ok: true }', async () => {
@@ -45,7 +45,12 @@ describe('health and server bootstrap', () => {
       },
     );
 
-    const app = createApp({ redis, logger });
+    const app = createApp({
+      redis,
+      logger,
+      jwtAccessSecret: TEST_JWT_ACCESS_SECRET,
+      jwtRefreshSecret: TEST_JWT_REFRESH_SECRET,
+    });
     const oversized = JSON.stringify({ data: 'x'.repeat(110 * 1024) });
 
     const res = await request(app)
@@ -65,6 +70,44 @@ describe('health and server bootstrap', () => {
       (line) => JSON.parse(line) as { res?: { statusCode?: number } },
     );
     expect(parsedLogs.some((entry) => entry.res?.statusCode === 413)).toBe(true);
+  });
+
+  it('createApp throws when jwtAccessSecret or jwtRefreshSecret is missing or whitespace even when isProd is false', () => {
+    const { redis } = makeApp();
+
+    expect(() =>
+      createApp({
+        redis,
+        isProd: false,
+      } as never),
+    ).toThrow(/jwtAccessSecret/i);
+
+    expect(() =>
+      createApp({
+        redis,
+        jwtAccessSecret: '   ',
+        jwtRefreshSecret: TEST_JWT_REFRESH_SECRET,
+        isProd: false,
+      }),
+    ).toThrow(/jwtAccessSecret/i);
+
+    expect(() =>
+      createApp({
+        redis,
+        jwtAccessSecret: TEST_JWT_ACCESS_SECRET,
+        jwtRefreshSecret: '',
+        isProd: false,
+      }),
+    ).toThrow(/jwtRefreshSecret/i);
+
+    expect(() =>
+      createApp({
+        redis,
+        jwtAccessSecret: TEST_JWT_ACCESS_SECRET,
+        jwtRefreshSecret: '   ',
+        isProd: false,
+      }),
+    ).toThrow(/jwtRefreshSecret/i);
   });
 });
 

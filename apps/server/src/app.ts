@@ -3,9 +3,10 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import type { Redis } from 'ioredis';
-import pino, { type Logger } from 'pino';
+import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import { errorHandler } from './lib/errors.js';
+import { createLogger, httpLogSerializers } from './lib/logger.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createRequireAuth } from './modules/auth/requireAuth.js';
@@ -23,8 +24,8 @@ export interface AppDeps {
   presence?: PresenceService;
   webOrigin?: string;
   logger?: Logger;
-  jwtAccessSecret?: string;
-  jwtRefreshSecret?: string;
+  jwtAccessSecret: string;
+  jwtRefreshSecret: string;
   isProd?: boolean;
 }
 
@@ -35,15 +36,16 @@ export function createApp(deps: AppDeps): express.Express {
   const _emitter = deps.emitter ?? createNoopEmitter();
   const _presence = deps.presence ?? createNoopPresence();
 
-  const accessSecret = deps.jwtAccessSecret ?? process.env.JWT_ACCESS_SECRET;
-  const refreshSecret = deps.jwtRefreshSecret ?? process.env.JWT_REFRESH_SECRET;
-  if (isProd && (!accessSecret || !refreshSecret)) {
-    throw new Error('jwtAccessSecret and jwtRefreshSecret are required in production');
+  if (typeof deps.jwtAccessSecret !== 'string' || deps.jwtAccessSecret.trim().length === 0) {
+    throw new Error('jwtAccessSecret is required and must be non-empty');
+  }
+  if (typeof deps.jwtRefreshSecret !== 'string' || deps.jwtRefreshSecret.trim().length === 0) {
+    throw new Error('jwtRefreshSecret is required and must be non-empty');
   }
 
   const tokens = createTokenService({
-    accessSecret: accessSecret ?? 'dev-only-access-secret-not-for-prod',
-    refreshSecret: refreshSecret ?? 'dev-only-refresh-secret-not-for-prod',
+    accessSecret: deps.jwtAccessSecret,
+    refreshSecret: deps.jwtRefreshSecret,
     isProd,
   });
   const authService = createAuthService(tokens);
@@ -51,7 +53,7 @@ export function createApp(deps: AppDeps): express.Express {
 
   const logger =
     deps.logger ??
-    pino({
+    createLogger({
       level: process.env.NODE_ENV === 'test' ? 'silent' : 'info',
     });
 
@@ -62,7 +64,13 @@ export function createApp(deps: AppDeps): express.Express {
       credentials: true,
     }),
   );
-  app.use(pinoHttp({ logger }));
+  app.use(
+    pinoHttp({
+      logger,
+      wrapSerializers: false,
+      serializers: httpLogSerializers,
+    }),
+  );
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 
