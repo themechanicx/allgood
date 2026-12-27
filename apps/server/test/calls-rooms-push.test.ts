@@ -172,7 +172,11 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
       socks[1],
       'call:collab',
     );
-    socks[0].emit('call:collab', { callId, kind: 'note', payload: { text: 'console.log(1)' } });
+    socks[0].emit('call:collab', {
+      callId,
+      kind: 'note',
+      payload: { text: 'console.log(1)', language: 'ts' },
+    });
     const collab = await collabP;
     expect(collab.kind).toBe('note');
     expect(collab.payload.text).toBe('console.log(1)');
