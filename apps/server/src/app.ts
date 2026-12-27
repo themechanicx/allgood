@@ -11,6 +11,14 @@ import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createRequireAuth } from './modules/auth/requireAuth.js';
 import { createTokenService } from './modules/auth/tokens.js';
+import { createConversationRouter } from './modules/conversations/conversation.routes.js';
+import {
+  createConversationService,
+  type ConversationService,
+} from './modules/conversations/conversation.service.js';
+import { createMessageRouter } from './modules/messages/message.routes.js';
+import { createMessageService, type MessageService } from './modules/messages/message.service.js';
+import { createUserRouter } from './modules/users/user.routes.js';
 import {
   createNoopEmitter,
   createNoopPresence,
@@ -22,6 +30,8 @@ export interface AppDeps {
   redis: Redis;
   emitter?: RealtimeEmitter;
   presence?: PresenceService;
+  conversationService?: ConversationService;
+  messageService?: MessageService;
   webOrigin?: string;
   logger?: Logger;
   jwtAccessSecret: string;
@@ -33,8 +43,8 @@ export function createApp(deps: AppDeps): express.Express {
   const app = express();
   const webOrigin = deps.webOrigin ?? 'http://localhost:3000';
   const isProd = deps.isProd ?? process.env.NODE_ENV === 'production';
-  const _emitter = deps.emitter ?? createNoopEmitter();
-  const _presence = deps.presence ?? createNoopPresence();
+  const emitter = deps.emitter ?? createNoopEmitter();
+  const presence = deps.presence ?? createNoopPresence();
 
   if (typeof deps.jwtAccessSecret !== 'string' || deps.jwtAccessSecret.trim().length === 0) {
     throw new Error('jwtAccessSecret is required and must be non-empty');
@@ -50,6 +60,17 @@ export function createApp(deps: AppDeps): express.Express {
   });
   const authService = createAuthService(tokens);
   const requireAuth = createRequireAuth(tokens.verifyAccess);
+  const messageService = deps.messageService ?? createMessageService();
+  const conversationService =
+    deps.conversationService ??
+    createConversationService({
+      messageService,
+      emitter,
+      presence,
+    });
+
+  app.locals.messageService = messageService;
+  app.locals.conversationService = conversationService;
 
   const logger =
     deps.logger ??
@@ -85,6 +106,13 @@ export function createApp(deps: AppDeps): express.Express {
       authService,
       requireAuth,
     }),
+  );
+
+  app.use('/api/users', createUserRouter({ requireAuth, presence }));
+  app.use('/api/conversations', createConversationRouter({ requireAuth, conversationService }));
+  app.use(
+    '/api/conversations',
+    createMessageRouter({ requireAuth, conversationService, messageService }),
   );
 
   app.use((_req, res) => {

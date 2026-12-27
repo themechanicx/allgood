@@ -1,0 +1,124 @@
+import {
+  addMembersSchema,
+  createDirectSchema,
+  createGroupSchema,
+  renameGroupSchema,
+  type AddMembersInput,
+  type CreateDirectInput,
+  type CreateGroupInput,
+  type RenameGroupInput,
+} from '@chat/shared';
+import { Router, type RequestHandler } from 'express';
+import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { validate } from '../../lib/validate.js';
+import type { ConversationService } from './conversation.service.js';
+
+export interface ConversationRouterDeps {
+  requireAuth: RequestHandler;
+  conversationService: ConversationService;
+}
+
+function getActorId(userId: string | undefined): string {
+  if (!userId) {
+    throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+  }
+  return userId;
+}
+
+export function createConversationRouter({
+  requireAuth,
+  conversationService,
+}: ConversationRouterDeps): Router {
+  const router = Router();
+
+  router.use(requireAuth);
+
+  router.get(
+    '/',
+    asyncHandler(async (req, res) => {
+      const conversations = await conversationService.listForUser(getActorId(req.userId));
+      res.status(200).json(conversations);
+    }),
+  );
+
+  router.post(
+    '/direct',
+    validate(createDirectSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as CreateDirectInput;
+      const { conversation, created } = await conversationService.createDirect(
+        getActorId(req.userId),
+        body.userId,
+      );
+      res.status(created ? 201 : 200).json(conversation);
+    }),
+  );
+
+  router.post(
+    '/group',
+    validate(createGroupSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as CreateGroupInput;
+      const conversation = await conversationService.createGroup(getActorId(req.userId), body);
+      res.status(201).json(conversation);
+    }),
+  );
+
+  router.patch(
+    '/:id',
+    validate(renameGroupSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as RenameGroupInput;
+      const conversation = await conversationService.renameGroup(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        body.name,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.post(
+    '/:id/members',
+    validate(addMembersSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as AddMembersInput;
+      const conversation = await conversationService.addMembers(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        body.userIds,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.delete(
+    '/:id/members/:userId',
+    asyncHandler(async (req, res) => {
+      const conversation = await conversationService.removeMember(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        req.params.userId ?? '',
+      );
+      if (conversation === null) {
+        res.status(204).send();
+        return;
+      }
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.post(
+    '/:id/admins/:userId',
+    asyncHandler(async (req, res) => {
+      const conversation = await conversationService.promoteAdmin(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        req.params.userId ?? '',
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  return router;
+}
