@@ -35,17 +35,21 @@ export function ScheduleMessageDialog({
   const [text, setText] = useState(initialText);
   const [when, setWhen] = useState(defaultDateTimeLocal);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || !when) return;
     const iso = new Date(when).toISOString();
+    setError(null);
     setSaving(true);
     try {
       await onSchedule({ text: trimmed, scheduledFor: iso, silent });
       setText('');
       onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not schedule message');
     } finally {
       setSaving(false);
     }
@@ -97,6 +101,12 @@ export function ScheduleMessageDialog({
               required
             />
           </div>
+
+          {error ? (
+            <p role="alert" className="text-xs text-danger">
+              {error}
+            </p>
+          ) : null}
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

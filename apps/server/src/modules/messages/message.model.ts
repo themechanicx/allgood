@@ -221,7 +221,7 @@ messageSchema.method(
     opts?: { attachmentUrl?: string | null; starredByMe?: boolean },
   ): MessageDTO {
     const isDeleted = Boolean(this.deletedAt);
-    return {
+    const dto: MessageDTO = {
       id: this._id.toString(),
       conversationId: this.conversationId.toString(),
       senderId: this.senderId ? this.senderId.toString() : null,
@@ -287,8 +287,11 @@ messageSchema.method(
           }
         : null,
       silent: Boolean(this.silent),
-      starredByMe: opts?.starredByMe,
     };
+    if (opts?.starredByMe !== undefined) {
+      dto.starredByMe = opts.starredByMe;
+    }
+    return dto;
   },
 );
 

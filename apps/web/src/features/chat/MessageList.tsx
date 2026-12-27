@@ -158,7 +158,8 @@ export function MessageList({
   }, [scrollToBottom, typingLabel]);
 
   const jumpToMessage = useCallback((messageId: string) => {
-    const el = scrollRef.current?.querySelector(`[data-message-id="${messageId}"]`);
+    const safeId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(messageId) : messageId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const el = scrollRef.current?.querySelector(`[data-message-id="${safeId}"]`);
     if (el instanceof HTMLElement) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 600 });

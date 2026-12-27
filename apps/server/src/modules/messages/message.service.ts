@@ -152,12 +152,25 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     ]);
 
     return docs.map((doc) => {
+      const isLockedForViewer =
+        Boolean(viewerUserId) &&
+        Boolean(doc.ephemeral) &&
+        !doc.ephemeral?.expiresAt &&
+        doc.senderId?.toString() !== viewerUserId;
       const attachmentUrl =
-        !doc.deletedAt && doc.attachment?.key ? (urlMap.get(doc.attachment.key) ?? '') : null;
-      return doc.toDTO({
+        !doc.deletedAt && !isLockedForViewer && doc.attachment?.key
+          ? (urlMap.get(doc.attachment.key) ?? '')
+          : null;
+      const dto = doc.toDTO({
         attachmentUrl,
         starredByMe: viewerUserId ? starredSet.has(doc._id.toString()) : undefined,
       });
+      // Redact unrevealed whisper content server-side so recipients cannot sniff it before reveal.
+      if (isLockedForViewer) {
+        dto.text = '';
+        dto.attachment = null;
+      }
+      return dto;
     });
   }
 
@@ -314,10 +327,26 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       };
     }
 
+    const now = new Date();
     const filter =
       options.before !== undefined
-        ? { conversationId: convOid, _id: { $lt: parseObjectId(options.before, 'before cursor') } }
-        : { conversationId: convOid };
+        ? {
+            conversationId: convOid,
+            _id: { $lt: parseObjectId(options.before, 'before cursor') },
+            $or: [
+              { ephemeral: null },
+              { 'ephemeral.expiresAt': null },
+              { 'ephemeral.expiresAt': { $gt: now } },
+            ],
+          }
+        : {
+            conversationId: convOid,
+            $or: [
+              { ephemeral: null },
+              { 'ephemeral.expiresAt': null },
+              { 'ephemeral.expiresAt': { $gt: now } },
+            ],
+          };
 
     const docs = await Message.find(filter)
       .sort({ _id: -1 })
@@ -417,7 +446,14 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     msg.poll = null;
     msg.reactions = [];
     await msg.save();
-    await syncLastMessageIfMatching(msg);
+    await Promise.all([
+      syncLastMessageIfMatching(msg),
+      Conversation.updateOne(
+        { _id: msg.conversationId, pinnedMessageId: msg._id },
+        { $set: { pinnedMessageId: null } },
+        { timestamps: false },
+      ).exec(),
+    ]);
     return hydrateMessage(msg);
   }
 
@@ -515,6 +551,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     if (!msg || !msg.ephemeral || msg.deletedAt) {
       throw new HttpError(404, 'NOT_FOUND', 'Whisper message not found');
     }
+    if (msg.ephemeral.expiresAt && msg.ephemeral.expiresAt.getTime() <= Date.now()) {
+      throw new HttpError(410, 'MESSAGE_EXPIRED', 'This whisper message has already burned');
+    }
 
     if (msg.ephemeral.expiresAt || msg.senderId?.toString() === actorOid.toString()) {
       return hydrateMessage(msg);
@@ -551,18 +590,27 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       });
     }
 
+    if (expiredIds.length > 0) {
+      await User.updateMany(
+        { starredMessageIds: { $in: expiredIds } },
+        { $pull: { starredMessageIds: { $in: expiredIds } } },
+      ).exec();
+    }
+
     for (const convId of affectedConvIds) {
-      const conv = await Conversation.findById(convId).exec();
-      if (!conv) continue;
-      if (conv.lastMessage && expiredIds.some((id) => id.equals(conv.lastMessage!.id))) {
-        const latest = await Message.findOne({ conversationId: conv._id }).sort({ _id: -1 }).exec();
-        conv.lastMessage = latest ? buildLastMessageSnapshot(latest) : null;
-        await conv.save();
-      }
-      if (conv.pinnedMessageId && expiredIds.some((id) => id.equals(conv.pinnedMessageId!))) {
-        conv.pinnedMessageId = null;
-        await conv.save();
-      }
+      const latest = await Message.findOne({ conversationId: convId }).sort({ _id: -1 }).exec();
+      await Promise.all([
+        Conversation.updateOne(
+          { _id: convId, 'lastMessage.id': { $in: expiredIds } },
+          { $set: { lastMessage: latest ? buildLastMessageSnapshot(latest) : null } },
+          { timestamps: false },
+        ).exec(),
+        Conversation.updateOne(
+          { _id: convId, pinnedMessageId: { $in: expiredIds } },
+          { $set: { pinnedMessageId: null } },
+          { timestamps: false },
+        ).exec(),
+      ]);
     }
 
     return expired.length;
@@ -686,11 +734,14 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       ).exec();
       if (!due) break;
 
-      const member = await Conversation.exists({
-        _id: due.conversationId,
-        'members.userId': due.senderId,
-      });
-      if (!member) continue;
+      const convDoc = await Conversation.findOne(
+        { _id: due.conversationId, 'members.userId': due.senderId },
+        { isEphemeralRoom: 1, expiresAt: 1 },
+      ).lean();
+      if (!convDoc) continue;
+      if (convDoc.isEphemeralRoom && convDoc.expiresAt && convDoc.expiresAt.getTime() <= now.getTime()) {
+        continue;
+      }
 
       const { message, created } = await create({
         conversationId: due.conversationId.toString(),

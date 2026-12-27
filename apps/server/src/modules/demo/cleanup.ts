@@ -4,6 +4,7 @@ import { RefreshToken } from '../auth/refreshToken.model.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import { Message } from '../messages/message.model.js';
 import { ScheduledMessage } from '../messages/scheduledMessage.model.js';
+import { UploadBlob } from '../uploads/uploadBlob.model.js';
 import { User } from '../users/user.model.js';
 
 export interface CleanupResult {
@@ -24,7 +25,7 @@ export async function runCleanup(
   storage?: StorageService,
 ): Promise<CleanupResult> {
   const [expiredUsers, expiredRooms] = await Promise.all([
-    User.find({ isDemo: true, expiresAt: { $lte: now } }, { _id: 1, avatarKey: 1 }).lean(),
+    User.find({ isDemo: true, expiresAt: { $lte: now } }, { _id: 1, avatarKey: 1, isBot: 1 }).lean(),
     Conversation.find(
       { isEphemeralRoom: true, expiresAt: { $lte: now } },
       { _id: 1, avatarKey: 1 },
@@ -36,18 +37,26 @@ export async function runCleanup(
   }
 
   const expiredUserIds = expiredUsers.map((u) => u._id);
-  const expiredRoomIds = expiredRooms.map((r) => r._id);
+  const expiredUserHexSet = new Set(expiredUserIds.map((id) => id.toString()));
 
-  const memberConvs =
+  // Only delete non-room conversations if EVERY member belongs to expiredUsers
+  // (never wipe an active room or conversation that contains unexpired/real users).
+  const candidateConvs =
     expiredUserIds.length > 0
       ? await Conversation.find(
-          { 'members.userId': { $in: expiredUserIds } },
-          { _id: 1, avatarKey: 1 },
+          { isEphemeralRoom: { $ne: true }, 'members.userId': { $in: expiredUserIds } },
+          { _id: 1, avatarKey: 1, members: 1 },
         ).lean()
       : [];
+  const expiredDemoConvs = candidateConvs.filter((c) =>
+    c.members.every((m) => expiredUserHexSet.has(m.userId.toString())),
+  );
 
-  const convIdMap = new Map<string, { _id: (typeof memberConvs)[number]['_id']; avatarKey?: string }>();
-  for (const c of [...expiredRooms, ...memberConvs]) {
+  const convIdMap = new Map<
+    string,
+    { _id: (typeof expiredRooms)[number]['_id']; avatarKey?: string }
+  >();
+  for (const c of [...expiredRooms, ...expiredDemoConvs]) {
     convIdMap.set(c._id.toString(), c);
   }
   const convIds = Array.from(convIdMap.values()).map((c) => c._id);
@@ -73,6 +82,13 @@ export async function runCleanup(
   if (storage && storageKeys.length > 0) {
     await storage.deleteKeys(storageKeys).catch(() => undefined);
   }
+
+  const orphanBlobRes =
+    expiredUserHexSet.size > 0
+      ? await UploadBlob.deleteMany({
+          ownerId: { $in: Array.from(expiredUserHexSet).map((s) => s.toLowerCase()) },
+        })
+      : { deletedCount: 0 };
 
   const msgResult =
     convIds.length > 0
@@ -101,7 +117,7 @@ export async function runCleanup(
     usersDeleted: userResult.deletedCount ?? 0,
     conversationsDeleted: convResult.deletedCount ?? 0,
     messagesDeleted: msgResult.deletedCount ?? 0,
-    filesDeleted: storageKeys.length,
+    filesDeleted: storageKeys.length + (orphanBlobRes.deletedCount ?? 0),
   };
 }
 

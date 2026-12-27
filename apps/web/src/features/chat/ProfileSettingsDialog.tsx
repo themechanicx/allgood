@@ -147,6 +147,9 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
             </div>
             <div className="flex flex-wrap gap-2">
               <input
+                id="profile-avatar-input"
+                name="profileAvatar"
+                aria-label="Upload profile photo"
                 ref={fileRef}
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/gif"
@@ -196,7 +199,9 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
                 {saving ? 'Saving…' : 'Save'}
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">{user.email}</p>
+            {!user.isDemo && !user.isGuest ? (
+              <p className="text-xs text-muted-foreground">{user.email}</p>
+            ) : null}
           </form>
 
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3">

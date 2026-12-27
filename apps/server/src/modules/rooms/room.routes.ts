@@ -6,8 +6,8 @@ import {
 } from '@chat/shared';
 import { Router, type Request } from 'express';
 import type { Redis } from 'ioredis';
-import { asyncHandler } from '../../lib/errors.js';
-import { rateLimit } from '../../lib/rateLimit.js';
+import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { consumeRateLimit, rateLimit } from '../../lib/rateLimit.js';
 import { validate } from '../../lib/validate.js';
 import type { TokenService } from '../auth/tokens.js';
 import type { RoomService } from './room.service.js';
@@ -32,6 +32,7 @@ export function createRoomRouter({ redis, tokens, roomService }: RoomRouterDeps)
   const router = Router();
   const createLimit = rateLimit(redis, 'room:create', 10, 3600);
   const joinLimit = rateLimit(redis, 'room:join', 20, 900);
+  const infoLimit = rateLimit(redis, 'room:info', 60, 60);
 
   router.post(
     '/',
@@ -46,6 +47,7 @@ export function createRoomRouter({ redis, tokens, roomService }: RoomRouterDeps)
 
   router.get(
     '/:code',
+    infoLimit,
     asyncHandler(async (req, res) => {
       const info = await roomService.getRoomInfo(req.params.code ?? '');
       res.status(200).json(info);
@@ -57,12 +59,20 @@ export function createRoomRouter({ redis, tokens, roomService }: RoomRouterDeps)
     joinLimit,
     validate(joinRoomSchema),
     asyncHandler(async (req, res) => {
+      const normalizedCode = (req.params.code ?? '').trim().toLowerCase();
+      const lockout = await redis.get(`rl:room:lock:${normalizedCode}`);
+      if (lockout && Number.parseInt(lockout, 10) >= 10) {
+        throw new HttpError(429, 'RATE_LIMITED', 'Too many failed passcode attempts for this room');
+      }
       const actorId = tryReadUserId(req, tokens);
       const result = await roomService.joinRoom(
         res,
-        req.params.code ?? '',
+        normalizedCode,
         req.body as JoinRoomInput,
         actorId,
+        async (roomCode) => {
+          await consumeRateLimit(redis, `rl:room:lock:${roomCode}`, 10, 900);
+        },
       );
       res.status(200).json(result);
     }),

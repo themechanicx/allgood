@@ -121,6 +121,7 @@ export function CreateRoomDialog({ open, onOpenChange }: CreateRoomDialogProps) 
                 <button
                   key={h}
                   type="button"
+                  aria-pressed={ttlHours === h}
                   onClick={() => setTtlHours(h)}
                   className={
                     ttlHours === h
@@ -147,6 +148,7 @@ export function CreateRoomDialog({ open, onOpenChange }: CreateRoomDialogProps) 
               name="roomPasscode"
               value={passcode}
               onChange={(e) => setPasscode(e.target.value)}
+              minLength={4}
               maxLength={32}
               placeholder="4–32 characters"
             />

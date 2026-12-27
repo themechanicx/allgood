@@ -154,7 +154,7 @@ export function CallOverlay() {
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         <div className="flex min-h-0 flex-1 items-center justify-center p-4">
           <div
             className={cn(
@@ -189,7 +189,7 @@ export function CallOverlay() {
         </div>
 
         {collabOpen ? (
-          <div className="w-full max-w-md shrink-0">
+          <div className="h-[46%] w-full shrink-0 md:h-full md:max-w-md">
             <CallCollabPanel conversationId={activeCall.conversationId} />
           </div>
         ) : null}

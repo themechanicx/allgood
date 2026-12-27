@@ -16,6 +16,7 @@ class RelayCallManager {
   ];
   private cameraTrack: MediaStreamTrack | null = null;
   private screenStream: MediaStream | null = null;
+  private attemptId = 0;
 
   private async fetchIceServers(): Promise<void> {
     try {
@@ -60,12 +61,33 @@ class RelayCallManager {
   private handleCollabPayload(kind: 'stroke' | 'clear' | 'note', payload: unknown): void {
     const store = useCallStore.getState();
     if (kind === 'stroke' && payload && typeof payload === 'object') {
-      store.addStroke(payload as StrokePayload);
+      const candidate = payload as Partial<StrokePayload>;
+      if (
+        Array.isArray(candidate.points) &&
+        candidate.points.length >= 2 &&
+        candidate.points.length <= 250 &&
+        candidate.points.every(
+          (p) =>
+            p &&
+            typeof p.x === 'number' &&
+            Number.isFinite(p.x) &&
+            typeof p.y === 'number' &&
+            Number.isFinite(p.y),
+        ) &&
+        typeof candidate.color === 'string' &&
+        /^#[0-9a-fA-F]{6}$/.test(candidate.color) &&
+        typeof candidate.width === 'number' &&
+        Number.isFinite(candidate.width) &&
+        candidate.width >= 1 &&
+        candidate.width <= 40
+      ) {
+        store.addStroke(candidate as StrokePayload);
+      }
     } else if (kind === 'clear') {
       store.clearStrokes();
     } else if (kind === 'note' && payload && typeof payload === 'object') {
       const p = payload as Partial<NotePayload>;
-      if (typeof p.text === 'string') {
+      if (typeof p.text === 'string' && p.text.length <= 20_000) {
         store.setNote({ text: p.text, language: typeof p.language === 'string' ? p.language : 'ts' });
       }
     }
@@ -127,6 +149,16 @@ class RelayCallManager {
       }
     };
 
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') {
+        useCallStore.getState().setStatusText('Connected');
+      } else if (pc.connectionState === 'connecting') {
+        useCallStore.getState().setStatusText('Connecting…');
+      } else if (pc.connectionState === 'failed') {
+        useCallStore.getState().setStatusText('Reconnecting…');
+      }
+    };
+
     pc.ondatachannel = (ev) => {
       this.wireDataChannel(peerId, ev.channel);
     };
@@ -165,8 +197,14 @@ class RelayCallManager {
       return;
     }
 
+    const myAttempt = ++this.attemptId;
     await this.fetchIceServers();
+    if (this.attemptId !== myAttempt) return;
     const localStream = await this.acquireLocalMedia(kind);
+    if (this.attemptId !== myAttempt) {
+      localStream?.getTracks().forEach((t) => t.stop());
+      return;
+    }
     this.cameraTrack = localStream?.getVideoTracks()[0] ?? null;
 
     const initialMedia = getInitialMediaState(kind);
@@ -177,6 +215,7 @@ class RelayCallManager {
 
     const socket = getSocket();
     socket.timeout(10_000).emit('call:invite', { conversationId, kind }, (err, res) => {
+      if (this.attemptId !== myAttempt) return;
       if (err || !res || !res.ok) {
         this.cleanup();
         toast.error(res && !res.ok && res.error === 'CALL_FULL' ? 'Call is full (max 4)' : 'Could not start call');
@@ -186,9 +225,13 @@ class RelayCallManager {
       const myId = useAuth.getState().user?.id ?? '';
       const otherParticipants = res.call.participants.filter((p) => p.userId !== myId);
       if (otherParticipants.length > 0) {
-        store.setStatusText('Connected');
+        store.setStatusText('Connecting…');
         for (const p of otherParticipants) {
-          void this.initiateOffer(res.call.callId, p.userId);
+          if (myId < p.userId) {
+            void this.initiateOffer(res.call.callId, p.userId);
+          } else {
+            this.createPeerConnection(res.call.callId, p.userId);
+          }
         }
       }
     });
@@ -198,8 +241,14 @@ class RelayCallManager {
     const store = useCallStore.getState();
     store.setIncomingCall(null);
 
+    const myAttempt = ++this.attemptId;
     await this.fetchIceServers();
+    if (this.attemptId !== myAttempt) return;
     const localStream = await this.acquireLocalMedia(call.kind);
+    if (this.attemptId !== myAttempt) {
+      localStream?.getTracks().forEach((t) => t.stop());
+      return;
+    }
     this.cameraTrack = localStream?.getVideoTracks()[0] ?? null;
 
     const initialMedia = getInitialMediaState(call.kind);
@@ -210,13 +259,14 @@ class RelayCallManager {
 
     const socket = getSocket();
     socket.timeout(10_000).emit('call:accept', { callId: call.callId }, (err, res) => {
+      if (this.attemptId !== myAttempt) return;
       if (err || !res || !res.ok) {
         this.cleanup();
         toast.error(res && !res.ok && res.error === 'CALL_FULL' ? 'Call is full (max 4)' : 'Could not join call');
         return;
       }
       store.setActiveCall(res.call);
-      store.setStatusText('Connected');
+      store.setStatusText('Connecting…');
       // Deterministic offer rule avoids SDP glare across 2-4 mesh peers.
       const myId = useAuth.getState().user?.id ?? '';
       for (const peer of res.call.participants) {
@@ -264,6 +314,12 @@ class RelayCallManager {
 
   async onOffer(callId: string, fromUserId: string, sdp: RTCSessionDescriptionInit): Promise<void> {
     const pc = this.createPeerConnection(callId, fromUserId);
+    const myId = useAuth.getState().user?.id ?? '';
+    const polite = myId > fromUserId;
+    if (pc.signalingState !== 'stable') {
+      if (!polite) return;
+      await pc.setLocalDescription({ type: 'rollback' }).catch(() => undefined);
+    }
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
     await this.flushIceQueue(fromUserId, pc);
     const answer = await pc.createAnswer();
@@ -286,7 +342,7 @@ class RelayCallManager {
     const pc = this.pcs.get(fromUserId);
     if (!pc || !pc.remoteDescription) {
       const q = this.iceQueue.get(fromUserId) ?? [];
-      q.push(candidate);
+      if (q.length < 100) q.push(candidate);
       this.iceQueue.set(fromUserId, q);
       return;
     }
@@ -345,9 +401,19 @@ class RelayCallManager {
       screenTrack.onended = () => {
         void this.stopScreenShare();
       };
+      let replaced = false;
       for (const pc of this.pcs.values()) {
         const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) await sender.replaceTrack(screenTrack);
+        if (sender) {
+          await sender.replaceTrack(screenTrack);
+          replaced = true;
+        }
+      }
+      if (!replaced && this.pcs.size > 0) {
+        toast.info('Screen sharing requires an active video call');
+        screenTrack.stop();
+        this.screenStream = null;
+        return;
       }
       store.setMediaState({ screenSharing: true });
       getSocket().emit('call:media-state', {
@@ -404,6 +470,7 @@ class RelayCallManager {
   }
 
   cleanup(): void {
+    this.attemptId += 1;
     const store = useCallStore.getState();
     store.localStream?.getTracks().forEach((t) => t.stop());
     this.screenStream?.getTracks().forEach((t) => t.stop());

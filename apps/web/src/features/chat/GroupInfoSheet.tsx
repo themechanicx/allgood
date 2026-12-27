@@ -197,6 +197,9 @@ export function GroupInfoSheet({
                 {isAdmin ? (
                   <>
                     <input
+                      id="group-avatar-input"
+                      name="groupAvatar"
+                      aria-label="Upload group icon"
                       ref={avatarInputRef}
                       type="file"
                       accept="image/jpeg,image/png,image/webp,image/gif"
@@ -208,7 +211,7 @@ export function GroupInfoSheet({
                       disabled={uploadingAvatar}
                       onClick={() => avatarInputRef.current?.click()}
                       aria-label="Change group icon"
-                      className="absolute -right-1 -bottom-1 inline-flex size-6 items-center justify-center rounded-full border border-card bg-primary text-primary-foreground shadow-sm hover:bg-primary-hover"
+                      className="absolute -right-1 -bottom-1 inline-flex size-8 items-center justify-center rounded-full border border-card bg-primary text-primary-foreground shadow-sm hover:bg-primary-hover"
                     >
                       {uploadingAvatar ? (
                         <Loader2 className="size-3 animate-spin" aria-hidden="true" />
@@ -226,6 +229,8 @@ export function GroupInfoSheet({
                   className="flex w-full max-w-xs items-center gap-1.5"
                 >
                   <Input
+                    id="group-rename-input"
+                    name="groupName"
                     value={draftName}
                     onChange={(e) => setDraftName(e.target.value)}
                     maxLength={50}
@@ -306,6 +311,8 @@ export function GroupInfoSheet({
                         aria-hidden="true"
                       />
                       <Input
+                        id="group-member-search"
+                        name="groupMemberSearch"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search by name or email…"
@@ -405,7 +412,9 @@ export function GroupInfoSheet({
                           ) : null}
                         </div>
                         <p className="truncate text-xs text-muted-foreground">
-                          {member.user.online ? 'Online' : member.user.email}
+                          {member.user.online
+                            ? 'Online'
+                            : member.user.email || (member.user.isGuest ? 'Guest' : 'Offline')}
                         </p>
                       </div>
 

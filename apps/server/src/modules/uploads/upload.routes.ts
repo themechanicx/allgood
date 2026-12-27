@@ -31,6 +31,7 @@ function readLocalKey(param: string | undefined): string {
 export function createUploadRouter({ redis, requireAuth, storage }: UploadRouterDeps): Router {
   const router = Router();
   const presignLimit = rateLimit(redis, 'upload', 30, 60);
+  const localPutLimit = rateLimit(redis, 'upload:put', 30, 60);
 
   router.post(
     '/presign',
@@ -56,6 +57,7 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
 
   router.put(
     '/local/*',
+    localPutLimit,
     express.raw({ type: () => true, limit: '10mb' }),
     asyncHandler(async (req, res) => {
       const key = readLocalKey((req.params as Record<string, string>)[0]);
@@ -91,19 +93,19 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
       const ownerId = ownerMatch?.[2]?.toLowerCase() ?? '';
       const fileName = key.split('/').pop() ?? 'file';
 
-      await UploadBlob.findOneAndUpdate(
-        { key },
-        {
-          $set: {
-            mime,
-            size: req.body.length,
-            data: req.body,
-            ownerId,
-            fileName,
-          },
-        },
-        { upsert: true, new: true },
-      ).exec();
+      const exists = await UploadBlob.exists({ key });
+      if (exists) {
+        throw new HttpError(409, 'CONFLICT', 'Upload key has already been written');
+      }
+
+      await UploadBlob.create({
+        key,
+        mime,
+        size: req.body.length,
+        data: req.body,
+        ownerId,
+        fileName,
+      });
 
       res.status(200).json({ ok: true, key, size: req.body.length });
     }),
@@ -131,9 +133,16 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
       }
 
       const rawData = blob.data as unknown;
-      const buf = Buffer.isBuffer(rawData)
-        ? rawData
-        : Buffer.from((rawData as { buffer: Uint8Array }).buffer);
+      let buf: Buffer;
+      if (Buffer.isBuffer(rawData)) {
+        buf = rawData;
+      } else if (rawData && typeof rawData === 'object' && 'buffer' in rawData) {
+        const bin = rawData as { buffer: Uint8Array; position?: number };
+        const len = bin.position ?? bin.buffer.byteLength;
+        buf = Buffer.from(bin.buffer.buffer, bin.buffer.byteOffset, Math.min(len, bin.buffer.byteLength));
+      } else {
+        throw new HttpError(500, 'INTERNAL_ERROR', 'Corrupt upload blob');
+      }
       const disposition = isSafeInlineMime(blob.mime) ? 'inline' : 'attachment';
       const safeName = sanitizeFileName(blob.fileName);
 

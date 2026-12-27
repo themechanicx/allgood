@@ -43,8 +43,13 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
 export const httpLogSerializers = {
   req(req: Parameters<typeof stdSerializers.req>[0]) {
     const serialized = stdSerializers.req(req);
+    const url =
+      typeof serialized.url === 'string' && serialized.url.startsWith('/api/uploads/local/')
+        ? `${serialized.url.split('?')[0]}?[REDACTED]`
+        : serialized.url;
     return {
       ...serialized,
+      url,
       headers: redactHeaderMap(serialized.headers),
     };
   },

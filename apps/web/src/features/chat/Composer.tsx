@@ -152,6 +152,17 @@ export function Composer({
     setValue('');
     setWhisperTtl(null);
     setSilent(false);
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (recorderRef.current) {
+      const rec = recorderRef.current;
+      recorderRef.current = null;
+      rec.onstop = () => rec.stream.getTracks().forEach((t) => t.stop());
+      if (rec.state !== 'inactive') rec.stop();
+    }
+    setIsRecording(false);
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
@@ -182,7 +193,7 @@ export function Composer({
       const uploaded = await uploadFile(file, kind, setUploadPct, durationSec);
       const isImage = uploaded.mime.startsWith('image/');
       const msgType = kind === 'voice' ? 'audio' : isImage ? 'image' : 'file';
-      onSendRich(
+      const sent = onSendRich(
         {
           type: msgType,
           text: '',
@@ -199,9 +210,11 @@ export function Composer({
         },
         uploaded.url,
       );
-      onCancelReply?.();
-      setWhisperTtl(null);
-      setSilent(false);
+      if (sent) {
+        onCancelReply?.();
+        setWhisperTtl(null);
+        setSilent(false);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -453,6 +466,9 @@ export function Composer({
         ) : null}
 
         <input
+          id="chat-attachment-input"
+          name="attachment"
+          aria-label="Upload photo or file"
           ref={fileInputRef}
           type="file"
           className="hidden"

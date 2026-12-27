@@ -217,8 +217,12 @@ export function useRealtime(): void {
       queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) => {
         if (!prev) return prev;
         return prev.map((c) => {
-          if (c.id !== msg.conversationId || c.lastMessage?.id !== msg.id) return c;
-          return { ...c, lastMessage: msg };
+          if (c.id !== msg.conversationId) return c;
+          const nextLast = c.lastMessage?.id === msg.id ? msg : c.lastMessage;
+          const nextPinned =
+            c.pinnedMessage?.id === msg.id ? (msg.deletedAt ? null : msg) : c.pinnedMessage;
+          if (nextLast === c.lastMessage && nextPinned === c.pinnedMessage) return c;
+          return { ...c, lastMessage: nextLast, pinnedMessage: nextPinned };
         });
       });
     };

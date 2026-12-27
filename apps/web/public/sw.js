@@ -6,26 +6,33 @@ self.addEventListener('push', (event) => {
   } catch {
     data.body = event.data.text();
   }
+  const rawUrl = typeof data.url === 'string' ? data.url : '/chat';
+  const safeUrl = rawUrl.startsWith('/') && !rawUrl.startsWith('//') ? rawUrl : '/chat';
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
       icon: '/icon-192.png',
       badge: '/icon-192.png',
       tag: data.tag,
-      data: { url: data.url || '/chat' },
+      data: { url: safeUrl },
     }),
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || '/chat';
+  const rawUrl = event.notification.data?.url;
+  const targetUrl =
+    typeof rawUrl === 'string' && rawUrl.startsWith('/') && !rawUrl.startsWith('//')
+      ? rawUrl
+      : '/chat';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client && client.url.includes(self.location.origin)) {
-          client.navigate(targetUrl);
-          return client.focus();
+          return Promise.resolve(client.navigate(targetUrl))
+            .catch(() => undefined)
+            .then(() => client.focus());
         }
       }
       if (self.clients.openWindow) {

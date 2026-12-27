@@ -47,6 +47,7 @@ export function registerRealtimeHandlers(
     if (deps.callService) {
       registerCallHandlers(socket, {
         ...ctx,
+        redis: deps.redis,
         callService: deps.callService,
         logger: deps.logger,
       });

@@ -119,7 +119,16 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
         safeAck({ ok: true, message });
 
         if (created) {
-          emitter.toConversation(convId, 'message:new', message);
+          if (message.ephemeral && !message.ephemeral.expiresAt) {
+            const redacted: MessageDTO = { ...message, text: '', attachment: null };
+            const conv = await Conversation.findById(convId, { 'members.userId': 1 }).lean();
+            for (const m of conv?.members ?? []) {
+              const mid = m.userId.toString();
+              emitter.toUser(mid, 'message:new', mid === userId ? message : redacted);
+            }
+          } else {
+            emitter.toConversation(convId, 'message:new', message);
+          }
           if (onMessage) {
             Promise.resolve()
               .then(() => onMessage(convId, message))
@@ -144,6 +153,11 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
     };
     void (async () => {
       try {
+        const rate = await consumeRateLimit(redis, `rl:msgmut:${userId}`, 30, 10);
+        if (!rate.allowed) {
+          safeAck({ ok: false, error: 'RATE_LIMITED' });
+          return;
+        }
         const parsed = editMessageSchema.safeParse(payload);
         if (!parsed.success) {
           safeAck({ ok: false, error: 'VALIDATION_ERROR' });
@@ -195,6 +209,11 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
     };
     void (async () => {
       try {
+        const rate = await consumeRateLimit(redis, `rl:msgmut:${userId}`, 40, 10);
+        if (!rate.allowed) {
+          safeAck({ ok: false, error: 'RATE_LIMITED' });
+          return;
+        }
         const parsed = reactMessageSchema.safeParse(payload);
         if (!parsed.success) {
           safeAck({ ok: false, error: 'VALIDATION_ERROR' });

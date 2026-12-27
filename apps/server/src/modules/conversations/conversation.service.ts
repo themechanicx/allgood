@@ -17,6 +17,7 @@ export interface ConversationServiceDeps {
   emitter: RealtimeEmitter;
   presence: PresenceService;
   storage?: StorageService;
+  onMemberRemoved?: (conversationId: string, userId: string) => void | Promise<void>;
 }
 
 export interface CreateDirectResult {
@@ -114,6 +115,7 @@ export function createConversationService({
   emitter,
   presence,
   storage,
+  onMemberRemoved,
 }: ConversationServiceDeps): ConversationService {
   function canTalk(
     a: Pick<IUser, 'isDemo' | 'demoPairId'>,
@@ -141,6 +143,9 @@ export function createConversationService({
     const conv = await Conversation.findOne({ _id: convOid, 'members.userId': userOid });
     if (!conv) {
       throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
+    }
+    if (conv.isEphemeralRoom && conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
+      throw new HttpError(410, 'ROOM_EXPIRED', 'This Relay Room has expired');
     }
     return conv;
   }
@@ -173,6 +178,7 @@ export function createConversationService({
     avatarUrls: Map<string, string>,
     pinnedMap: Map<string, MessageDTO>,
     unreadCount: number,
+    viewerUserId?: string,
   ): ConversationDTO {
     const members: ConversationMemberDTO[] = [];
     for (const member of conv.members) {
@@ -180,9 +186,12 @@ export function createConversationService({
       const user = usersMap.get(uid);
       if (!user) continue;
       const avatarUrl = user.avatarKey ? (avatarUrls.get(user.avatarKey) ?? null) : null;
+      const hideEmail = Boolean(conv.isEphemeralRoom) && uid !== viewerUserId;
+      const pub = user.toPublic(avatarUrl);
       members.push({
         user: {
-          ...user.toPublic(avatarUrl),
+          ...pub,
+          email: hideEmail || user.isGuest || user.isDemo ? '' : pub.email,
           online: Boolean(onlineMap[uid]),
         },
         role: member.role,
@@ -268,7 +277,15 @@ export function createConversationService({
     }
 
     return convs.map((conv, index) =>
-      buildDTO(conv, usersMap, onlineMap, avatarUrls, pinnedMap, unreadCounts[index] ?? 0),
+      buildDTO(
+        conv,
+        usersMap,
+        onlineMap,
+        avatarUrls,
+        pinnedMap,
+        unreadCounts[index] ?? 0,
+        viewerUserId,
+      ),
     );
   }
 
@@ -299,7 +316,7 @@ export function createConversationService({
     for (const [uid, unreadCount] of unreadEntries) {
       dtoByRecipient.set(
         uid,
-        buildDTO(conv, usersMap, onlineMap, avatarUrls, pinnedMap, unreadCount),
+        buildDTO(conv, usersMap, onlineMap, avatarUrls, pinnedMap, unreadCount, uid),
       );
     }
     return dtoByRecipient;
@@ -505,6 +522,7 @@ export function createConversationService({
       systemTexts.push(`${actorName} renamed the group to "${input.name}"`);
     }
 
+    let prevAvatarToDelete: string | undefined;
     if (input.avatarKey !== undefined) {
       const prevKey = conv.avatarKey;
       if (input.avatarKey === null) {
@@ -515,12 +533,15 @@ export function createConversationService({
         conv.avatarKey = input.avatarKey;
         systemTexts.push(`${actorName} updated the group icon`);
       }
-      if (prevKey && prevKey !== conv.avatarKey && storage) {
-        await storage.deleteKeys([prevKey]).catch(() => undefined);
+      if (prevKey && prevKey !== conv.avatarKey) {
+        prevAvatarToDelete = prevKey;
       }
     }
 
     await conv.save();
+    if (prevAvatarToDelete && storage) {
+      await storage.deleteKeys([prevAvatarToDelete]).catch(() => undefined);
+    }
 
     const sysMsgs: MessageDTO[] = [];
     for (const text of systemTexts) {
@@ -734,6 +755,9 @@ export function createConversationService({
     await conv.save();
 
     await emitter.leaveConversation(targetHex, convId);
+    if (onMemberRemoved) {
+      await Promise.resolve(onMemberRemoved(convId, targetHex)).catch(() => undefined);
+    }
     emitter.toUser(targetHex, 'conversation:removed', { conversationId: convId });
 
     const leaveText = isSelf

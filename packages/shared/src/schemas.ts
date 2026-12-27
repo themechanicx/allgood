@@ -211,11 +211,38 @@ export const callMediaStateSchema = z.object({
   screenSharing: z.boolean(),
 });
 
-export const callCollabSchema = z.object({
-  callId: nonEmptyId,
-  kind: z.enum(['stroke', 'clear', 'note']),
-  payload: z.unknown(),
-});
+export const callCollabSchema = z.discriminatedUnion('kind', [
+  z.object({
+    callId: nonEmptyId,
+    kind: z.literal('stroke'),
+    payload: z.object({
+      points: z
+        .array(
+          z.object({
+            x: z.number().finite().min(0).max(1),
+            y: z.number().finite().min(0).max(1),
+          }),
+        )
+        .min(2)
+        .max(250),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+      width: z.number().finite().min(1).max(40),
+    }),
+  }),
+  z.object({
+    callId: nonEmptyId,
+    kind: z.literal('clear'),
+    payload: z.record(z.unknown()).default({}),
+  }),
+  z.object({
+    callId: nonEmptyId,
+    kind: z.literal('note'),
+    payload: z.object({
+      text: z.string().max(20_000),
+      language: z.string().max(24).default('ts'),
+    }),
+  }),
+]);
 
 export const createRoomSchema = z.object({
   name: z.string().trim().min(1).max(50),
@@ -236,7 +263,31 @@ export const joinRoomSchema = z.object({
 });
 
 export const pushSubscriptionSchema = z.object({
-  endpoint: z.string().url().max(2048),
+  endpoint: z
+    .string()
+    .url()
+    .max(2048)
+    .refine((u) => {
+      try {
+        const parsed = new URL(u);
+        if (parsed.protocol !== 'https:') return false;
+        const h = parsed.hostname.toLowerCase();
+        if (
+          h === 'localhost' ||
+          h === '::1' ||
+          h.startsWith('127.') ||
+          h.startsWith('10.') ||
+          h.startsWith('192.168.') ||
+          h.startsWith('169.254.') ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+        ) {
+          return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Push endpoint must be a public HTTPS URL'),
   keys: z.object({
     p256dh: z.string().min(1).max(512),
     auth: z.string().min(1).max(256),

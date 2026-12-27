@@ -122,9 +122,10 @@ export function CallCollabPanel({ conversationId }: CallCollabPanelProps) {
             mime: uploaded.mime,
           },
         },
-        () => undefined,
+        () => {
+          toast.success('Snapshot saved to chat');
+        },
       );
-      toast.success('Snapshot saved to chat');
     } catch {
       toast.error('Could not save snapshot');
     } finally {
@@ -141,19 +142,23 @@ export function CallCollabPanel({ conversationId }: CallCollabPanelProps) {
         conversationId,
         clientId: crypto.randomUUID(),
         type: 'text',
-        text: `\`${trimmed.slice(0, 3500)}\``,
+        text: trimmed.slice(0, 3500),
       },
-      () => undefined,
+      (res) => {
+        if (res?.ok) toast.success('Notes sent to chat');
+        else toast.error('Could not send notes');
+      },
     );
-    toast.success('Notes sent to chat');
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col border-l border-white/10 bg-[#0d151a] text-white">
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/10 px-3">
-        <div className="flex items-center gap-1">
+        <div role="tablist" aria-label="Collaboration tools" className="flex items-center gap-1">
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'board'}
             onClick={() => setTab('board')}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
@@ -165,6 +170,8 @@ export function CallCollabPanel({ conversationId }: CallCollabPanelProps) {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'code'}
             onClick={() => setTab('code')}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
@@ -238,6 +245,7 @@ export function CallCollabPanel({ conversationId }: CallCollabPanelProps) {
             ref={canvasRef}
             width={720}
             height={480}
+            aria-label="Shared whiteboard canvas"
             onPointerDown={handleDown}
             onPointerMove={handleMove}
             onPointerUp={handleUp}

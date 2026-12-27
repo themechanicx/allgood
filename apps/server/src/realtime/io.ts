@@ -167,7 +167,10 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
       try {
         await userRoomJoin;
 
-        const convs = await Conversation.find({ 'members.userId': userId })
+        const convs = await Conversation.find({
+          'members.userId': userId,
+          $or: [{ isEphemeralRoom: { $ne: true } }, { expiresAt: { $gt: new Date() } }],
+        })
           .select({ _id: 1 })
           .lean();
 

@@ -63,6 +63,7 @@ export interface RoomService {
     code: string,
     input: JoinRoomInput,
     actorUserId?: string,
+    onPasscodeFailure?: (code: string) => Promise<void>,
   ): Promise<JoinRoomResult>;
 }
 
@@ -75,11 +76,7 @@ export function createRoomService({
 }: RoomServiceDeps): RoomService {
   const baseOrigin = webOrigin.replace(/\/$/, '');
 
-  async function createGuestUser(
-    name: string,
-    roomCode: string,
-    expiresAt: Date,
-  ) {
+  async function createGuestUser(name: string, roomCode: string, expiresAt: Date) {
     const id = crypto.randomBytes(6).toString('hex');
     const passwordHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), ROOM_BCRYPT_COST);
     return User.create({
@@ -107,6 +104,10 @@ export function createRoomService({
       : undefined;
 
     let ownerUser = actorUserId ? await User.findById(actorUserId).exec() : null;
+    if (ownerUser && ownerUser.isDemo) {
+      throw new HttpError(403, 'FORBIDDEN', 'Demo or guest accounts cannot create rooms');
+    }
+
     let mintedToken: string | undefined;
     let mintedUser: PublicUser | undefined;
 
@@ -184,6 +185,7 @@ export function createRoomService({
     code: string,
     input: JoinRoomInput,
     actorUserId?: string,
+    onPasscodeFailure?: (roomCode: string) => Promise<void>,
   ): Promise<JoinRoomResult> {
     const conv = await findActiveRoom(code);
 
@@ -192,11 +194,17 @@ export function createRoomService({
         ? await bcrypt.compare(input.passcode, conv.roomPasscodeHash)
         : false;
       if (!ok) {
+        if (onPasscodeFailure) await onPasscodeFailure(conv.roomCode!);
         throw new HttpError(403, 'INVALID_PASSCODE', 'Incorrect room passcode');
       }
     }
 
     let user = actorUserId ? await User.findById(actorUserId).exec() : null;
+    if (user && user.isDemo && user.demoPairId !== `room:${conv.roomCode}`) {
+      throw new HttpError(403, 'FORBIDDEN', 'Demo accounts cannot join external rooms');
+    }
+
+    const createdGuest = !user;
     if (!user) {
       const name = input.displayName?.trim();
       if (!name) {
@@ -207,34 +215,40 @@ export function createRoomService({
 
     const userId = user._id.toString();
     const convId = conv._id.toString();
-    const alreadyMember = conv.members.some((m) => m.userId.toString() === userId);
-    if (!alreadyMember) {
-      conv.members.push({ userId: user._id, role: 'member', joinedAt: new Date() });
-      await conv.save();
+
+    // Atomic conditional $push avoids duplicate members under concurrent joins.
+    const joinedConv = await Conversation.findOneAndUpdate(
+      { _id: conv._id, 'members.userId': { $ne: user._id } },
+      { $push: { members: { userId: user._id, role: 'member', joinedAt: new Date() } } },
+      { new: true },
+    ).exec();
+
+    let finalConv = joinedConv ?? conv;
+    if (joinedConv) {
       const sysMsg = await messageService.addSystemMessage(convId, `${user.name} joined the room`);
       await emitter.joinConversation([userId], convId);
 
-      const refreshed = (await Conversation.findById(conv._id).exec()) ?? conv;
-      for (const m of refreshed.members) {
+      finalConv = (await Conversation.findById(conv._id).exec()) ?? joinedConv;
+      for (const m of finalConv.members) {
         const mid = m.userId.toString();
-        const dto = await conversationService.toDTO(refreshed, mid);
+        const dto = await conversationService.toDTO(finalConv, mid);
         emitter.toUser(mid, mid === userId ? 'conversation:new' : 'conversation:updated', dto);
       }
       emitter.toConversation(convId, 'message:new', sysMsg);
     }
 
-    if (input.setCookie !== false && !actorUserId) {
+    if (input.setCookie !== false && createdGuest) {
       await tokens.issueRefresh(res, userId);
     }
     const accessToken = tokens.signAccess(userId);
 
     return {
       room: {
-        code: conv.roomCode!,
-        name: conv.name ?? 'Relay Room',
-        memberCount: conv.members.length,
-        requiresPasscode: Boolean(conv.roomPasscodeHash),
-        expiresAt: conv.expiresAt!.toISOString(),
+        code: finalConv.roomCode!,
+        name: finalConv.name ?? 'Relay Room',
+        memberCount: finalConv.members.length,
+        requiresPasscode: Boolean(finalConv.roomPasscodeHash),
+        expiresAt: finalConv.expiresAt!.toISOString(),
       },
       conversationId: convId,
       user: user.toPublic(),

@@ -8,18 +8,27 @@ import {
   callSdpSchema,
   type CallAckResult,
 } from '@chat/shared';
+import type { Redis } from 'ioredis';
 import type { Logger } from 'pino';
+import { consumeRateLimit } from '../../lib/rateLimit.js';
 import type { CallService } from '../../modules/calls/call.service.js';
 import type { SocketHandlerContext } from '../io.js';
 import type { AppSocket } from '../types.js';
 
 export interface CallHandlerContext extends SocketHandlerContext {
+  redis?: Redis;
   callService: CallService;
   logger?: Logger;
 }
 
 export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext): void {
-  const { userId, emitter, conversationService, callService, logger } = ctx;
+  const { userId, redis, emitter, conversationService, callService, logger } = ctx;
+
+  const allow = async (bucket: string, points: number, durSec: number): Promise<boolean> => {
+    if (!redis) return true;
+    const res = await consumeRateLimit(redis, `rl:call:${bucket}:${userId}`, points, durSec);
+    return res.allowed;
+  };
 
   socket.on('call:invite', (payload, ack) => {
     const safeAck = (res: CallAckResult) => {
@@ -28,6 +37,10 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
 
     void (async () => {
       try {
+        if (!(await allow('invite', 10, 60))) {
+          safeAck({ ok: false, error: 'RATE_LIMITED' });
+          return;
+        }
         const parsed = callInviteSchema.safeParse(payload);
         if (!parsed.success) {
           safeAck({ ok: false, error: 'VALIDATION_ERROR' });
@@ -93,72 +106,87 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
   });
 
   socket.on('call:offer', (payload) => {
-    const parsed = callSdpSchema.safeParse(payload);
-    if (!parsed.success) return;
-    const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
-    if (!call) return;
-    emitter.toUser(parsed.data.toUserId, 'call:offer', {
-      callId: parsed.data.callId,
-      fromUserId: userId,
-      sdp: parsed.data.sdp,
-    });
+    void (async () => {
+      if (!(await allow('sdp', 40, 10))) return;
+      const parsed = callSdpSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
+      if (!call) return;
+      emitter.toUser(parsed.data.toUserId, 'call:offer', {
+        callId: parsed.data.callId,
+        fromUserId: userId,
+        sdp: parsed.data.sdp,
+      });
+    })();
   });
 
   socket.on('call:answer', (payload) => {
-    const parsed = callSdpSchema.safeParse(payload);
-    if (!parsed.success) return;
-    const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
-    if (!call) return;
-    emitter.toUser(parsed.data.toUserId, 'call:answer', {
-      callId: parsed.data.callId,
-      fromUserId: userId,
-      sdp: parsed.data.sdp,
-    });
+    void (async () => {
+      if (!(await allow('sdp', 40, 10))) return;
+      const parsed = callSdpSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
+      if (!call) return;
+      emitter.toUser(parsed.data.toUserId, 'call:answer', {
+        callId: parsed.data.callId,
+        fromUserId: userId,
+        sdp: parsed.data.sdp,
+      });
+    })();
   });
 
   socket.on('call:ice', (payload) => {
-    const parsed = callIceSchema.safeParse(payload);
-    if (!parsed.success) return;
-    const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
-    if (!call) return;
-    emitter.toUser(parsed.data.toUserId, 'call:ice', {
-      callId: parsed.data.callId,
-      fromUserId: userId,
-      candidate: parsed.data.candidate,
-    });
+    void (async () => {
+      if (!(await allow('ice', 160, 10))) return;
+      const parsed = callIceSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
+      if (!call) return;
+      emitter.toUser(parsed.data.toUserId, 'call:ice', {
+        callId: parsed.data.callId,
+        fromUserId: userId,
+        candidate: parsed.data.candidate,
+      });
+    })();
   });
 
   socket.on('call:media-state', (payload) => {
-    const parsed = callMediaStateSchema.safeParse(payload);
-    if (!parsed.success) return;
-    const mediaState = {
-      audioEnabled: parsed.data.audioEnabled,
-      videoEnabled: parsed.data.videoEnabled,
-      screenSharing: parsed.data.screenSharing,
-    };
-    const updated = callService.updateMediaState(userId, parsed.data.callId, mediaState);
-    if (!updated) return;
-    for (const peerId of updated.recipients) {
-      emitter.toUser(peerId, 'call:media-state', {
-        callId: parsed.data.callId,
-        userId,
-        mediaState,
-      });
-    }
+    void (async () => {
+      if (!(await allow('media', 30, 10))) return;
+      const parsed = callMediaStateSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const mediaState = {
+        audioEnabled: parsed.data.audioEnabled,
+        videoEnabled: parsed.data.videoEnabled,
+        screenSharing: parsed.data.screenSharing,
+      };
+      const updated = callService.updateMediaState(userId, parsed.data.callId, mediaState);
+      if (!updated) return;
+      for (const peerId of updated.recipients) {
+        emitter.toUser(peerId, 'call:media-state', {
+          callId: parsed.data.callId,
+          userId,
+          mediaState,
+        });
+      }
+    })();
   });
 
   socket.on('call:collab', (payload) => {
-    const parsed = callCollabSchema.safeParse(payload);
-    if (!parsed.success) return;
-    const recipients = callService.getCallRecipients(parsed.data.callId, userId);
-    for (const peerId of recipients) {
-      emitter.toUser(peerId, 'call:collab', {
-        callId: parsed.data.callId,
-        fromUserId: userId,
-        kind: parsed.data.kind,
-        payload: parsed.data.payload,
-      });
-    }
+    void (async () => {
+      if (!(await allow('collab', 80, 10))) return;
+      const parsed = callCollabSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const recipients = callService.getCallRecipients(parsed.data.callId, userId);
+      for (const peerId of recipients) {
+        emitter.toUser(peerId, 'call:collab', {
+          callId: parsed.data.callId,
+          fromUserId: userId,
+          kind: parsed.data.kind,
+          payload: parsed.data.payload,
+        });
+      }
+    })();
   });
 
   socket.on('call:end', (payload) => {

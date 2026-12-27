@@ -388,7 +388,7 @@ export function MessageBubble({
         </div>
 
         {showActions ? (
-          <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-60 shadow-sm transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
             {onReply ? (
               <button
                 type="button"
@@ -470,6 +470,8 @@ export function MessageBubble({
               <button
                 key={r.emoji}
                 type="button"
+                aria-label={`${r.emoji} reaction, ${r.userIds.length}`}
+                aria-pressed={active}
                 onClick={() => onReact?.(message.id, r.emoji)}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.7rem] leading-none transition-colors',

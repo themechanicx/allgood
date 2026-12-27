@@ -239,9 +239,14 @@ export function createStorageService(config: StorageConfig): StorageService {
       if (publicBase) {
         url = `${publicBase}/${key}`;
       } else {
+        const isDoc = !/\.(jpe?g|png|webp|gif|webm|ogg|m4a|mp3|wav)$/i.test(key);
         url = await getSignedUrl(
           s3Client,
-          new GetObjectCommand({ Bucket: bucket, Key: key }),
+          new GetObjectCommand({
+            Bucket: bucket,
+            Key: key,
+            ...(isDoc ? { ResponseContentDisposition: 'attachment' } : {}),
+          }),
           { expiresIn: PRESIGN_TTL_SEC },
         );
       }

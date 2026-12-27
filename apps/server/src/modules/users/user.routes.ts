@@ -106,6 +106,7 @@ export function createUserRouter({
         user.name = input.name;
       }
 
+      let prevAvatarToDelete: string | undefined;
       if (input.avatarKey !== undefined) {
         const prevKey = user.avatarKey;
         if (input.avatarKey === null) {
@@ -114,12 +115,15 @@ export function createUserRouter({
           assertKeyOwnedBy(input.avatarKey, actorHex, 'avatar');
           user.avatarKey = input.avatarKey;
         }
-        if (prevKey && prevKey !== user.avatarKey && storage) {
-          await storage.deleteKeys([prevKey]).catch(() => undefined);
+        if (prevKey && prevKey !== user.avatarKey) {
+          prevAvatarToDelete = prevKey;
         }
       }
 
       await user.save();
+      if (prevAvatarToDelete && storage) {
+        await storage.deleteKeys([prevAvatarToDelete]).catch(() => undefined);
+      }
       const avatarUrl =
         user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
       const publicUser = user.toPublic(avatarUrl);

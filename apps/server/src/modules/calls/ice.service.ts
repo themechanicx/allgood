@@ -55,7 +55,8 @@ export function createIceService(config: IceConfig): IceService {
         }
         config.logger?.warn({ status: res.status }, 'Metered TURN fetch failed; using STUN fallback');
       } catch (err) {
-        config.logger?.warn({ err }, 'Metered TURN request error; using STUN fallback');
+        const msg = err instanceof Error ? err.name : 'unknown';
+        config.logger?.warn({ errorName: msg }, 'Metered TURN request error; using STUN fallback');
       }
     }
 

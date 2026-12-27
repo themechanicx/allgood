@@ -28,12 +28,13 @@ export interface PushService {
 const MAX_SUBSCRIPTIONS_PER_USER = 10;
 
 export function createPushService(config: PushConfig): PushService {
-  const enabled = Boolean(config.publicKey && config.privateKey && config.subject);
+  let enabled = Boolean(config.publicKey && config.privateKey && config.subject);
 
   if (enabled) {
     try {
       webpush.setVapidDetails(config.subject!, config.publicKey!, config.privateKey!);
     } catch (err) {
+      enabled = false;
       config.logger?.error({ err }, 'Invalid VAPID configuration; Web Push disabled');
     }
   }

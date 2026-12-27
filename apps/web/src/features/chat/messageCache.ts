@@ -38,6 +38,7 @@ function mergeMessages(existing: LocalMessage, incoming: LocalMessage): LocalMes
       ...base,
       id: confirmedBase.id,
       deliveredTo,
+      starredByMe: base.starredByMe ?? confirmedBase.starredByMe,
       pending: false,
       failed: false,
     };

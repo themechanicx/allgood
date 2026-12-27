@@ -51,6 +51,7 @@ export interface CallService {
   >;
   reject(actorId: string, callId: string): Promise<void>;
   leave(actorId: string, callId: string): Promise<void>;
+  leaveByConversation(conversationId: string, userId: string): Promise<void>;
   handleUserDisconnect(userId: string): Promise<void>;
   assertParticipant(callId: string, userId: string, peerUserId?: string): InternalCall | null;
   updateMediaState(
@@ -106,6 +107,18 @@ export function createCallService({
       clearTimeout(call.ringTimer);
       call.ringTimer = null;
     }
+  }
+
+  async function isActiveMember(conversationId: string, userId: string): Promise<boolean> {
+    const conv = await Conversation.findOne(
+      { _id: conversationId, 'members.userId': userId },
+      { isEphemeralRoom: 1, expiresAt: 1 },
+    ).lean();
+    if (!conv) return false;
+    if (conv.isEphemeralRoom && conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
+      return false;
+    }
+    return true;
   }
 
   async function loadParticipant(userId: string, kind: CallKind): Promise<CallParticipantDTO> {
@@ -178,7 +191,7 @@ export function createCallService({
         emitter.toConversation(call.conversationId, 'message:new', message);
       }
     } catch {
-      // Avoid unhandled rejection if conversation was deleted while call ended.
+      // Conversation may have been deleted while call ended.
     }
   }
 
@@ -201,14 +214,30 @@ export function createCallService({
       return { ok: true, call: res.call, joinedExisting: true };
     }
 
-    const conv = await Conversation.findById(conversationId, { members: 1 }).lean();
+    const conv = await Conversation.findById(conversationId, {
+      members: 1,
+      isEphemeralRoom: 1,
+      expiresAt: 1,
+    }).lean();
     if (!conv) return { ok: false, error: 'NOT_FOUND' };
+    if (conv.isEphemeralRoom && conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
+      return { ok: false, error: 'ROOM_EXPIRED' };
+    }
 
     const memberIds = conv.members.map((m) => m.userId.toString());
     if (!memberIds.includes(actorId)) return { ok: false, error: 'FORBIDDEN' };
 
     const otherIds = memberIds.filter((id) => id !== actorId);
     const participant = await loadParticipant(actorId, kind);
+
+    // Re-check synchronously after awaits so concurrent invites cannot orphan a call.
+    const racedId = callIdByConv.get(conversationId);
+    if (racedId) {
+      const res = await acceptOrJoin(actorId, racedId);
+      if (!res.ok) return res;
+      return { ok: true, call: res.call, joinedExisting: true };
+    }
+
     const callId = crypto.randomUUID();
     const call: InternalCall = {
       callId,
@@ -256,6 +285,11 @@ export function createCallService({
     const call = callsById.get(callId);
     if (!call || call.finalized) {
       return { ok: false, error: 'CALL_ENDED' };
+    }
+
+    const allowed = await isActiveMember(call.conversationId, actorId);
+    if (!allowed) {
+      return { ok: false, error: 'FORBIDDEN' };
     }
 
     const existing = call.participants.get(actorId);
@@ -309,6 +343,7 @@ export function createCallService({
   async function reject(actorId: string, callId: string): Promise<void> {
     const call = callsById.get(callId);
     if (!call || call.finalized) return;
+    if (!call.invitedIds.has(actorId)) return;
 
     call.invitedIds.delete(actorId);
     if (!call.everConnected && call.invitedIds.size === 0) {
@@ -336,6 +371,12 @@ export function createCallService({
     if (call.participants.size === 0 || (call.everConnected && call.participants.size <= 1)) {
       await finalizeCall(call, call.everConnected ? 'ended' : 'missed', allIds);
     }
+  }
+
+  async function leaveByConversation(conversationId: string, userId: string): Promise<void> {
+    const callId = callIdByConv.get(conversationId);
+    if (!callId) return;
+    await leave(userId, callId);
   }
 
   async function handleUserDisconnect(userId: string): Promise<void> {
@@ -390,6 +431,7 @@ export function createCallService({
     acceptOrJoin,
     reject,
     leave,
+    leaveByConversation,
     handleUserDisconnect,
     assertParticipant,
     updateMediaState,
