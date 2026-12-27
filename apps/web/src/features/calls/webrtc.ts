@@ -5,7 +5,15 @@ import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
 import { useAuth } from '@/stores/auth';
+import { primeCallAudio, stopAllRingtones } from './ringtone';
 import { getInitialMediaState, useCallStore, type NotePayload, type StrokePayload } from './useCallStore';
+
+const AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: { ideal: true },
+  noiseSuppression: { ideal: true },
+  autoGainControl: { ideal: true },
+  channelCount: { ideal: 1 },
+};
 
 class RelayCallManager {
   private pcs = new Map<string, RTCPeerConnection>();
@@ -41,11 +49,7 @@ class RelayCallManager {
     }
     try {
       return await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+        audio: AUDIO_CONSTRAINTS,
         video:
           kind === 'video'
             ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
@@ -55,7 +59,10 @@ class RelayCallManager {
       if (kind === 'video') {
         // Fallback to audio-only when camera is unavailable.
         try {
-          return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          return await navigator.mediaDevices.getUserMedia({
+            audio: AUDIO_CONSTRAINTS,
+            video: false,
+          });
         } catch {
           return null;
         }
@@ -149,20 +156,23 @@ class RelayCallManager {
     };
 
     pc.ontrack = (ev) => {
-      const store = useCallStore.getState();
-      const existingStream = ev.streams[0];
-      if (existingStream) {
-        this.remoteTrackStreams.set(peerId, existingStream);
-        store.setRemoteStream(peerId, existingStream);
-        return;
+      const accumulated = this.remoteTrackStreams.get(peerId) ?? new MediaStream();
+      const sourceStream = ev.streams[0];
+      const incomingTracks = sourceStream ? [...sourceStream.getTracks(), ev.track] : [ev.track];
+      for (const track of incomingTracks) {
+        if (!accumulated.getTracks().some((t) => t.id === track.id)) {
+          accumulated.addTrack(track);
+        }
       }
-      const stream = this.remoteTrackStreams.get(peerId) ?? new MediaStream();
-      if (!stream.getTracks().some((t) => t.id === ev.track.id)) {
-        stream.addTrack(ev.track);
-      }
-      const cloned = new MediaStream(stream.getTracks());
-      this.remoteTrackStreams.set(peerId, cloned);
-      store.setRemoteStream(peerId, cloned);
+      this.remoteTrackStreams.set(peerId, accumulated);
+      const emitSnapshot = () => {
+        if (this.pcs.get(peerId) !== pc) return;
+        const latest = this.remoteTrackStreams.get(peerId);
+        if (!latest) return;
+        useCallStore.getState().setRemoteStream(peerId, new MediaStream(latest.getTracks()));
+      };
+      emitSnapshot();
+      ev.track.onunmute = emitSnapshot;
     };
 
     const syncConnectionStatus = () => {
@@ -225,6 +235,8 @@ class RelayCallManager {
       return;
     }
 
+    stopAllRingtones();
+    primeCallAudio();
     const myAttempt = ++this.attemptId;
     await this.fetchIceServers();
     if (this.attemptId !== myAttempt) return;
@@ -237,6 +249,10 @@ class RelayCallManager {
 
     const initialMedia = getInitialMediaState(kind);
     if (!this.cameraTrack) initialMedia.videoEnabled = false;
+    if (!localStream || localStream.getAudioTracks().length === 0) {
+      initialMedia.audioEnabled = false;
+      toast.warning('Microphone unavailable — allow mic permission so they can hear you');
+    }
     store.setLocalStream(localStream);
     store.setMediaState(initialMedia);
     store.setStatusText('Calling…');
@@ -281,6 +297,8 @@ class RelayCallManager {
   }
 
   async acceptCall(call: ActiveCallDTO): Promise<void> {
+    stopAllRingtones();
+    primeCallAudio();
     const store = useCallStore.getState();
     store.setIncomingCall(null);
     this.joiningCallId = call.callId;
@@ -297,6 +315,10 @@ class RelayCallManager {
 
     const initialMedia = getInitialMediaState(call.kind);
     if (!this.cameraTrack) initialMedia.videoEnabled = false;
+    if (!localStream || localStream.getAudioTracks().length === 0) {
+      initialMedia.audioEnabled = false;
+      toast.warning('Microphone unavailable — allow mic permission so they can hear you');
+    }
     store.setLocalStream(localStream);
     store.setMediaState(initialMedia);
     // Set activeCall before emitting call:accept so early SDP offers/ICE arriving before ack are never dropped.
@@ -336,11 +358,13 @@ class RelayCallManager {
   }
 
   rejectCall(callId: string): void {
+    stopAllRingtones();
     getSocket().emit('call:reject', { callId, reason: 'declined' });
     useCallStore.getState().setIncomingCall(null);
   }
 
   endCall(): void {
+    stopAllRingtones();
     const active = useCallStore.getState().activeCall;
     if (active) {
       getSocket().emit('call:end', { callId: active.callId });
@@ -541,6 +565,7 @@ class RelayCallManager {
   }
 
   cleanup(): void {
+    stopAllRingtones();
     this.attemptId += 1;
     this.joiningCallId = null;
     const store = useCallStore.getState();

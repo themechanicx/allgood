@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Maximize2,
   Mic,
@@ -12,6 +12,7 @@ import {
   PhoneOff,
   Video,
   VideoOff,
+  Volume2,
 } from 'lucide-react';
 import { ChatAvatar } from '@/features/chat/ChatAvatar';
 import { useAuth } from '@/stores/auth';
@@ -21,17 +22,47 @@ import { playOutgoingRingback } from './ringtone';
 import { useCallStore } from './useCallStore';
 import { callManager } from './webrtc';
 
-function RemoteAudio({ stream }: { stream: MediaStream }) {
+function RemoteAudio({
+  peerId,
+  stream,
+  retryNonce,
+  onBlockedChange,
+}: {
+  peerId: string;
+  stream: MediaStream;
+  retryNonce: number;
+  onBlockedChange: (peerId: string, blocked: boolean) => void;
+}) {
   const ref = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.srcObject = stream;
-    void el.play().catch(() => undefined);
-  }, [stream]);
+    const audioTracks = stream.getAudioTracks();
+    const audioOnly = audioTracks.length > 0 ? new MediaStream(audioTracks) : null;
+    el.srcObject = audioOnly;
+    if (!audioOnly) {
+      onBlockedChange(peerId, false);
+      return;
+    }
+    el.play()
+      .then(() => {
+        onBlockedChange(peerId, false);
+      })
+      .catch(() => {
+        onBlockedChange(peerId, true);
+      });
+  }, [peerId, stream, retryNonce, onBlockedChange]);
 
-  return <audio ref={ref} autoPlay playsInline className="sr-only" />;
+  return (
+    <audio
+      ref={ref}
+      autoPlay
+      playsInline
+      aria-hidden="true"
+      className="pointer-events-none fixed h-0 w-0 opacity-0"
+    />
+  );
 }
 
 function VideoTile({
@@ -41,6 +72,7 @@ function VideoTile({
   stream,
   mirror,
   videoEnabled,
+  audioMuted,
   isGroup,
   compact,
 }: {
@@ -50,6 +82,7 @@ function VideoTile({
   stream: MediaStream | null;
   mirror?: boolean;
   videoEnabled: boolean;
+  audioMuted?: boolean;
   isGroup?: boolean;
   compact?: boolean;
 }) {
@@ -58,8 +91,13 @@ function VideoTile({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.srcObject = stream;
-    if (stream) {
+    const videoTracks = stream?.getVideoTracks() ?? [];
+    const videoOnly = videoTracks.length > 0 ? new MediaStream(videoTracks) : null;
+    el.muted = true;
+    el.defaultMuted = true;
+    el.volume = 0;
+    el.srcObject = videoOnly;
+    if (videoOnly) {
       void el.play().catch(() => undefined);
     }
   }, [stream]);
@@ -93,8 +131,9 @@ function VideoTile({
           size={compact ? 'md' : 'lg'}
         />
       ) : null}
-      <span className="absolute bottom-2 left-2 max-w-[85%] truncate rounded-full bg-black/55 px-2.5 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
-        {name}
+      <span className="absolute bottom-2 left-2 inline-flex max-w-[85%] items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
+        <span className="truncate">{name}</span>
+        {audioMuted ? <MicOff className="size-3 shrink-0 text-red-300" aria-label="Muted" /> : null}
       </span>
     </div>
   );
@@ -113,6 +152,31 @@ export function CallOverlay() {
   const setCollabOpen = useCallStore((s) => s.setCollabOpen);
 
   const [elapsed, setElapsed] = useState(0);
+  const [blockedPeers, setBlockedPeers] = useState<Record<string, boolean>>({});
+  const [audioRetryNonce, setAudioRetryNonce] = useState(0);
+
+  const handleBlockedChange = useCallback((peerId: string, blocked: boolean) => {
+    setBlockedPeers((prev) => {
+      if (Boolean(prev[peerId]) === blocked) return prev;
+      const next = { ...prev };
+      if (blocked) next[peerId] = true;
+      else delete next[peerId];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    setBlockedPeers((prev) => {
+      const activeIds = new Set(Object.keys(remoteStreams));
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const [id, flag] of Object.entries(prev)) {
+        if (flag && activeIds.has(id)) next[id] = true;
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [remoteStreams]);
 
   const peers = activeCall ? activeCall.participants.filter((p) => p.userId !== me?.id) : [];
   const ringingTargets = activeCall?.ringingTargets ?? [];
@@ -120,6 +184,7 @@ export function CallOverlay() {
   const primaryTarget = ringingTargets[0] ?? null;
   const isRinging = Boolean(activeCall && !activeCall.connectedAt && peers.length === 0);
   const anyTargetOnline = ringingTargets.length === 0 || ringingTargets.some((t) => t.online);
+  const anyAudioBlocked = Object.values(blockedPeers).some(Boolean);
 
   useEffect(() => {
     if (!activeCall?.connectedAt) {
@@ -160,7 +225,13 @@ export function CallOverlay() {
     );
 
   const remoteAudioNodes = Object.entries(remoteStreams).map(([peerId, stream]) => (
-    <RemoteAudio key={peerId} stream={stream} />
+    <RemoteAudio
+      key={peerId}
+      peerId={peerId}
+      stream={stream}
+      retryNonce={audioRetryNonce}
+      onBlockedChange={handleBlockedChange}
+    />
   ));
 
   if (minimized) {
@@ -179,6 +250,17 @@ export function CallOverlay() {
           />
           <span className="truncate font-medium">{callTitle}</span>
           <span className="shrink-0 text-white/70 tabular-nums">{statusLabel}</span>
+          {anyAudioBlocked ? (
+            <button
+              type="button"
+              onClick={() => setAudioRetryNonce((n) => n + 1)}
+              aria-label="Enable call audio"
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-500"
+            >
+              <Volume2 className="size-3" aria-hidden="true" />
+              Audio
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setMinimized(false)}
@@ -232,6 +314,19 @@ export function CallOverlay() {
           <Minimize2 className="size-4" aria-hidden="true" />
         </button>
       </div>
+
+      {anyAudioBlocked ? (
+        <div className="flex shrink-0 justify-center px-4 pt-3">
+          <button
+            type="button"
+            onClick={() => setAudioRetryNonce((n) => n + 1)}
+            className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-emerald-500"
+          >
+            <Volume2 className="size-4" aria-hidden="true" />
+            Tap to enable call audio
+          </button>
+        </div>
+      ) : null}
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         <div className="relative flex min-h-0 flex-1 items-center justify-center p-4">
@@ -296,6 +391,7 @@ export function CallOverlay() {
                   avatarUrl={peer.avatarUrl}
                   stream={remoteStreams[peer.userId] ?? null}
                   videoEnabled={peer.mediaState.videoEnabled || peer.mediaState.screenSharing}
+                  audioMuted={!peer.mediaState.audioEnabled}
                 />
               ))}
               <VideoTile
@@ -305,6 +401,7 @@ export function CallOverlay() {
                 stream={localStream}
                 mirror={!mediaState.screenSharing}
                 videoEnabled={mediaState.videoEnabled || mediaState.screenSharing}
+                audioMuted={!mediaState.audioEnabled}
               />
             </div>
           )}
@@ -318,6 +415,7 @@ export function CallOverlay() {
                 stream={localStream}
                 mirror={!mediaState.screenSharing}
                 videoEnabled={mediaState.videoEnabled || mediaState.screenSharing}
+                audioMuted={!mediaState.audioEnabled}
                 compact
               />
             </div>

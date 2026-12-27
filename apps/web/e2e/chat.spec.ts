@@ -138,6 +138,32 @@ test.describe.serial('Relay Full Suite E2E', () => {
       )
       .toBe(2);
 
+    // Ensure video tiles never carry audio tracks (prevents local loopback / echo) and dedicated audio elements receive remote audio.
+    for (const dialog of [callDialogA, callDialogB]) {
+      const videoCheck = await dialog.locator('video').evaluateAll((els) =>
+        els.map((el) => {
+          const v = el as HTMLVideoElement;
+          const stream = v.srcObject as MediaStream | null;
+          return { muted: v.muted, audioTracks: stream ? stream.getAudioTracks().length : 0 };
+        }),
+      );
+      expect(videoCheck.length).toBeGreaterThanOrEqual(2);
+      expect(videoCheck.every((v) => v.muted && v.audioTracks === 0)).toBe(true);
+
+      await expect
+        .poll(async () =>
+          dialog.locator('audio').evaluateAll(
+            (els) =>
+              els.filter((el) => {
+                const a = el as HTMLAudioElement;
+                const stream = a.srcObject as MediaStream | null;
+                return Boolean(stream && stream.getAudioTracks().length > 0);
+              }).length,
+          ),
+        )
+        .toBeGreaterThanOrEqual(1);
+    }
+
     await pageA.getByRole('button', { name: 'Whiteboard and code pad' }).click();
     await expect(pageA.getByRole('button', { name: 'Save to chat' })).toBeVisible();
     await pageA.screenshot({ path: path.join(resultsDir, 'call-whiteboard.png') });

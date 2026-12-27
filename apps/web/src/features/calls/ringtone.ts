@@ -1,90 +1,178 @@
 'use client';
 
-type AudioContextCtor = typeof AudioContext;
+const SAMPLE_RATE = 8000;
 
-function createAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const Ctor: AudioContextCtor | undefined =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext;
-    if (!Ctor) return null;
-    const ctx = new Ctor();
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => undefined);
+interface ToneSegment {
+  freqs: number[];
+  startSec: number;
+  durationSec: number;
+  amplitude: number;
+}
+
+function encodeWavBlobUrl(totalSec: number, segments: ToneSegment[]): string {
+  const numSamples = Math.max(1, Math.floor(totalSec * SAMPLE_RATE));
+  const dataBytes = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) {
+      view.setUint8(offset + i, value.charCodeAt(i));
     }
-    return ctx;
-  } catch {
-    return null;
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, SAMPLE_RATE, true);
+  view.setUint32(28, SAMPLE_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  const fadeSamples = Math.floor(0.02 * SAMPLE_RATE);
+  for (let i = 0; i < numSamples; i += 1) {
+    const t = i / SAMPLE_RATE;
+    let sample = 0;
+    for (const seg of segments) {
+      const localT = t - seg.startSec;
+      if (localT < 0 || localT >= seg.durationSec) continue;
+      const segSamples = Math.floor(seg.durationSec * SAMPLE_RATE);
+      const localIdx = Math.floor(localT * SAMPLE_RATE);
+      let env = 1;
+      if (fadeSamples > 0) {
+        if (localIdx < fadeSamples) env = localIdx / fadeSamples;
+        else if (localIdx > segSamples - fadeSamples) env = Math.max(0, (segSamples - localIdx) / fadeSamples);
+      }
+      let wave = 0;
+      for (const freq of seg.freqs) {
+        wave += Math.sin(2 * Math.PI * freq * t);
+      }
+      sample += (wave / seg.freqs.length) * seg.amplitude * env;
+    }
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
   }
+
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
 }
 
-function playTone(
-  ctx: AudioContext,
-  freqs: number[],
-  startOffsetSec: number,
-  durationSec: number,
-  volume: number,
-): void {
-  const now = ctx.currentTime + startOffsetSec;
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(volume, now + 0.02);
-  gain.gain.setValueAtTime(volume, now + Math.max(0.03, durationSec - 0.05));
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-  gain.connect(ctx.destination);
+let outgoingUrl: string | null = null;
+let incomingUrl: string | null = null;
+let silentUrl: string | null = null;
 
-  for (const freq of freqs) {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, now);
-    osc.connect(gain);
-    osc.start(now);
-    osc.stop(now + durationSec + 0.02);
+const activeStoppers = new Set<() => void>();
+
+function getOutgoingUrl(): string | null {
+  if (typeof window === 'undefined' || typeof URL?.createObjectURL !== 'function') return null;
+  if (!outgoingUrl) {
+    outgoingUrl = encodeWavBlobUrl(0.75, [
+      { freqs: [440, 480], startSec: 0, durationSec: 0.75, amplitude: 0.6 },
+    ]);
   }
+  return outgoingUrl;
 }
 
-function startLoop(playCycle: (ctx: AudioContext) => void, intervalMs: number): () => void {
-  const ctx = createAudioContext();
-  if (!ctx) return () => undefined;
+function getIncomingUrl(): string | null {
+  if (typeof window === 'undefined' || typeof URL?.createObjectURL !== 'function') return null;
+  if (!incomingUrl) {
+    incomingUrl = encodeWavBlobUrl(0.6, [
+      { freqs: [587.33], startSec: 0, durationSec: 0.22, amplitude: 0.7 },
+      { freqs: [880], startSec: 0.26, durationSec: 0.34, amplitude: 0.7 },
+    ]);
+  }
+  return incomingUrl;
+}
+
+function getSilentUrl(): string | null {
+  if (typeof window === 'undefined' || typeof URL?.createObjectURL !== 'function') return null;
+  if (!silentUrl) {
+    silentUrl = encodeWavBlobUrl(0.01, []);
+  }
+  return silentUrl;
+}
+
+function startAudioLoop(getUrl: () => string | null, volume: number, intervalMs: number): () => void {
+  const url = getUrl();
+  if (!url || typeof Audio === 'undefined') return () => undefined;
 
   let stopped = false;
-  const run = () => {
-    if (stopped) return;
+  let audio: HTMLAudioElement | null = null;
+  try {
+    audio = new Audio(url);
+    audio.volume = volume;
+    audio.preload = 'auto';
+  } catch {
+    return () => undefined;
+  }
+
+  const trigger = () => {
+    if (stopped || !audio) return;
     try {
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => undefined);
-      }
-      playCycle(ctx);
+      audio.currentTime = 0;
+      void audio.play().catch(() => undefined);
     } catch {
-      // Ignore autoplay or audio output errors.
+      // Ignore autoplay or playback errors.
     }
   };
 
-  run();
-  const timer = setInterval(run, intervalMs);
+  trigger();
+  const timer = setInterval(trigger, intervalMs);
 
-  return () => {
+  const stop = () => {
     if (stopped) return;
     stopped = true;
+    activeStoppers.delete(stop);
     clearInterval(timer);
-    try {
-      void ctx.close().catch(() => undefined);
-    } catch {
-      // Ignore close errors.
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        // Ignore teardown errors.
+      }
+      audio = null;
     }
   };
+
+  activeStoppers.add(stop);
+  return stop;
+}
+
+export function stopAllRingtones(): void {
+  for (const stop of Array.from(activeStoppers)) {
+    stop();
+  }
+}
+
+export function primeCallAudio(): void {
+  const url = getSilentUrl();
+  if (!url || typeof Audio === 'undefined') return;
+  try {
+    const el = new Audio(url);
+    el.volume = 0;
+    const p = el.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        el.pause();
+        el.removeAttribute('src');
+      }).catch(() => undefined);
+    }
+  } catch {
+    // Ignore autoplay restrictions.
+  }
 }
 
 export function playOutgoingRingback(): () => void {
-  return startLoop((ctx) => {
-    playTone(ctx, [440, 480], 0, 0.8, 0.03);
-  }, 3200);
+  return startAudioLoop(getOutgoingUrl, 0.2, 3200);
 }
 
 export function playIncomingRingtone(): () => void {
-  return startLoop((ctx) => {
-    playTone(ctx, [587.33], 0, 0.22, 0.05);
-    playTone(ctx, [880], 0.26, 0.34, 0.05);
-  }, 2400);
+  return startAudioLoop(getIncomingUrl, 0.35, 2400);
 }
