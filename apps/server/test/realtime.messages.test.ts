@@ -545,12 +545,17 @@ describe('realtime messaging, receipts, and typing', () => {
 
     // Carol acks Alice's msg, Bob's msg (duplicate id), system msg, and cross-conv msg
     await delay(20);
+    const deliveredEvents = Promise.all([
+      waitForEvent<DeliveredEvent>(aliceSocket, 'message:delivered'),
+      waitForEvent<DeliveredEvent>(bobSocket, 'message:delivered'),
+    ]);
     carolSocket.emit('message:delivered', {
       conversationId: groupId,
       messageIds: [aliceMsg.id, bobMsg.id, bobMsg.id, sysMsg.id, crossConvMsg.id],
     });
 
-    await delay(150);
+    await deliveredEvents;
+    await delay(50);
 
     expect(aliceDelivered).toEqual([
       { conversationId: groupId, messageIds: [aliceMsg.id], userId: carolId },
