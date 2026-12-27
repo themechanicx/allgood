@@ -1,0 +1,150 @@
+import { presignUploadSchema, type PresignUploadInput } from '@chat/shared';
+import express, { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
+import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
+import {
+  isSafeInlineMime,
+  isValidStorageKey,
+  normalizeMime,
+  sanitizeFileName,
+  type StorageService,
+} from '../../lib/storage.js';
+import { validate } from '../../lib/validate.js';
+import { UploadBlob } from './uploadBlob.model.js';
+
+export interface UploadRouterDeps {
+  redis: Redis;
+  requireAuth: RequestHandler;
+  storage: StorageService;
+}
+
+function readLocalKey(param: string | undefined): string {
+  if (!param) return '';
+  try {
+    return decodeURIComponent(param);
+  } catch {
+    return '';
+  }
+}
+
+export function createUploadRouter({ redis, requireAuth, storage }: UploadRouterDeps): Router {
+  const router = Router();
+  const presignLimit = rateLimit(redis, 'upload', 30, 60);
+
+  router.post(
+    '/presign',
+    express.json({ limit: '100kb' }),
+    requireAuth,
+    presignLimit,
+    validate(presignUploadSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const input = req.body as PresignUploadInput;
+      const result = await storage.presignUpload({
+        userId: req.userId,
+        kind: input.kind,
+        fileName: sanitizeFileName(input.fileName),
+        mime: input.mime,
+        size: input.size,
+      });
+      res.status(200).json(result);
+    }),
+  );
+
+  router.put(
+    '/local/*',
+    express.raw({ type: () => true, limit: '10mb' }),
+    asyncHandler(async (req, res) => {
+      const key = readLocalKey((req.params as Record<string, string>)[0]);
+      const op = String(req.query.op ?? '');
+      const exp = Number.parseInt(String(req.query.exp ?? ''), 10);
+      const mime = normalizeMime(String(req.query.mime ?? ''));
+      const maxBytes = Number.parseInt(String(req.query.max ?? ''), 10);
+      const sig = String(req.query.sig ?? '');
+
+      if (
+        op !== 'put' ||
+        !isValidStorageKey(key) ||
+        !Number.isFinite(maxBytes) ||
+        maxBytes <= 0 ||
+        !storage.verifyLocalSignature({ op: 'put', key, exp, mime, maxBytes, sig })
+      ) {
+        throw new HttpError(403, 'FORBIDDEN', 'Invalid or expired upload signature');
+      }
+
+      const contentTypeHeader = normalizeMime(String(req.headers['content-type'] ?? ''));
+      if (contentTypeHeader && contentTypeHeader !== mime) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Content-Type does not match signed MIME type');
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Upload body is empty');
+      }
+      if (req.body.length > maxBytes) {
+        throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'File exceeds allowed upload size');
+      }
+
+      const ownerMatch = /^(attachment|avatar|voice)s\/([a-fA-F0-9]{24})\//.exec(key);
+      const ownerId = ownerMatch?.[2]?.toLowerCase() ?? '';
+      const fileName = key.split('/').pop() ?? 'file';
+
+      await UploadBlob.findOneAndUpdate(
+        { key },
+        {
+          $set: {
+            mime,
+            size: req.body.length,
+            data: req.body,
+            ownerId,
+            fileName,
+          },
+        },
+        { upsert: true, new: true },
+      ).exec();
+
+      res.status(200).json({ ok: true, key, size: req.body.length });
+    }),
+  );
+
+  router.get(
+    '/local/*',
+    asyncHandler(async (req, res) => {
+      const key = readLocalKey((req.params as Record<string, string>)[0]);
+      const op = String(req.query.op ?? '');
+      const exp = Number.parseInt(String(req.query.exp ?? ''), 10);
+      const sig = String(req.query.sig ?? '');
+
+      if (
+        op !== 'get' ||
+        !isValidStorageKey(key) ||
+        !storage.verifyLocalSignature({ op: 'get', key, exp, sig })
+      ) {
+        throw new HttpError(403, 'FORBIDDEN', 'Invalid or expired download signature');
+      }
+
+      const blob = await UploadBlob.findOne({ key }).lean();
+      if (!blob) {
+        throw new HttpError(404, 'NOT_FOUND', 'File not found');
+      }
+
+      const rawData = blob.data as unknown;
+      const buf = Buffer.isBuffer(rawData)
+        ? rawData
+        : Buffer.from((rawData as { buffer: Uint8Array }).buffer);
+      const disposition = isSafeInlineMime(blob.mime) ? 'inline' : 'attachment';
+      const safeName = sanitizeFileName(blob.fileName);
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', blob.mime);
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+      res.status(200).send(buf);
+    }),
+  );
+
+  return router;
+}

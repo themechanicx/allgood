@@ -1,9 +1,15 @@
 import {
+  deleteMessageSchema,
+  editMessageSchema,
   messageDeliveredSchema,
+  pollVoteSchema,
+  reactMessageSchema,
   readSchema,
+  revealMessageSchema,
   sendMessageSchema,
   type MessageDTO,
   type SendMessageAckResult,
+  type SimpleMessageAckResult,
 } from '@chat/shared';
 import type { Redis } from 'ioredis';
 import type { Types } from 'mongoose';
@@ -93,7 +99,12 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             senderId: userId,
             clientId: parsed.data.clientId,
             text: parsed.data.text,
-            type: 'text',
+            type: parsed.data.type,
+            attachment: parsed.data.attachment,
+            poll: parsed.data.poll,
+            replyToId: parsed.data.replyToId,
+            ephemeralTtlSec: parsed.data.ephemeralTtlSec,
+            silent: parsed.data.silent,
           });
           created = result.created;
           message = result.message;
@@ -123,6 +134,134 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
       } catch (err) {
         logger?.error({ err, userId, socketId: socket.id }, 'Failed to handle message:send');
         safeAck({ ok: false, error: 'INTERNAL_ERROR' });
+      }
+    })();
+  });
+
+  socket.on('message:edit', (payload, ack) => {
+    const safeAck = (res: SimpleMessageAckResult) => {
+      if (typeof ack === 'function') ack(res);
+    };
+    void (async () => {
+      try {
+        const parsed = editMessageSchema.safeParse(payload);
+        if (!parsed.success) {
+          safeAck({ ok: false, error: 'VALIDATION_ERROR' });
+          return;
+        }
+        await conversationService.assertMember(parsed.data.conversationId, userId);
+        const updated = await messageService.editMessage(
+          userId,
+          parsed.data.conversationId,
+          parsed.data.messageId,
+          parsed.data.text,
+        );
+        emitter.toConversation(updated.conversationId, 'message:updated', updated);
+        safeAck({ ok: true, message: updated });
+      } catch (err) {
+        safeAck({ ok: false, error: err instanceof HttpError ? err.code : 'INTERNAL_ERROR' });
+      }
+    })();
+  });
+
+  socket.on('message:delete', (payload, ack) => {
+    const safeAck = (res: SimpleMessageAckResult) => {
+      if (typeof ack === 'function') ack(res);
+    };
+    void (async () => {
+      try {
+        const parsed = deleteMessageSchema.safeParse(payload);
+        if (!parsed.success) {
+          safeAck({ ok: false, error: 'VALIDATION_ERROR' });
+          return;
+        }
+        await conversationService.assertMember(parsed.data.conversationId, userId);
+        const updated = await messageService.deleteMessage(
+          userId,
+          parsed.data.conversationId,
+          parsed.data.messageId,
+        );
+        emitter.toConversation(updated.conversationId, 'message:updated', updated);
+        safeAck({ ok: true, message: updated });
+      } catch (err) {
+        safeAck({ ok: false, error: err instanceof HttpError ? err.code : 'INTERNAL_ERROR' });
+      }
+    })();
+  });
+
+  socket.on('message:react', (payload, ack) => {
+    const safeAck = (res: SimpleMessageAckResult) => {
+      if (typeof ack === 'function') ack(res);
+    };
+    void (async () => {
+      try {
+        const parsed = reactMessageSchema.safeParse(payload);
+        if (!parsed.success) {
+          safeAck({ ok: false, error: 'VALIDATION_ERROR' });
+          return;
+        }
+        await conversationService.assertMember(parsed.data.conversationId, userId);
+        const updated = await messageService.toggleReaction(
+          userId,
+          parsed.data.conversationId,
+          parsed.data.messageId,
+          parsed.data.emoji,
+        );
+        emitter.toConversation(updated.conversationId, 'message:updated', updated);
+        safeAck({ ok: true, message: updated });
+      } catch (err) {
+        safeAck({ ok: false, error: err instanceof HttpError ? err.code : 'INTERNAL_ERROR' });
+      }
+    })();
+  });
+
+  socket.on('poll:vote', (payload, ack) => {
+    const safeAck = (res: SimpleMessageAckResult) => {
+      if (typeof ack === 'function') ack(res);
+    };
+    void (async () => {
+      try {
+        const parsed = pollVoteSchema.safeParse(payload);
+        if (!parsed.success) {
+          safeAck({ ok: false, error: 'VALIDATION_ERROR' });
+          return;
+        }
+        await conversationService.assertMember(parsed.data.conversationId, userId);
+        const updated = await messageService.votePoll(
+          userId,
+          parsed.data.conversationId,
+          parsed.data.messageId,
+          parsed.data.optionId,
+        );
+        emitter.toConversation(updated.conversationId, 'message:updated', updated);
+        safeAck({ ok: true, message: updated });
+      } catch (err) {
+        safeAck({ ok: false, error: err instanceof HttpError ? err.code : 'INTERNAL_ERROR' });
+      }
+    })();
+  });
+
+  socket.on('message:reveal', (payload, ack) => {
+    const safeAck = (res: SimpleMessageAckResult) => {
+      if (typeof ack === 'function') ack(res);
+    };
+    void (async () => {
+      try {
+        const parsed = revealMessageSchema.safeParse(payload);
+        if (!parsed.success) {
+          safeAck({ ok: false, error: 'VALIDATION_ERROR' });
+          return;
+        }
+        await conversationService.assertMember(parsed.data.conversationId, userId);
+        const updated = await messageService.revealEphemeral(
+          userId,
+          parsed.data.conversationId,
+          parsed.data.messageId,
+        );
+        emitter.toConversation(updated.conversationId, 'message:updated', updated);
+        safeAck({ ok: true, message: updated });
+      } catch (err) {
+        safeAck({ ok: false, error: err instanceof HttpError ? err.code : 'INTERNAL_ERROR' });
       }
     })();
   });

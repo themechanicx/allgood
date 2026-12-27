@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import { useParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { DemoBanner } from '@/features/demo/DemoBanner';
+import { CallOverlay } from '@/features/calls/CallOverlay';
+import { IncomingCallModal } from '@/features/calls/IncomingCallModal';
 import { ConversationList } from './ConversationList';
 import { useRealtime } from './useRealtime';
 
@@ -40,6 +42,9 @@ export function ChatShell({ children }: ChatShellProps) {
           {children}
         </main>
       </div>
+
+      <IncomingCallModal />
+      <CallOverlay />
     </div>
   );
 }

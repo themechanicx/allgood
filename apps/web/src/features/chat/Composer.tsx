@@ -6,11 +6,38 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
 } from 'react';
-import { Send } from 'lucide-react';
+import type { MessageDTO, PollInput, SendMessageInput } from '@chat/shared';
+import {
+  BarChart3,
+  BellOff,
+  CalendarClock,
+  Flame,
+  Mic,
+  Paperclip,
+  Plus,
+  Send,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { apiFetch } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
+import { CreatePollDialog } from './CreatePollDialog';
+import { ScheduleMessageDialog } from './ScheduleMessageDialog';
+import { uploadFile } from './upload';
 
 const TYPING_THROTTLE_MS = 3000;
 const TYPING_IDLE_MS = 2500;
@@ -19,15 +46,51 @@ const MAX_TEXTAREA_HEIGHT_PX = 140;
 interface ComposerProps {
   conversationId: string;
   disabled?: boolean;
-  onSend: (text: string) => boolean;
+  replyTo?: MessageDTO | null;
+  editingMessage?: MessageDTO | null;
+  onCancelReply?: () => void;
+  onCancelEdit?: () => void;
+  onSaveEdit?: (messageId: string, text: string) => void;
+  onSend: (
+    text: string,
+    opts?: { replyToId?: string; ephemeralTtlSec?: 30 | 300; silent?: boolean },
+  ) => boolean;
+  onSendRich?: (
+    input: Omit<SendMessageInput, 'conversationId' | 'clientId'>,
+    previewUrl?: string,
+  ) => boolean;
 }
 
-export function Composer({ conversationId, disabled = false, onSend }: ComposerProps) {
+export function Composer({
+  conversationId,
+  disabled = false,
+  replyTo = null,
+  editingMessage = null,
+  onCancelReply,
+  onCancelEdit,
+  onSaveEdit,
+  onSend,
+  onSendRich,
+}: ComposerProps) {
   const [value, setValue] = useState('');
+  const [whisperTtl, setWhisperTtl] = useState<30 | 300 | null>(null);
+  const [silent, setSilent] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastTypingEmitRef = useRef<number>(0);
   const isTypingRef = useRef(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordStartRef = useRef<number>(0);
 
   const emitStopTyping = useCallback(() => {
     if (idleTimerRef.current) {
@@ -61,9 +124,7 @@ export function Composer({ conversationId, disabled = false, onSend }: ComposerP
         }
       }
 
-      if (idleTimerRef.current) {
-        clearTimeout(idleTimerRef.current);
-      }
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       idleTimerRef.current = setTimeout(() => {
         idleTimerRef.current = null;
         if (isTypingRef.current) {
@@ -79,24 +140,32 @@ export function Composer({ conversationId, disabled = false, onSend }: ComposerP
     [conversationId, emitStopTyping],
   );
 
-  // Stop typing and reset composer when conversation changes or unmounts.
   useEffect(() => {
     return () => {
       emitStopTyping();
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      recorderRef.current?.stream.getTracks().forEach((t) => t.stop());
     };
   }, [emitStopTyping]);
 
   useEffect(() => {
     setValue('');
+    setWhisperTtl(null);
+    setSilent(false);
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
   }, [conversationId]);
 
   useEffect(() => {
-    if (disabled) {
-      emitStopTyping();
+    if (editingMessage) {
+      setValue(editingMessage.text);
+      textareaRef.current?.focus();
     }
+  }, [editingMessage]);
+
+  useEffect(() => {
+    if (disabled) emitStopTyping();
   }, [disabled, emitStopTyping]);
 
   const adjustHeight = useCallback(() => {
@@ -106,12 +175,147 @@ export function Composer({ conversationId, disabled = false, onSend }: ComposerP
     el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT_PX)}px`;
   }, []);
 
+  const handleUploadAndSend = async (file: File, kind: 'attachment' | 'voice' = 'attachment', durationSec?: number) => {
+    if (!onSendRich) return;
+    setUploadPct(0);
+    try {
+      const uploaded = await uploadFile(file, kind, setUploadPct, durationSec);
+      const isImage = uploaded.mime.startsWith('image/');
+      const msgType = kind === 'voice' ? 'audio' : isImage ? 'image' : 'file';
+      onSendRich(
+        {
+          type: msgType,
+          text: '',
+          attachment: {
+            key: uploaded.key,
+            name: uploaded.name,
+            size: uploaded.size,
+            mime: uploaded.mime,
+            durationSec: uploaded.durationSec,
+          },
+          replyToId: replyTo?.id,
+          ephemeralTtlSec: whisperTtl ?? undefined,
+          silent: silent || undefined,
+        },
+        uploaded.url,
+      );
+      onCancelReply?.();
+      setWhisperTtl(null);
+      setSilent(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploadPct(null);
+    }
+  };
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void handleUploadAndSend(file, 'attachment');
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const item = Array.from(e.clipboardData.items).find((it) => it.kind === 'file');
+    if (!item) return;
+    const file = item.getAsFile();
+    if (file) {
+      e.preventDefault();
+      void handleUploadAndSend(file, 'attachment');
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) void handleUploadAndSend(file, 'attachment');
+  };
+
+  const startRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast.error('Voice recording is not supported in this browser');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorderRef.current = recorder;
+      recordStartRef.current = Date.now();
+      setRecordSec(0);
+      setIsRecording(true);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSec(Math.floor((Date.now() - recordStartRef.current) / 1000));
+      }, 500);
+      recorder.start();
+    } catch {
+      toast.error('Microphone access denied');
+    }
+  };
+
+  const stopRecording = (send: boolean) => {
+    const recorder = recorderRef.current;
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    setIsRecording(false);
+    if (!recorder) return;
+
+    const elapsedSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+    recorder.onstop = () => {
+      recorder.stream.getTracks().forEach((t) => t.stop());
+      if (send && chunksRef.current.length > 0) {
+        const baseMime = (recorder.mimeType || 'audio/webm').split(';')[0]!;
+        const ext = baseMime.includes('ogg') ? 'ogg' : baseMime.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(chunksRef.current, { type: baseMime });
+        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: baseMime });
+        void handleUploadAndSend(file, 'voice', elapsedSec);
+      }
+      chunksRef.current = [];
+    };
+    recorder.stop();
+    recorderRef.current = null;
+  };
+
+  const handleCreatePoll = (poll: PollInput) => {
+    if (!onSendRich) return;
+    onSendRich({
+      type: 'poll',
+      text: '',
+      poll,
+      replyToId: replyTo?.id,
+      silent: silent || undefined,
+    });
+    onCancelReply?.();
+    setSilent(false);
+  };
+
+  const handleSchedule = async (input: { text: string; scheduledFor: string; silent: boolean }) => {
+    await apiFetch(`/api/conversations/${encodeURIComponent(conversationId)}/scheduled`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    setValue('');
+    setSilent(false);
+    toast.success('Message scheduled');
+  };
+
   const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
     if (disabled) return;
     const next = e.target.value;
     setValue(next);
     adjustHeight();
-    scheduleTypingPing(next);
+    if (!editingMessage) scheduleTypingPing(next);
   };
 
   const handleSubmit = () => {
@@ -119,8 +323,26 @@ export function Composer({ conversationId, disabled = false, onSend }: ComposerP
     const trimmed = value.trim();
     if (!trimmed) return;
     emitStopTyping();
-    if (onSend(trimmed)) {
+
+    if (editingMessage && onSaveEdit) {
+      onSaveEdit(editingMessage.id, trimmed);
       setValue('');
+      onCancelEdit?.();
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+      return;
+    }
+
+    if (
+      onSend(trimmed, {
+        replyToId: replyTo?.id,
+        ephemeralTtlSec: whisperTtl ?? undefined,
+        silent: silent || undefined,
+      })
+    ) {
+      setValue('');
+      onCancelReply?.();
+      setWhisperTtl(null);
+      setSilent(false);
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
         textareaRef.current.focus();
@@ -130,52 +352,244 @@ export function Composer({ conversationId, disabled = false, onSend }: ComposerP
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (disabled) return;
+    if (e.key === 'Escape') {
+      if (editingMessage) onCancelEdit?.();
+      else if (replyTo) onCancelReply?.();
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSubmit();
     }
   };
 
-  const canSend = !disabled && value.trim().length > 0;
+  const hasText = value.trim().length > 0;
+  const showContextBar = Boolean(replyTo || editingMessage || whisperTtl || silent || uploadPct !== null);
 
   return (
-    <div className="shrink-0 bg-background px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-      <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
-        <div
-          className={cn(
-            'flex min-h-11 flex-1 items-end rounded-3xl border border-border-strong/55 bg-card px-4 py-2 shadow-xs transition-colors focus-within:border-ring',
-            disabled && 'opacity-65',
-          )}
-        >
-          <textarea
-            ref={textareaRef}
-            value={value}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            onBlur={emitStopTyping}
-            disabled={disabled}
-            rows={1}
-            maxLength={4000}
-            placeholder="Message"
-            aria-label="Message"
-            className="relay-scroll max-h-[140px] w-full resize-none bg-transparent py-0.5 text-base leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:text-sm sm:leading-5"
-          />
-        </div>
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+      className={cn(
+        'shrink-0 bg-background px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6',
+        isDragging && 'ring-2 ring-inset ring-primary/60',
+      )}
+    >
+      <div className="mx-auto w-full max-w-3xl">
+        {showContextBar ? (
+          <div className="mb-1.5 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card px-3 py-1.5 text-xs">
+            {editingMessage ? (
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                <span className="truncate text-primary font-medium">
+                  Editing message
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCancelEdit?.();
+                    setValue('');
+                  }}
+                  aria-label="Cancel edit"
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : replyTo ? (
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                <span className="truncate text-muted-foreground">
+                  Replying to:{' '}
+                  <span className="text-foreground">
+                    {replyTo.ephemeral
+                      ? 'Whisper message'
+                      : replyTo.text || replyTo.attachment?.name || replyTo.poll?.question || 'Message'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onCancelReply?.()}
+                  aria-label="Cancel reply"
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
 
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={!canSend}
-          aria-label="Send message"
-          className={cn(
-            'inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors',
-            'hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-            'disabled:pointer-events-none disabled:opacity-45',
-          )}
-        >
-          <Send className="size-4.5 translate-x-[-1px]" aria-hidden="true" />
-        </button>
+            {whisperTtl ? (
+              <button
+                type="button"
+                onClick={() => setWhisperTtl(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300"
+              >
+                <Flame className="size-3" aria-hidden="true" />
+                Whisper {whisperTtl === 30 ? '30s' : '5m'}
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {silent ? (
+              <button
+                type="button"
+                onClick={() => setSilent(false)}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 font-medium text-foreground"
+              >
+                <BellOff className="size-3" aria-hidden="true" />
+                Silent
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {uploadPct !== null ? (
+              <span className="font-medium text-primary tabular-nums">
+                Uploading {uploadPct}%…
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          className="hidden"
+          onChange={handleFileChange}
+          accept="image/jpeg,image/png,image/webp,image/gif,audio/*,application/pdf,text/plain,.doc,.docx,.xls,.xlsx,.zip"
+        />
+
+        {isRecording ? (
+          <div className="flex min-h-11 items-center justify-between gap-3 rounded-3xl border border-primary/40 bg-card px-4 py-2">
+            <div className="flex items-center gap-2 text-sm text-foreground">
+              <span className="size-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+              <span className="font-medium tabular-nums">
+                Recording {Math.floor(recordSec / 60)}:{String(recordSec % 60).padStart(2, '0')}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => stopRecording(false)}
+                aria-label="Discard recording"
+                className="inline-flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-danger"
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => stopRecording(true)}
+                aria-label="Send voice message"
+                className="inline-flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
+              >
+                <Square className="size-3.5 fill-current" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-end gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  disabled={disabled || uploadPct !== null}
+                  aria-label="More message options"
+                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border-strong/50 bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                >
+                  <Plus className="size-5" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-52">
+                <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
+                  <Paperclip className="size-4 text-primary" aria-hidden="true" />
+                  Photo or file
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setPollOpen(true)}>
+                  <BarChart3 className="size-4 text-primary" aria-hidden="true" />
+                  Create poll
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setScheduleOpen(true)}>
+                  <CalendarClock className="size-4 text-primary" aria-hidden="true" />
+                  Schedule message
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setWhisperTtl((v) => (v === 30 ? null : 30))}>
+                  <Flame className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  {whisperTtl === 30 ? 'Turn off Whisper (30s)' : 'Whisper · burn in 30s'}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setWhisperTtl((v) => (v === 300 ? null : 300))}>
+                  <Flame className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  {whisperTtl === 300 ? 'Turn off Whisper (5m)' : 'Whisper · burn in 5m'}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setSilent((v) => !v)}>
+                  <BellOff className="size-4 text-muted-foreground" aria-hidden="true" />
+                  {silent ? 'Disable Silent send' : 'Silent send (no ring)'}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <div
+              className={cn(
+                'flex min-h-11 flex-1 items-end rounded-3xl border border-border-strong/55 bg-card px-4 py-2 shadow-xs transition-colors focus-within:border-ring',
+                disabled && 'opacity-65',
+              )}
+            >
+              <textarea
+                id="chat-composer-input"
+                name="message"
+                ref={textareaRef}
+                value={value}
+                onChange={handleChange}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                onBlur={emitStopTyping}
+                disabled={disabled}
+                rows={1}
+                maxLength={4000}
+                placeholder={whisperTtl ? 'Whisper message…' : 'Message'}
+                aria-label="Message"
+                className="relay-scroll max-h-[140px] w-full resize-none bg-transparent py-0.5 text-base leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:text-sm sm:leading-5"
+              />
+            </div>
+
+            {hasText || editingMessage ? (
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={disabled || !hasText}
+                aria-label={editingMessage ? 'Save edit' : 'Send message'}
+                className={cn(
+                  'inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors',
+                  'hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  'disabled:pointer-events-none disabled:opacity-45',
+                )}
+              >
+                <Send className="size-4.5 translate-x-[-1px]" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void startRecording()}
+                disabled={disabled || uploadPct !== null}
+                aria-label="Record voice message"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45"
+              >
+                <Mic className="size-4.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      <CreatePollDialog open={pollOpen} onOpenChange={setPollOpen} onSubmit={handleCreatePoll} />
+      <ScheduleMessageDialog
+        open={scheduleOpen}
+        onOpenChange={setScheduleOpen}
+        initialText={value}
+        silent={silent}
+        onSchedule={handleSchedule}
+      />
     </div>
   );
 }

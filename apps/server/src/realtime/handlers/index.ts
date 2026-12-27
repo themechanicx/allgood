@@ -1,8 +1,10 @@
 import type { Redis } from 'ioredis';
 import type { Logger } from 'pino';
+import type { CallService } from '../../modules/calls/call.service.js';
 import type { MessageService } from '../../modules/messages/message.service.js';
 import type { SocketHandlerContext } from '../io.js';
 import type { AppSocket } from '../types.js';
+import { registerCallHandlers, type CallHandlerContext } from './call.handlers.js';
 import {
   registerMessageHandlers,
   type MessageHandlerContext,
@@ -17,6 +19,7 @@ import {
 export interface RegisterRealtimeHandlersDeps {
   redis: Redis;
   messageService: MessageService;
+  callService?: CallService;
   logger?: Logger;
   onMessage?: OnMessageHook;
   typingTimeoutMs?: number;
@@ -41,8 +44,21 @@ export function registerRealtimeHandlers(
       typingTimeoutMs: deps.typingTimeoutMs,
       timers: typingTimers,
     });
+    if (deps.callService) {
+      registerCallHandlers(socket, {
+        ...ctx,
+        callService: deps.callService,
+        logger: deps.logger,
+      });
+    }
   };
 }
 
-export { registerMessageHandlers, registerTypingHandlers };
-export type { MessageHandlerContext, OnMessageHook, TypingHandlerContext, TypingTimerEntry };
+export { registerCallHandlers, registerMessageHandlers, registerTypingHandlers };
+export type {
+  CallHandlerContext,
+  MessageHandlerContext,
+  OnMessageHook,
+  TypingHandlerContext,
+  TypingTimerEntry,
+};

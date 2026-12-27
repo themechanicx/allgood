@@ -2,17 +2,25 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import type { ActiveCallDTO, CallKind, MessageDTO } from '@chat/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Loader2, Pin, Search, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { callManager } from '@/features/calls/webrtc';
+import { RoomBanner } from '@/features/rooms/RoomBanner';
+import { apiFetch } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
 import { useAuth } from '@/stores/auth';
 import { ChatHeader } from './ChatHeader';
 import { Composer } from './Composer';
 import { formatTypingText } from './format';
 import { GroupInfoSheet } from './GroupInfoSheet';
+import { upsertMessageInPages, type MessagesInfiniteData } from './messageCache';
 import { MessageList } from './MessageList';
 import { flushDeliveredReceipts, isDocumentActive, shouldEmitReadReceipt } from './receipts';
-import { useConversations } from './useConversations';
+import { getMessagesQueryKey, useConversations, usePinMessage } from './useConversations';
 import { useMessages } from './useMessages';
 import { selectTypingUsers, useTypingStore } from './useTypingStore';
 
@@ -22,12 +30,18 @@ interface ChatWorkspaceProps {
 
 export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
   const meId = useAuth((s) => s.user?.id ?? '');
+  const queryClient = useQueryClient();
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [replyTo, setReplyTo] = useState<MessageDTO | null>(null);
+  const [editingMessage, setEditingMessage] = useState<MessageDTO | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<MessageDTO[]>([]);
+  const [jumpToId, setJumpToId] = useState<string | null>(null);
+  const [activeCall, setActiveCall] = useState<ActiveCallDTO | null>(null);
 
-  const {
-    data: conversations,
-    isLoading: isLoadingConversations,
-  } = useConversations();
+  const { data: conversations, isLoading: isLoadingConversations } = useConversations();
+  const pinMutation = usePinMessage(conversationId);
 
   const conversation = conversations?.find((conv) => conv.id === conversationId) ?? null;
 
@@ -41,24 +55,51 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     refetch,
     loadOlder,
     sendMessage,
+    sendRichMessage,
+    editMessage,
+    deleteMessage,
+    reactMessage,
+    votePoll,
+    revealMessage,
     retryMessage,
   } = useMessages(conversationId);
 
   const typingUserIds = useTypingStore(selectTypingUsers(conversationId));
   const typingLabel = conversation ? formatTypingText(typingUserIds, conversation, meId) : null;
 
-  // Reset Group Info drawer when switching conversations.
   useEffect(() => {
     setGroupInfoOpen(false);
+    setReplyTo(null);
+    setEditingMessage(null);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setJumpToId(null);
+    apiFetch<{ call: ActiveCallDTO | null }>(`/api/calls/active/${encodeURIComponent(conversationId)}`)
+      .then((res) => setActiveCall(res.call))
+      .catch(() => setActiveCall(null));
   }, [conversationId]);
 
-  // Acknowledge delivery for incoming messages loaded via HTTP history (deduped across renders).
+  useEffect(() => {
+    if (!searchOpen || !searchQuery.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      apiFetch<{ messages: MessageDTO[] }>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages?q=${encodeURIComponent(searchQuery.trim())}`,
+      )
+        .then((res) => setSearchResults(res.messages))
+        .catch(() => setSearchResults([]));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [conversationId, searchOpen, searchQuery]);
+
   useEffect(() => {
     if (!meId || messages.length === 0) return;
     flushDeliveredReceipts(getSocket(), conversationId, messages, meId);
   }, [conversationId, meId, messages]);
 
-  // Emit message:read when viewing this conversation with a focused visible window.
   useEffect(() => {
     if (!meId || !conversation || !latestConfirmedId) return;
     if (!isDocumentActive()) return;
@@ -68,6 +109,35 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     if (!socket.connected) return;
     socket.emit('message:read', { conversationId, messageId: latestConfirmedId });
   }, [conversation, conversationId, latestConfirmedId, meId]);
+
+  const handleToggleStar = async (messageId: string, nextStarred: boolean) => {
+    try {
+      await apiFetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/star`,
+        { method: nextStarred ? 'POST' : 'DELETE' },
+      );
+      const target = messages.find((m) => m.id === messageId);
+      if (target) {
+        queryClient.setQueryData<MessagesInfiniteData>(getMessagesQueryKey(conversationId), (prev) =>
+          upsertMessageInPages(prev, { ...target, starredByMe: nextStarred }).data,
+        );
+      }
+      toast.success(nextStarred ? 'Message starred' : 'Star removed');
+    } catch {
+      toast.error('Could not update star');
+    }
+  };
+
+  const handlePin = (messageId: string | null) => {
+    pinMutation.mutate(messageId, {
+      onSuccess: () => toast.success(messageId ? 'Message pinned' : 'Unpinned'),
+      onError: () => toast.error('Could not update pin'),
+    });
+  };
+
+  const handleStartCall = (kind: CallKind) => {
+    void callManager.startCall(conversationId, kind);
+  };
 
   if (!conversation) {
     if (isLoadingConversations) {
@@ -100,12 +170,97 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      {conversation.isEphemeralRoom && conversation.roomCode ? (
+        <RoomBanner roomCode={conversation.roomCode} expiresAt={conversation.expiresAt ?? null} />
+      ) : null}
+
       <ChatHeader
         conversation={conversation}
         meId={meId}
         typingLabel={typingLabel}
+        activeCall={activeCall}
+        onStartCall={handleStartCall}
+        onToggleSearch={() => {
+          setSearchOpen((v) => !v);
+          setSearchQuery('');
+          setSearchResults([]);
+        }}
         onOpenGroupInfo={() => setGroupInfoOpen(true)}
       />
+
+      {searchOpen ? (
+        <div className="shrink-0 border-b border-border bg-card px-3 py-2 sm:px-4">
+          <div className="flex items-center gap-2">
+            <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Input
+              id="in-chat-search"
+              name="inChatSearch"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search messages in this chat…"
+              autoFocus
+              className="h-8 text-sm"
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setSearchOpen(false)}
+              aria-label="Close search"
+              className="size-8 shrink-0"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+          {searchResults.length > 0 ? (
+            <ul className="relay-scroll mt-2 max-h-40 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border bg-background">
+              {searchResults.map((hit) => (
+                <li key={hit.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJumpToId(hit.id);
+                      setSearchOpen(false);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-xs hover:bg-accent"
+                  >
+                    <span className="line-clamp-1 text-foreground">
+                      {hit.text || hit.attachment?.name || hit.poll?.question}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : searchQuery.trim() ? (
+            <p className="mt-1.5 text-xs text-muted-foreground">No matches found.</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {conversation.pinnedMessage ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3 py-1.5 text-xs sm:px-4">
+          <button
+            type="button"
+            onClick={() => setJumpToId(conversation.pinnedMessage!.id)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          >
+            <Pin className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate text-foreground">
+              {conversation.pinnedMessage.text ||
+                conversation.pinnedMessage.attachment?.name ||
+                conversation.pinnedMessage.poll?.question ||
+                'Pinned message'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handlePin(null)}
+            aria-label="Unpin message"
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
 
       <MessageList
         conversation={conversation}
@@ -116,15 +271,37 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         isError={isMessagesError}
         isFetchingOlder={isFetchingOlder}
         typingLabel={typingLabel}
+        jumpToMessageId={jumpToId}
         onRetryLoad={() => void refetch()}
         onLoadOlder={loadOlder}
         onRetryMessage={retryMessage}
+        onReply={(msg) => {
+          setEditingMessage(null);
+          setReplyTo(msg);
+        }}
+        onEdit={(msg) => {
+          setReplyTo(null);
+          setEditingMessage(msg);
+        }}
+        onDelete={deleteMessage}
+        onReact={reactMessage}
+        onVotePoll={votePoll}
+        onReveal={revealMessage}
+        onPin={(id) => handlePin(id)}
+        onToggleStar={(id, next) => void handleToggleStar(id, next)}
+        onCallBack={handleStartCall}
       />
 
       <Composer
         conversationId={conversationId}
         disabled={isLoadingMessages || isMessagesError}
+        replyTo={replyTo}
+        editingMessage={editingMessage}
+        onCancelReply={() => setReplyTo(null)}
+        onCancelEdit={() => setEditingMessage(null)}
+        onSaveEdit={editMessage}
         onSend={sendMessage}
+        onSendRich={sendRichMessage}
       />
 
       {conversation.type === 'group' ? (

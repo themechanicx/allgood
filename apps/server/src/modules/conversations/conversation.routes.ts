@@ -2,11 +2,13 @@ import {
   addMembersSchema,
   createDirectSchema,
   createGroupSchema,
-  renameGroupSchema,
+  pinMessageSchema,
+  updateGroupSchema,
   type AddMembersInput,
   type CreateDirectInput,
   type CreateGroupInput,
-  type RenameGroupInput,
+  type PinMessageInput,
+  type UpdateGroupInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
@@ -66,13 +68,27 @@ export function createConversationRouter({
 
   router.patch(
     '/:id',
-    validate(renameGroupSchema),
+    validate(updateGroupSchema),
     asyncHandler(async (req, res) => {
-      const body = req.body as RenameGroupInput;
-      const conversation = await conversationService.renameGroup(
+      const body = req.body as UpdateGroupInput;
+      const conversation = await conversationService.updateGroup(
         getActorId(req.userId),
         req.params.id ?? '',
-        body.name,
+        body,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.patch(
+    '/:id/pin',
+    validate(pinMessageSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as PinMessageInput;
+      const conversation = await conversationService.pinMessage(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        body.messageId,
       );
       res.status(200).json(conversation);
     }),

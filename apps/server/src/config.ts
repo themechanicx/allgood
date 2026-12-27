@@ -49,6 +49,26 @@ const configSchema = z
       .url('WEB_ORIGIN must be a valid URL'),
     DEMO_BOT_ENABLED: parseBooleanEnv(true),
     TRUST_PROXY: parseTrustProxyEnv(0),
+
+    // Optional Phase 2: Cloudflare R2 (falls back to Mongo UploadBlob with HMAC-signed URLs when unset).
+    R2_ENDPOINT: optionalNonEmptyString,
+    R2_ACCESS_KEY_ID: optionalNonEmptyString,
+    R2_SECRET_ACCESS_KEY: optionalNonEmptyString,
+    R2_BUCKET: optionalNonEmptyString,
+    R2_PUBLIC_URL: optionalNonEmptyString,
+    SERVER_PUBLIC_URL: optionalNonEmptyString,
+
+    // Optional Phase 3-4: Metered.ca or static TURN credentials (falls back to public STUN when unset).
+    METERED_APP_NAME: optionalNonEmptyString,
+    METERED_API_KEY: optionalNonEmptyString,
+    TURN_URL: optionalNonEmptyString,
+    TURN_USERNAME: optionalNonEmptyString,
+    TURN_CREDENTIAL: optionalNonEmptyString,
+
+    // Optional Phase 5: Web Push VAPID keys (notifications disabled gracefully when unset).
+    VAPID_PUBLIC_KEY: optionalNonEmptyString,
+    VAPID_PRIVATE_KEY: optionalNonEmptyString,
+    VAPID_SUBJECT: optionalNonEmptyString,
   })
   .superRefine((val, ctx) => {
     if (val.USE_IN_MEMORY_DB && val.NODE_ENV === 'production') {

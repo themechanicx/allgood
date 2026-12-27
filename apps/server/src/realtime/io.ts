@@ -35,6 +35,7 @@ export interface CreateIODeps {
   webOrigin: string;
   logger?: Logger;
   registerHandlers?: (socket: AppSocket, ctx: SocketHandlerContext) => void;
+  onUserOffline?: (userId: string) => void | Promise<void>;
 }
 
 const pendingCleanupsByIO = new WeakMap<AppServer, Set<Promise<void>>>();
@@ -112,6 +113,11 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
         try {
           const { wentOffline, lastSeen } = await disconnectPresence(deps.presence, userId);
           if (wentOffline) {
+            if (deps.onUserOffline) {
+              await Promise.resolve(deps.onUserOffline(userId)).catch((err: unknown) => {
+                deps.logger?.error({ err, userId }, 'onUserOffline hook failed');
+              });
+            }
             const peerIds = await deps.conversationService.getPeerUserIds(userId);
             const payload = {
               userId,

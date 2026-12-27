@@ -1,9 +1,48 @@
 'use client';
 
-import { AlertCircle, Check, CheckCheck, Clock, RotateCcw } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { MessageDTO } from '@chat/shared';
+import {
+  AlertCircle,
+  BellOff,
+  Check,
+  CheckCheck,
+  Clock,
+  Download,
+  Eye,
+  FileText,
+  Flame,
+  MoreHorizontal,
+  Pencil,
+  Phone,
+  Pin,
+  Reply,
+  RotateCcw,
+  Star,
+  Trash2,
+  Video,
+} from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { formatMessageTime } from './format';
+import { MediaLightbox } from './MediaLightbox';
+import { PollCard } from './PollCard';
+import { RichText } from './RichText';
 import type { LocalMessage, MessageDeliveryStatus } from './ticks';
+import { VoicePlayer } from './VoicePlayer';
+
+const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface StatusTicksProps {
   status: MessageDeliveryStatus;
@@ -62,6 +101,7 @@ export function StatusTicks({ status, variant = 'bubble' }: StatusTicksProps) {
 
 interface MessageBubbleProps {
   message: LocalMessage;
+  meId?: string;
   isOwn: boolean;
   isGroup: boolean;
   senderName?: string;
@@ -69,10 +109,21 @@ interface MessageBubbleProps {
   isLastInGroup: boolean;
   status?: MessageDeliveryStatus;
   onRetry?: (clientId: string) => void;
+  onReply?: (message: MessageDTO) => void;
+  onEdit?: (message: MessageDTO) => void;
+  onDelete?: (messageId: string) => void;
+  onReact?: (messageId: string, emoji: string) => void;
+  onVotePoll?: (messageId: string, optionId: string) => void;
+  onReveal?: (messageId: string) => void;
+  onPin?: (messageId: string) => void;
+  onToggleStar?: (messageId: string, nextStarred: boolean) => void;
+  onJumpTo?: (messageId: string) => void;
+  onCallBack?: (kind: 'audio' | 'video') => void;
 }
 
 export function MessageBubble({
   message,
+  meId = '',
   isOwn,
   isGroup,
   senderName,
@@ -80,7 +131,35 @@ export function MessageBubble({
   isLastInGroup,
   status,
   onRetry,
+  onReply,
+  onEdit,
+  onDelete,
+  onReact,
+  onVotePoll,
+  onReveal,
+  onPin,
+  onToggleStar,
+  onJumpTo,
+  onCallBack,
 }: MessageBubbleProps) {
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [burnLeft, setBurnLeft] = useState<number | null>(null);
+
+  useEffect(() => {
+    const exp = message.ephemeral?.expiresAt;
+    if (!exp) {
+      setBurnLeft(null);
+      return;
+    }
+    const update = () => {
+      const s = Math.max(0, Math.ceil((Date.parse(exp) - Date.now()) / 1000));
+      setBurnLeft(s);
+    };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [message.ephemeral?.expiresAt]);
+
   if (message.type === 'system') {
     return (
       <div className="my-2 flex justify-center px-4">
@@ -91,42 +170,321 @@ export function MessageBubble({
     );
   }
 
+  if (message.type === 'call' && message.callInfo) {
+    const isVideo = message.callInfo.kind === 'video';
+    const isMissed = message.callInfo.status !== 'completed';
+    return (
+      <div className="my-2 flex justify-center px-4">
+        <div className="flex items-center gap-2.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs shadow-2xs">
+          {isVideo ? (
+            <Video className={cn('size-3.5', isMissed ? 'text-danger' : 'text-primary')} aria-hidden="true" />
+          ) : (
+            <Phone className={cn('size-3.5', isMissed ? 'text-danger' : 'text-primary')} aria-hidden="true" />
+          )}
+          <span className="font-medium text-foreground">{message.text}</span>
+          {onCallBack ? (
+            <button
+              type="button"
+              onClick={() => onCallBack(message.callInfo!.kind)}
+              className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary hover:bg-primary/20"
+            >
+              Call back
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   const timeLabel = formatMessageTime(message.createdAt);
+  const isDeleted = Boolean(message.deletedAt);
+  const isLockedWhisper =
+    !isDeleted && Boolean(message.ephemeral) && !message.ephemeral?.expiresAt && !isOwn;
+  const canEdit =
+    isOwn &&
+    !isDeleted &&
+    message.type === 'text' &&
+    Date.now() - Date.parse(message.createdAt) <= 15 * 60 * 1000 &&
+    !message.pending;
+  const showActions = !isDeleted && !message.pending && !message.failed && Boolean(onReact || onReply);
 
   return (
-    <div className={cn('flex flex-col', isOwn ? 'items-end' : 'items-start')}>
-      <div
-        className={cn(
-          'relative max-w-[82%] rounded-2xl px-3.5 py-2 text-[0.9375rem] leading-relaxed shadow-xs sm:max-w-[70%] sm:text-sm',
-          isOwn
-            ? cn(
-                'bg-bubble-out text-bubble-out-foreground',
-                isLastInGroup && 'rounded-br-sm',
-                message.failed && 'ring-1 ring-danger-border/80',
-              )
-            : cn(
-                'border border-bubble-in-border bg-bubble-in text-bubble-in-foreground',
-                isLastInGroup && 'rounded-bl-sm',
-              ),
-        )}
-      >
-        {isGroup && !isOwn && showSenderName && senderName ? (
-          <p className="mb-0.5 text-xs font-semibold text-primary">{senderName}</p>
-        ) : null}
+    <div
+      data-message-id={message.id}
+      className={cn('group relative flex flex-col', isOwn ? 'items-end' : 'items-start')}
+    >
+      <div className={cn('flex max-w-[85%] items-center gap-1.5 sm:max-w-[72%]', isOwn ? 'flex-row-reverse' : 'flex-row')}>
+        <div
+          className={cn(
+            'relative rounded-2xl px-3.5 py-2 text-[0.9375rem] leading-relaxed shadow-xs sm:text-sm',
+            isOwn
+              ? cn(
+                  'bg-bubble-out text-bubble-out-foreground',
+                  isLastInGroup && 'rounded-br-sm',
+                  message.failed && 'ring-1 ring-danger-border/80',
+                )
+              : cn(
+                  'border border-bubble-in-border bg-bubble-in text-bubble-in-foreground',
+                  isLastInGroup && 'rounded-bl-sm',
+                ),
+            isDeleted && 'opacity-70 italic',
+          )}
+        >
+          {isGroup && !isOwn && showSenderName && senderName ? (
+            <p className="mb-0.5 text-xs font-semibold text-primary">{senderName}</p>
+          ) : null}
 
-        <div className="break-words whitespace-pre-wrap">
-          <span>{message.text}</span>
-          <span
+          {message.ephemeral && !isDeleted ? (
+            <div
+              className={cn(
+                'mb-1 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[0.65rem] font-medium',
+                isOwn ? 'bg-white/15 text-amber-200' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+              )}
+            >
+              <Flame className="size-3" aria-hidden="true" />
+              {burnLeft !== null ? `Burns in ${burnLeft}s` : `Whisper · ${message.ephemeral.ttlSeconds === 30 ? '30s' : '5m'}`}
+            </div>
+          ) : null}
+
+          {message.replyTo && !isDeleted ? (
+            <button
+              type="button"
+              onClick={() => onJumpTo?.(message.replyTo!.id)}
+              className={cn(
+                'mb-1.5 block w-full rounded-lg border-l-2 px-2.5 py-1 text-left text-xs transition-opacity hover:opacity-90',
+                isOwn
+                  ? 'border-white/70 bg-black/15 text-bubble-out-foreground/90'
+                  : 'border-primary bg-muted/70 text-muted-foreground',
+              )}
+            >
+              <span className="line-clamp-1">
+                {message.replyTo.deleted
+                  ? 'Message deleted'
+                  : message.replyTo.text || message.replyTo.attachmentName || message.replyTo.type}
+              </span>
+            </button>
+          ) : null}
+
+          {isDeleted ? (
+            <p className="text-xs">This message was deleted</p>
+          ) : isLockedWhisper ? (
+            <button
+              type="button"
+              onClick={() => onReveal?.(message.id)}
+              className="flex items-center gap-2 rounded-xl border border-dashed border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-amber-500/20"
+            >
+              <Eye className="size-4 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+              Tap to reveal whisper
+            </button>
+          ) : (
+            <div className="break-words whitespace-pre-wrap">
+              {message.type === 'image' && message.attachment ? (
+                <div className="mb-1">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    className="block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={message.attachment.url}
+                      alt={message.attachment.name}
+                      className="max-h-72 w-full min-w-[160px] object-cover"
+                    />
+                  </button>
+                  <MediaLightbox
+                    open={lightboxOpen}
+                    onOpenChange={setLightboxOpen}
+                    url={message.attachment.url}
+                    name={message.attachment.name}
+                    mime={message.attachment.mime}
+                  />
+                </div>
+              ) : null}
+
+              {message.type === 'file' && message.attachment ? (
+                <div
+                  className={cn(
+                    'mb-1 flex min-w-[210px] items-center gap-2.5 rounded-xl px-2.5 py-2',
+                    isOwn ? 'bg-black/15' : 'bg-muted/70',
+                  )}
+                >
+                  <FileText className="size-5 shrink-0 opacity-85" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium">{message.attachment.name}</p>
+                    <p className="text-[0.6875rem] opacity-75">{formatBytes(message.attachment.size)}</p>
+                  </div>
+                  {message.attachment.mime === 'application/pdf' ? (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxOpen(true)}
+                      className="rounded px-1.5 py-0.5 text-[0.6875rem] font-medium underline underline-offset-2"
+                    >
+                      View
+                    </button>
+                  ) : null}
+                  <a
+                    href={message.attachment.url}
+                    download={message.attachment.name}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Download ${message.attachment.name}`}
+                    className="rounded-md p-1 hover:bg-black/10"
+                  >
+                    <Download className="size-4" aria-hidden="true" />
+                  </a>
+                  {message.attachment.mime === 'application/pdf' ? (
+                    <MediaLightbox
+                      open={lightboxOpen}
+                      onOpenChange={setLightboxOpen}
+                      url={message.attachment.url}
+                      name={message.attachment.name}
+                      mime={message.attachment.mime}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+
+              {message.type === 'audio' && message.attachment ? (
+                <VoicePlayer
+                  url={message.attachment.url}
+                  durationSec={message.attachment.durationSec}
+                  isOwn={isOwn}
+                />
+              ) : null}
+
+              {message.type === 'poll' && message.poll ? (
+                <PollCard
+                  poll={message.poll}
+                  meId={meId}
+                  isOwn={isOwn}
+                  onVote={(optId) => onVotePoll?.(message.id, optId)}
+                />
+              ) : null}
+
+              {message.text ? (
+                <span>
+                  <RichText text={message.text} isOwn={isOwn} />
+                </span>
+              ) : null}
+            </div>
+          )}
+
+          <div
             className={cn(
-              'ml-2 inline-flex translate-y-[2px] items-center gap-1 align-bottom text-[0.6875rem] leading-none tabular-nums select-none',
+              'mt-0.5 flex items-center justify-end gap-1 text-[0.6875rem] leading-none tabular-nums select-none',
               isOwn ? 'text-bubble-out-foreground/90' : 'text-muted-foreground',
             )}
           >
+            {message.silent ? (
+              <span title="Sent silently" aria-label="Silent">
+                <BellOff className="size-3" aria-hidden="true" />
+              </span>
+            ) : null}
+            {message.editedAt && !isDeleted ? <span>edited</span> : null}
             <time dateTime={message.createdAt}>{timeLabel}</time>
-            {isOwn && status ? <StatusTicks status={status} variant="bubble" /> : null}
-          </span>
+            {isOwn && status && !isDeleted ? <StatusTicks status={status} variant="bubble" /> : null}
+          </div>
         </div>
+
+        {showActions ? (
+          <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            {onReply ? (
+              <button
+                type="button"
+                onClick={() => onReply(message)}
+                aria-label="Reply"
+                title="Reply"
+                className="rounded-full p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <Reply className="size-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Message actions"
+                  className="rounded-full p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align={isOwn ? 'end' : 'start'} className="w-48">
+                {onReact ? (
+                  <div className="flex items-center justify-between px-2 py-1">
+                    {QUICK_EMOJIS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => onReact(message.id, emoji)}
+                        className="rounded-md px-1 py-0.5 text-base hover:bg-accent"
+                        aria-label={`React ${emoji}`}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {onToggleStar ? (
+                  <DropdownMenuItem
+                    onSelect={() => onToggleStar(message.id, !message.starredByMe)}
+                  >
+                    <Star className={cn('size-4', message.starredByMe && 'fill-amber-400 text-amber-500')} aria-hidden="true" />
+                    {message.starredByMe ? 'Unstar' : 'Star message'}
+                  </DropdownMenuItem>
+                ) : null}
+                {onPin ? (
+                  <DropdownMenuItem onSelect={() => onPin(message.id)}>
+                    <Pin className="size-4" aria-hidden="true" />
+                    Pin message
+                  </DropdownMenuItem>
+                ) : null}
+                {canEdit && onEdit ? (
+                  <DropdownMenuItem onSelect={() => onEdit(message)}>
+                    <Pencil className="size-4" aria-hidden="true" />
+                    Edit
+                  </DropdownMenuItem>
+                ) : null}
+                {isOwn && onDelete ? (
+                  <DropdownMenuItem
+                    onSelect={() => onDelete(message.id)}
+                    className="text-danger focus:text-danger"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    Delete
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ) : null}
       </div>
+
+      {!isDeleted && message.reactions && message.reactions.length > 0 ? (
+        <div className={cn('mt-0.5 flex flex-wrap gap-1 px-1', isOwn ? 'justify-end' : 'justify-start')}>
+          {message.reactions.map((r) => {
+            const active = r.userIds.includes(meId);
+            return (
+              <button
+                key={r.emoji}
+                type="button"
+                onClick={() => onReact?.(message.id, r.emoji)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.7rem] leading-none transition-colors',
+                  active
+                    ? 'border-primary/60 bg-primary/15 text-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:bg-accent',
+                )}
+              >
+                <span>{r.emoji}</span>
+                <span className="tabular-nums">{r.userIds.length}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {isOwn && message.failed && onRetry ? (
         <button

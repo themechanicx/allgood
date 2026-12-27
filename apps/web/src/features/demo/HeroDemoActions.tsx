@@ -4,8 +4,9 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
 import { resetClientSessionState } from '@/lib/resetSession';
 import { getDemoErrorMessage, startFreshDemo } from './demoApi';
 
@@ -14,6 +15,7 @@ export function HeroDemoActions() {
   const queryClient = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [roomOpen, setRoomOpen] = useState(false);
 
   const handleStartDemo = async () => {
     if (starting) return;
@@ -58,15 +60,28 @@ export function HeroDemoActions() {
         </Button>
       </div>
 
-      <p className="mt-4 text-sm text-muted-foreground">
-        Already have an account?{' '}
-        <Link
-          href="/login"
-          className="font-medium text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+        <button
+          type="button"
+          onClick={() => setRoomOpen(true)}
+          className="inline-flex items-center gap-1 font-medium text-primary underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          Sign in
-        </Link>
+          <Sparkles className="size-3.5" aria-hidden="true" />
+          Create Instant Room
+        </button>
+        <span aria-hidden="true">·</span>
+        <span>
+          Have an account?{' '}
+          <Link
+            href="/login"
+            className="font-medium text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            Sign in
+          </Link>
+        </span>
       </p>
+
+      <CreateRoomDialog open={roomOpen} onOpenChange={setRoomOpen} />
 
       {error ? (
         <div

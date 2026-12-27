@@ -119,6 +119,7 @@ Run this quick end-to-end check on your live URLs:
 
 Once linked, pushing commits to your default branch on GitHub automatically redeploys **Vercel** and **Render** (and runs GitHub Actions lint, typecheck, unit/integration tests, and Playwright E2E against real Mongo + Redis containers).
 
-Environment variables coming in later phases:
-- **Phase 2 (File/Image Sharing):** Add Cloudflare R2 bucket credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`).
-- **Phase 3 (1:1 Audio/Video Calls):** Add Metered.ca TURN API credentials so WebRTC calls connect across strict NATs and mobile networks.
+Optional environment variables for Phases 2–5 (all optional — the app boots and degrades gracefully without them):
+- **Phase 2 (Cloudflare R2, 25 MB uploads):** `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` (optional). Without R2, Relay automatically uses HMAC-signed MongoDB blob storage (10 MB cap).
+- **Phase 3–4 (TURN relay for strict NATs):** `METERED_APP_NAME`, `METERED_API_KEY` (or static `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`). Without TURN, Relay uses public Google STUN servers.
+- **Phase 5 (Web Push notifications):** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:you@example.com`). Generate keys via `npx web-push generate-vapid-keys`.

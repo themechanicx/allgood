@@ -1,0 +1,369 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import type { UploadKind } from '@chat/shared';
+import { HttpError } from './errors.js';
+import { UploadBlob } from '../modules/uploads/uploadBlob.model.js';
+
+export const R2_MAX_FILE_BYTES = 25 * 1024 * 1024;
+export const R2_MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+export const LOCAL_MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const LOCAL_MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const AUDIO_MIMES = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/x-wav',
+]);
+const DOC_MIMES = new Set([
+  'application/pdf',
+  'text/plain',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/zip',
+]);
+
+const EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/zip': 'zip',
+};
+
+const STORAGE_KEY_RE = /^(attachment|avatar|voice)s\/([a-fA-F0-9]{24})\/[a-zA-Z0-9._-]+$/;
+const SAFE_INLINE_MIMES = new Set([...IMAGE_MIMES, ...AUDIO_MIMES, 'application/pdf']);
+const PRESIGN_TTL_SEC = 3600;
+const GET_URL_CACHE_MS = 30 * 60 * 1000;
+
+export function normalizeMime(raw: string): string {
+  return raw.split(';')[0]?.trim().toLowerCase() ?? '';
+}
+
+export function isAllowedMime(kind: UploadKind, mime: string): boolean {
+  const norm = normalizeMime(mime);
+  if (kind === 'avatar') return IMAGE_MIMES.has(norm);
+  if (kind === 'voice') return AUDIO_MIMES.has(norm);
+  return IMAGE_MIMES.has(norm) || AUDIO_MIMES.has(norm) || DOC_MIMES.has(norm);
+}
+
+export function isSafeInlineMime(mime: string): boolean {
+  return SAFE_INLINE_MIMES.has(normalizeMime(mime));
+}
+
+export function sanitizeFileName(name: string): string {
+  const base = path.basename(name).replace(/[\r\n\0"\\]/g, '_').trim();
+  return base.slice(0, 120) || 'file';
+}
+
+export function isValidStorageKey(key: string): boolean {
+  return STORAGE_KEY_RE.test(key) && !key.includes('..');
+}
+
+export function assertKeyOwnedBy(key: string, userId: string, expectedKind?: UploadKind): void {
+  const match = STORAGE_KEY_RE.exec(key);
+  if (!match || key.includes('..')) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid storage object key');
+  }
+  const kindPart = match[1] as UploadKind;
+  const ownerId = match[2]!.toLowerCase();
+  if (ownerId !== userId.toLowerCase()) {
+    throw new HttpError(403, 'FORBIDDEN', 'You do not own this uploaded file');
+  }
+  if (expectedKind && kindPart !== expectedKind) {
+    throw new HttpError(400, 'VALIDATION_ERROR', `Expected ${expectedKind} upload key`);
+  }
+}
+
+export interface StorageConfig {
+  r2Endpoint?: string;
+  r2AccessKeyId?: string;
+  r2SecretAccessKey?: string;
+  r2Bucket?: string;
+  r2PublicUrl?: string;
+  signingSecret: string;
+}
+
+export interface PresignUploadResult {
+  key: string;
+  uploadUrl: string;
+  downloadUrl: string;
+  method: 'PUT';
+  headers: Record<string, string>;
+  maxBytes: number;
+  storageMode: 'r2' | 'local';
+}
+
+export interface VerifyLocalSigParams {
+  op: 'put' | 'get';
+  key: string;
+  exp: number;
+  mime?: string;
+  maxBytes?: number;
+  sig: string;
+}
+
+export interface StorageService {
+  readonly mode: 'r2' | 'local';
+  maxBytesFor(kind: UploadKind): number;
+  presignUpload(input: {
+    userId: string;
+    kind: UploadKind;
+    fileName: string;
+    mime: string;
+    size: number;
+  }): Promise<PresignUploadResult>;
+  getDownloadUrl(key: string): Promise<string>;
+  getDownloadUrls(keys: string[]): Promise<Map<string, string>>;
+  deleteKeys(keys: string[]): Promise<void>;
+  verifyLocalSignature(params: VerifyLocalSigParams): boolean;
+}
+
+export function createStorageService(config: StorageConfig): StorageService {
+  const hasR2 = Boolean(
+    config.r2Endpoint &&
+      config.r2AccessKeyId &&
+      config.r2SecretAccessKey &&
+      config.r2Bucket,
+  );
+
+  const s3Client = hasR2
+    ? new S3Client({
+        region: 'auto',
+        endpoint: config.r2Endpoint,
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: config.r2AccessKeyId!,
+          secretAccessKey: config.r2SecretAccessKey!,
+        },
+      })
+    : null;
+
+  const bucket = config.r2Bucket ?? '';
+  const publicBase = config.r2PublicUrl ? config.r2PublicUrl.replace(/\/$/, '') : null;
+  const hmacKey = crypto.createHash('sha256').update(`relay-storage:${config.signingSecret}`).digest();
+  const signedGetCache = new Map<string, { url: string; expiresAt: number }>();
+
+  function maxBytesFor(kind: UploadKind): number {
+    if (hasR2) {
+      return kind === 'avatar' ? R2_MAX_AVATAR_BYTES : R2_MAX_FILE_BYTES;
+    }
+    return kind === 'avatar' ? LOCAL_MAX_AVATAR_BYTES : LOCAL_MAX_FILE_BYTES;
+  }
+
+  function signLocalPayload(
+    op: 'put' | 'get',
+    key: string,
+    exp: number,
+    mime = '',
+    maxBytes = 0,
+  ): string {
+    const payload = `${op}\n${key}\n${exp}\n${normalizeMime(mime)}\n${maxBytes}`;
+    return crypto.createHmac('sha256', hmacKey).update(payload).digest('base64url');
+  }
+
+  function buildLocalUrl(
+    op: 'put' | 'get',
+    key: string,
+    exp: number,
+    mime = '',
+    maxBytes = 0,
+  ): string {
+    const sig = signLocalPayload(op, key, exp, mime, maxBytes);
+    const params = new URLSearchParams({
+      op,
+      exp: String(exp),
+      sig,
+    });
+    if (op === 'put') {
+      params.set('mime', normalizeMime(mime));
+      params.set('max', String(maxBytes));
+    }
+    const encodedPath = key.split('/').map(encodeURIComponent).join('/');
+    return `/api/uploads/local/${encodedPath}?${params.toString()}`;
+  }
+
+  function verifyLocalSignature(params: VerifyLocalSigParams): boolean {
+    if (!isValidStorageKey(params.key)) return false;
+    if (!Number.isFinite(params.exp) || params.exp < Math.floor(Date.now() / 1000)) return false;
+    if (!params.sig) return false;
+
+    const expected = signLocalPayload(
+      params.op,
+      params.key,
+      params.exp,
+      params.op === 'put' ? params.mime ?? '' : '',
+      params.op === 'put' ? params.maxBytes ?? 0 : 0,
+    );
+    const expectedBuf = Buffer.from(expected);
+    const actualBuf = Buffer.from(params.sig);
+    if (expectedBuf.length !== actualBuf.length) return false;
+    return crypto.timingSafeEqual(expectedBuf, actualBuf);
+  }
+
+  async function getDownloadUrl(key: string): Promise<string> {
+    if (!isValidStorageKey(key)) {
+      return '';
+    }
+    const cached = signedGetCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.url;
+    }
+
+    let url: string;
+    if (s3Client) {
+      if (publicBase) {
+        url = `${publicBase}/${key}`;
+      } else {
+        url = await getSignedUrl(
+          s3Client,
+          new GetObjectCommand({ Bucket: bucket, Key: key }),
+          { expiresIn: PRESIGN_TTL_SEC },
+        );
+      }
+    } else {
+      const exp = Math.floor(Date.now() / 1000) + PRESIGN_TTL_SEC;
+      url = buildLocalUrl('get', key, exp);
+    }
+
+    if (signedGetCache.size > 5000) {
+      const now = Date.now();
+      for (const [k, v] of signedGetCache) {
+        if (v.expiresAt <= now) signedGetCache.delete(k);
+      }
+    }
+    signedGetCache.set(key, { url, expiresAt: Date.now() + GET_URL_CACHE_MS });
+    return url;
+  }
+
+  async function getDownloadUrls(keys: string[]): Promise<Map<string, string>> {
+    const unique = Array.from(new Set(keys.filter((k) => k && isValidStorageKey(k))));
+    const result = new Map<string, string>();
+    await Promise.all(
+      unique.map(async (key) => {
+        const url = await getDownloadUrl(key);
+        if (url) result.set(key, url);
+      }),
+    );
+    return result;
+  }
+
+  async function presignUpload(input: {
+    userId: string;
+    kind: UploadKind;
+    fileName: string;
+    mime: string;
+    size: number;
+  }): Promise<PresignUploadResult> {
+    const mime = normalizeMime(input.mime);
+    if (!isAllowedMime(input.kind, mime)) {
+      throw new HttpError(400, 'UNSUPPORTED_FILE_TYPE', `File type "${mime || 'unknown'}" is not allowed`);
+    }
+
+    const maxBytes = maxBytesFor(input.kind);
+    if (input.size <= 0 || input.size > maxBytes) {
+      const maxMb = Math.round((maxBytes / (1024 * 1024)) * 10) / 10;
+      throw new HttpError(400, 'FILE_TOO_LARGE', `File exceeds the ${maxMb} MB limit`);
+    }
+
+    const ext = EXT_BY_MIME[mime] ?? 'bin';
+    const key = `${input.kind}s/${input.userId.toLowerCase()}/${crypto.randomUUID()}.${ext}`;
+    const exp = Math.floor(Date.now() / 1000) + PRESIGN_TTL_SEC;
+
+    if (s3Client) {
+      const uploadUrl = await getSignedUrl(
+        s3Client,
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ContentType: mime,
+          ContentLength: input.size,
+        }),
+        { expiresIn: PRESIGN_TTL_SEC },
+      );
+      const downloadUrl = await getDownloadUrl(key);
+      return {
+        key,
+        uploadUrl,
+        downloadUrl,
+        method: 'PUT',
+        headers: { 'Content-Type': mime },
+        maxBytes,
+        storageMode: 'r2',
+      };
+    }
+
+    const uploadUrl = buildLocalUrl('put', key, exp, mime, maxBytes);
+    const downloadUrl = buildLocalUrl('get', key, exp);
+    return {
+      key,
+      uploadUrl,
+      downloadUrl,
+      method: 'PUT',
+      headers: { 'Content-Type': mime },
+      maxBytes,
+      storageMode: 'local',
+    };
+  }
+
+  async function deleteKeys(keys: string[]): Promise<void> {
+    const valid = Array.from(new Set(keys.filter((k) => isValidStorageKey(k))));
+    if (valid.length === 0) return;
+
+    for (const k of valid) {
+      signedGetCache.delete(k);
+    }
+
+    if (s3Client) {
+      for (let i = 0; i < valid.length; i += 1000) {
+        const chunk = valid.slice(i, i + 1000);
+        await s3Client.send(
+          new DeleteObjectsCommand({
+            Bucket: bucket,
+            Delete: {
+              Objects: chunk.map((Key) => ({ Key })),
+              Quiet: true,
+            },
+          }),
+        );
+      }
+      return;
+    }
+
+    await UploadBlob.deleteMany({ key: { $in: valid } }).exec();
+  }
+
+  return {
+    mode: hasR2 ? 'r2' : 'local',
+    maxBytesFor,
+    presignUpload,
+    getDownloadUrl,
+    getDownloadUrls,
+    deleteKeys,
+    verifyLocalSignature,
+  };
+}

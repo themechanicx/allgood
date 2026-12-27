@@ -281,6 +281,7 @@ describe('try demo', () => {
       usersDeleted: 0,
       conversationsDeleted: 0,
       messagesDeleted: 0,
+      filesDeleted: 0,
     });
 
     const summary = await runCleanup(new Date(Date.now() + 25 * 60 * 60 * 1000));

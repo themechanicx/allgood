@@ -1,4 +1,4 @@
-import type { ConversationDTO, MessageDTO } from '@chat/shared';
+import type { ConversationDTO, MessageDTO, PublicUser } from '@chat/shared';
 import type { InfiniteData } from '@tanstack/react-query';
 import { compareObjectIds, isObjectId, type LocalMessage } from './ticks';
 
@@ -135,6 +135,50 @@ export function mergeAfterMessagesInPages(
     current = upsertMessageInPages(current, msg).data;
   }
   return current;
+}
+
+export function removeMessageFromPages(
+  data: MessagesInfiniteData | undefined,
+  messageId: string,
+): MessagesInfiniteData | undefined {
+  if (!data) return data;
+  let changed = false;
+  const nextPages = data.pages.map((page) => {
+    const filtered = page.messages.filter((m) => m.id !== messageId);
+    if (filtered.length !== page.messages.length) {
+      changed = true;
+      return { ...page, messages: filtered };
+    }
+    return page;
+  });
+  return changed ? { ...data, pages: nextPages } : data;
+}
+
+export function applyUserUpdatedToConversations(
+  list: ConversationDTO[] | undefined,
+  user: PublicUser,
+): ConversationDTO[] | undefined {
+  if (!list) return list;
+  let changed = false;
+  const next = list.map((conv) => {
+    let convChanged = false;
+    const members = conv.members.map((m) => {
+      if (m.user.id !== user.id) return m;
+      convChanged = true;
+      return {
+        ...m,
+        user: {
+          ...m.user,
+          name: user.name,
+          avatarUrl: user.avatarUrl,
+        },
+      };
+    });
+    if (!convChanged) return conv;
+    changed = true;
+    return { ...conv, members };
+  });
+  return changed ? next : list;
 }
 
 export function updateLocalMessageFlags(

@@ -5,7 +5,7 @@ import type {
   ConversationDTO,
   CreateDirectInput,
   CreateGroupInput,
-  RenameGroupInput,
+  UpdateGroupInput,
 } from '@chat/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
@@ -65,10 +65,26 @@ export function useCreateGroupConversation() {
 export function useRenameGroup(conversationId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: RenameGroupInput) =>
+    mutationFn: (input: UpdateGroupInput) =>
       apiFetch<ConversationDTO>(`/api/conversations/${encodeURIComponent(conversationId)}`, {
         method: 'PATCH',
         body: JSON.stringify(input),
+      }),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function usePinMessage(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (messageId: string | null) =>
+      apiFetch<ConversationDTO>(`/api/conversations/${encodeURIComponent(conversationId)}/pin`, {
+        method: 'PATCH',
+        body: JSON.stringify({ messageId }),
       }),
     onSuccess: (conversation) => {
       queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>

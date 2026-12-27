@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useMemo } from 'react';
-import type { ConversationDTO, MessageDTO } from '@chat/shared';
+import type { ConversationDTO, MessageDTO, SendMessageInput } from '@chat/shared';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
@@ -19,7 +19,7 @@ import {
 import type { LocalMessage } from './ticks';
 import { CONVERSATIONS_QUERY_KEY, getMessagesQueryKey } from './useConversations';
 
-const SEND_ACK_TIMEOUT_MS = 10_000;
+const SEND_ACK_TIMEOUT_MS = 12_000;
 
 function formatSendError(code: string | undefined): string {
   switch (code) {
@@ -67,29 +67,32 @@ export function useMessages(conversationId: string) {
   const messages = useMemo(() => flattenMessages(query.data), [query.data]);
   const latestConfirmedId = useMemo(() => getLatestConfirmedMessageId(query.data), [query.data]);
 
-  const emitMessage = useCallback(
-    (clientId: string, text: string) => {
+  const markConfirmed = useCallback(
+    (confirmed: MessageDTO) => {
+      queryClient.setQueryData<MessagesInfiniteData>(queryKey, (prev) =>
+        upsertMessageInPages(prev, confirmed).data,
+      );
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) => {
+        const result = applyNewMessageToConversations(prev, confirmed, {
+          incrementUnread: false,
+        });
+        return result.list;
+      });
+    },
+    [queryClient, queryKey],
+  );
+
+  const emitPayload = useCallback(
+    (payload: SendMessageInput) => {
       const socket = getSocket();
 
       const markFailed = (errorCode?: string) => {
         queryClient.setQueryData<MessagesInfiniteData>(queryKey, (prev) =>
-          updateLocalMessageFlags(prev, clientId, { pending: false, failed: true }),
+          updateLocalMessageFlags(prev, payload.clientId, { pending: false, failed: true }),
         );
         if (errorCode) {
           toast.error(formatSendError(errorCode));
         }
-      };
-
-      const markConfirmed = (confirmed: MessageDTO) => {
-        queryClient.setQueryData<MessagesInfiniteData>(queryKey, (prev) =>
-          upsertMessageInPages(prev, confirmed).data,
-        );
-        queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) => {
-          const result = applyNewMessageToConversations(prev, confirmed, {
-            incrementUnread: false,
-          });
-          return result.list;
-        });
       };
 
       if (!socket.connected) {
@@ -97,30 +100,32 @@ export function useMessages(conversationId: string) {
         return;
       }
 
-      socket.timeout(SEND_ACK_TIMEOUT_MS).emit(
-        'message:send',
-        { conversationId, clientId, text },
-        (err, res) => {
-          if (err) {
-            markFailed('TIMEOUT');
-            return;
-          }
-          if (!res || !res.ok) {
-            markFailed(res?.error);
-            return;
-          }
-          markConfirmed(res.message);
-        },
-      );
+      socket.timeout(SEND_ACK_TIMEOUT_MS).emit('message:send', payload, (err, res) => {
+        if (err) {
+          markFailed('TIMEOUT');
+          return;
+        }
+        if (!res || !res.ok) {
+          markFailed(res?.error);
+          return;
+        }
+        markConfirmed(res.message);
+      });
     },
-    [conversationId, queryClient, queryKey],
+    [markConfirmed, queryClient, queryKey],
   );
 
   const sendMessage = useCallback(
-    (rawText: string): boolean => {
+    (
+      rawText: string,
+      opts?: {
+        replyToId?: string;
+        ephemeralTtlSec?: 30 | 300;
+        silent?: boolean;
+      },
+    ): boolean => {
       const text = rawText.trim();
       if (!text || !meId) return false;
-      // Guard against sending before the initial history page has populated cache.
       if (!queryClient.getQueryData<MessagesInfiniteData>(queryKey)) return false;
 
       const clientId = crypto.randomUUID();
@@ -133,6 +138,10 @@ export function useMessages(conversationId: string) {
         clientId,
         createdAt: new Date().toISOString(),
         deliveredTo: [],
+        ephemeral: opts?.ephemeralTtlSec
+          ? { ttlSeconds: opts.ephemeralTtlSec, expiresAt: null }
+          : null,
+        silent: Boolean(opts?.silent),
         pending: true,
         failed: false,
       };
@@ -141,10 +150,124 @@ export function useMessages(conversationId: string) {
         upsertMessageInPages(prev, optimistic).data,
       );
 
-      emitMessage(clientId, text);
+      emitPayload({
+        conversationId,
+        clientId,
+        type: 'text',
+        text,
+        replyToId: opts?.replyToId,
+        ephemeralTtlSec: opts?.ephemeralTtlSec,
+        silent: opts?.silent,
+      });
       return true;
     },
-    [conversationId, emitMessage, meId, queryClient, queryKey],
+    [conversationId, emitPayload, meId, queryClient, queryKey],
+  );
+
+  const sendRichMessage = useCallback(
+    (
+      input: Omit<SendMessageInput, 'conversationId' | 'clientId'>,
+      previewUrl?: string,
+    ): boolean => {
+      if (!meId) return false;
+      if (!queryClient.getQueryData<MessagesInfiniteData>(queryKey)) return false;
+
+      const clientId = crypto.randomUUID();
+      const msgType = input.type ?? 'text';
+      const optimistic: LocalMessage = {
+        id: clientId,
+        conversationId,
+        senderId: meId,
+        type: msgType,
+        text: input.text ?? '',
+        clientId,
+        createdAt: new Date().toISOString(),
+        deliveredTo: [],
+        attachment: input.attachment
+          ? { ...input.attachment, url: previewUrl ?? '' }
+          : null,
+        poll: input.poll
+          ? {
+              question: input.poll.question,
+              allowMultiple: Boolean(input.poll.allowMultiple),
+              options: input.poll.options.map((t, i) => ({ id: `tmp_${i}`, text: t, voterIds: [] })),
+            }
+          : null,
+        ephemeral: input.ephemeralTtlSec
+          ? { ttlSeconds: input.ephemeralTtlSec, expiresAt: null }
+          : null,
+        silent: Boolean(input.silent),
+        pending: true,
+        failed: false,
+      };
+
+      queryClient.setQueryData<MessagesInfiniteData>(queryKey, (prev) =>
+        upsertMessageInPages(prev, optimistic).data,
+      );
+
+      emitPayload({
+        conversationId,
+        clientId,
+        ...input,
+      });
+      return true;
+    },
+    [conversationId, emitPayload, meId, queryClient, queryKey],
+  );
+
+  const editMessage = useCallback(
+    (messageId: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      getSocket().emit('message:edit', { conversationId, messageId, text: trimmed }, (res) => {
+        if (!res?.ok) {
+          toast.error(res?.error === 'EDIT_WINDOW_EXPIRED' ? 'Edit window expired (15 min)' : 'Could not edit message');
+          return;
+        }
+        if (res.message) markConfirmed(res.message);
+      });
+    },
+    [conversationId, markConfirmed],
+  );
+
+  const deleteMessage = useCallback(
+    (messageId: string) => {
+      getSocket().emit('message:delete', { conversationId, messageId }, (res) => {
+        if (!res?.ok) {
+          toast.error('Could not delete message');
+          return;
+        }
+        if (res.message) markConfirmed(res.message);
+      });
+    },
+    [conversationId, markConfirmed],
+  );
+
+  const reactMessage = useCallback(
+    (messageId: string, emoji: string) => {
+      getSocket().emit('message:react', { conversationId, messageId, emoji }, (res) => {
+        if (res?.ok && res.message) markConfirmed(res.message);
+      });
+    },
+    [conversationId, markConfirmed],
+  );
+
+  const votePoll = useCallback(
+    (messageId: string, optionId: string) => {
+      getSocket().emit('poll:vote', { conversationId, messageId, optionId }, (res) => {
+        if (res?.ok && res.message) markConfirmed(res.message);
+      });
+    },
+    [conversationId, markConfirmed],
+  );
+
+  const revealMessage = useCallback(
+    (messageId: string) => {
+      getSocket().emit('message:reveal', { conversationId, messageId }, (res) => {
+        if (res?.ok && res.message) markConfirmed(res.message);
+      });
+    },
+    [conversationId, markConfirmed],
   );
 
   const retryMessage = useCallback(
@@ -158,9 +281,41 @@ export function useMessages(conversationId: string) {
         updateLocalMessageFlags(prev, clientId, { pending: true, failed: false }),
       );
 
-      emitMessage(target.clientId, target.text);
+      emitPayload({
+        conversationId,
+        clientId: target.clientId,
+        type:
+          target.type === 'image' ||
+          target.type === 'file' ||
+          target.type === 'audio' ||
+          target.type === 'poll'
+            ? target.type
+            : 'text',
+        text: target.text,
+        attachment: target.attachment
+          ? {
+              key: target.attachment.key,
+              name: target.attachment.name,
+              size: target.attachment.size,
+              mime: target.attachment.mime,
+              durationSec: target.attachment.durationSec,
+            }
+          : undefined,
+        poll: target.poll
+          ? {
+              question: target.poll.question,
+              options: target.poll.options.map((o) => o.text),
+              allowMultiple: target.poll.allowMultiple,
+            }
+          : undefined,
+        ephemeralTtlSec:
+          target.ephemeral?.ttlSeconds === 30 || target.ephemeral?.ttlSeconds === 300
+            ? target.ephemeral.ttlSeconds
+            : undefined,
+        silent: target.silent,
+      });
     },
-    [emitMessage, queryClient, queryKey],
+    [conversationId, emitPayload, queryClient, queryKey],
   );
 
   const loadOlder = useCallback(async () => {
@@ -179,6 +334,12 @@ export function useMessages(conversationId: string) {
     refetch: query.refetch,
     loadOlder,
     sendMessage,
+    sendRichMessage,
+    editMessage,
+    deleteMessage,
+    reactMessage,
+    votePoll,
+    revealMessage,
     retryMessage,
   };
 }

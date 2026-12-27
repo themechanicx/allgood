@@ -1,5 +1,54 @@
-import type { MessageDTO, MessageType } from '@chat/shared';
+import type { CallKind, MessageDTO, MessageType } from '@chat/shared';
 import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 'mongoose';
+
+const MESSAGE_TYPES: MessageType[] = ['text', 'image', 'file', 'audio', 'poll', 'call', 'system'];
+
+export interface IMessageAttachment {
+  key: string;
+  name: string;
+  size: number;
+  mime: string;
+  durationSec?: number;
+}
+
+export interface IMessageReplyTo {
+  id: Types.ObjectId;
+  senderId: Types.ObjectId | null;
+  type: MessageType;
+  text: string;
+  attachmentName?: string | null;
+  deleted?: boolean;
+}
+
+export interface IMessageReaction {
+  emoji: string;
+  userIds: Types.ObjectId[];
+}
+
+export interface IMessagePollOption {
+  id: string;
+  text: string;
+  voterIds: Types.ObjectId[];
+}
+
+export interface IMessagePoll {
+  question: string;
+  options: IMessagePollOption[];
+  allowMultiple: boolean;
+}
+
+export interface IMessageCallInfo {
+  callId: string;
+  kind: CallKind;
+  status: 'completed' | 'missed' | 'declined';
+  durationSec: number;
+  participantIds: Types.ObjectId[];
+}
+
+export interface IMessageEphemeral {
+  ttlSeconds: number;
+  expiresAt?: Date | null;
+}
 
 export interface IMessage {
   conversationId: Types.ObjectId;
@@ -8,12 +57,21 @@ export interface IMessage {
   text: string;
   clientId: string;
   deliveredTo: Types.ObjectId[];
+  attachment?: IMessageAttachment | null;
+  replyTo?: IMessageReplyTo | null;
+  reactions: IMessageReaction[];
+  editedAt?: Date | null;
+  deletedAt?: Date | null;
+  poll?: IMessagePoll | null;
+  callInfo?: IMessageCallInfo | null;
+  ephemeral?: IMessageEphemeral | null;
+  silent?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
 
 export interface IMessageMethods {
-  toDTO(): MessageDTO;
+  toDTO(opts?: { attachmentUrl?: string | null; starredByMe?: boolean }): MessageDTO;
 }
 
 export type MessageModel = Model<IMessage, object, IMessageMethods>;
@@ -33,12 +91,12 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
     },
     type: {
       type: String,
-      enum: ['text', 'system'],
+      enum: MESSAGE_TYPES,
       required: true,
     },
     text: {
       type: String,
-      required: true,
+      default: '',
     },
     clientId: {
       type: String,
@@ -49,6 +107,103 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
       default: [],
       required: true,
     },
+    attachment: {
+      type: new Schema<IMessageAttachment>(
+        {
+          key: { type: String, required: true },
+          name: { type: String, required: true },
+          size: { type: Number, required: true },
+          mime: { type: String, required: true },
+          durationSec: { type: Number },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    replyTo: {
+      type: new Schema<IMessageReplyTo>(
+        {
+          id: { type: Schema.Types.ObjectId, required: true },
+          senderId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+          type: { type: String, enum: MESSAGE_TYPES, required: true },
+          text: { type: String, default: '' },
+          attachmentName: { type: String, default: null },
+          deleted: { type: Boolean, default: false },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    reactions: {
+      type: [
+        new Schema<IMessageReaction>(
+          {
+            emoji: { type: String, required: true },
+            userIds: { type: [Schema.Types.ObjectId], default: [] },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    editedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    poll: {
+      type: new Schema<IMessagePoll>(
+        {
+          question: { type: String, required: true },
+          allowMultiple: { type: Boolean, default: false },
+          options: {
+            type: [
+              new Schema<IMessagePollOption>(
+                {
+                  id: { type: String, required: true },
+                  text: { type: String, required: true },
+                  voterIds: { type: [Schema.Types.ObjectId], default: [] },
+                },
+                { _id: false },
+              ),
+            ],
+            default: [],
+          },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    callInfo: {
+      type: new Schema<IMessageCallInfo>(
+        {
+          callId: { type: String, required: true },
+          kind: { type: String, enum: ['audio', 'video'], required: true },
+          status: { type: String, enum: ['completed', 'missed', 'declined'], required: true },
+          durationSec: { type: Number, required: true, default: 0 },
+          participantIds: { type: [Schema.Types.ObjectId], default: [] },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    ephemeral: {
+      type: new Schema<IMessageEphemeral>(
+        {
+          ttlSeconds: { type: Number, required: true },
+          expiresAt: { type: Date, default: null },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    silent: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
@@ -57,19 +212,85 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
 
 messageSchema.index({ senderId: 1, clientId: 1 }, { unique: true });
 messageSchema.index({ conversationId: 1, _id: -1 });
+messageSchema.index({ 'ephemeral.expiresAt': 1 }, { sparse: true });
 
-messageSchema.method('toDTO', function toDTO(this: MessageDocument): MessageDTO {
-  return {
-    id: this._id.toString(),
-    conversationId: this.conversationId.toString(),
-    senderId: this.senderId ? this.senderId.toString() : null,
-    type: this.type,
-    text: this.text,
-    clientId: this.clientId,
-    createdAt: this.createdAt.toISOString(),
-    deliveredTo: this.deliveredTo.map((id) => id.toString()),
-  };
-});
+messageSchema.method(
+  'toDTO',
+  function toDTO(
+    this: MessageDocument,
+    opts?: { attachmentUrl?: string | null; starredByMe?: boolean },
+  ): MessageDTO {
+    const isDeleted = Boolean(this.deletedAt);
+    return {
+      id: this._id.toString(),
+      conversationId: this.conversationId.toString(),
+      senderId: this.senderId ? this.senderId.toString() : null,
+      type: this.type,
+      text: isDeleted ? '' : this.text,
+      clientId: this.clientId,
+      createdAt: this.createdAt.toISOString(),
+      deliveredTo: this.deliveredTo.map((id) => id.toString()),
+      attachment:
+        !isDeleted && this.attachment
+          ? {
+              key: this.attachment.key,
+              url: opts?.attachmentUrl ?? '',
+              name: this.attachment.name,
+              size: this.attachment.size,
+              mime: this.attachment.mime,
+              durationSec: this.attachment.durationSec,
+            }
+          : null,
+      replyTo: this.replyTo
+        ? {
+            id: this.replyTo.id.toString(),
+            senderId: this.replyTo.senderId ? this.replyTo.senderId.toString() : null,
+            type: this.replyTo.type,
+            text: this.replyTo.text,
+            attachmentName: this.replyTo.attachmentName ?? null,
+            deleted: Boolean(this.replyTo.deleted),
+          }
+        : null,
+      reactions: isDeleted
+        ? []
+        : (this.reactions ?? []).map((r) => ({
+            emoji: r.emoji,
+            userIds: r.userIds.map((id) => id.toString()),
+          })),
+      editedAt: this.editedAt ? this.editedAt.toISOString() : null,
+      deletedAt: this.deletedAt ? this.deletedAt.toISOString() : null,
+      poll:
+        !isDeleted && this.poll
+          ? {
+              question: this.poll.question,
+              allowMultiple: Boolean(this.poll.allowMultiple),
+              options: this.poll.options.map((opt) => ({
+                id: opt.id,
+                text: opt.text,
+                voterIds: opt.voterIds.map((id) => id.toString()),
+              })),
+            }
+          : null,
+      callInfo: this.callInfo
+        ? {
+            callId: this.callInfo.callId,
+            kind: this.callInfo.kind,
+            status: this.callInfo.status,
+            durationSec: this.callInfo.durationSec,
+            participantIds: this.callInfo.participantIds.map((id) => id.toString()),
+          }
+        : null,
+      ephemeral: this.ephemeral
+        ? {
+            ttlSeconds: this.ephemeral.ttlSeconds,
+            expiresAt: this.ephemeral.expiresAt ? this.ephemeral.expiresAt.toISOString() : null,
+          }
+        : null,
+      silent: Boolean(this.silent),
+      starredByMe: opts?.starredByMe,
+    };
+  },
+);
 
 export const Message: MessageModel =
   (mongoose.models.Message as MessageModel | undefined) ??

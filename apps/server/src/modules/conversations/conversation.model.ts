@@ -1,6 +1,8 @@
 import type { ConversationMemberRole, ConversationType, MessageType } from '@chat/shared';
 import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 'mongoose';
 
+const MESSAGE_TYPES: MessageType[] = ['text', 'image', 'file', 'audio', 'poll', 'call', 'system'];
+
 export interface IConversationMember {
   _id?: Types.ObjectId;
   userId: Types.ObjectId;
@@ -17,6 +19,13 @@ export interface ILastMessage {
   clientId: string;
   createdAt: Date;
   deliveredTo: Types.ObjectId[];
+  attachmentName?: string | null;
+  deletedAt?: Date | null;
+  ephemeral?: {
+    ttlSeconds: number;
+    expiresAt?: Date | null;
+  } | null;
+  silent?: boolean;
 }
 
 export interface IConversation {
@@ -26,6 +35,11 @@ export interface IConversation {
   avatarKey?: string;
   lastMessage?: ILastMessage | null;
   directKey?: string;
+  pinnedMessageId?: Types.ObjectId | null;
+  isEphemeralRoom?: boolean;
+  roomCode?: string;
+  roomPasscodeHash?: string;
+  expiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -68,12 +82,12 @@ const lastMessageSchema = new Schema<ILastMessage>(
     },
     type: {
       type: String,
-      enum: ['text', 'system'],
+      enum: MESSAGE_TYPES,
       required: true,
     },
     text: {
       type: String,
-      required: true,
+      default: '',
     },
     clientId: {
       type: String,
@@ -87,6 +101,28 @@ const lastMessageSchema = new Schema<ILastMessage>(
       type: [Schema.Types.ObjectId],
       default: [],
       required: true,
+    },
+    attachmentName: {
+      type: String,
+      default: null,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    ephemeral: {
+      type: new Schema(
+        {
+          ttlSeconds: { type: Number, required: true },
+          expiresAt: { type: Date, default: null },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    silent: {
+      type: Boolean,
+      default: false,
     },
   },
   { _id: false },
@@ -114,12 +150,29 @@ const conversationSchema = new Schema<IConversation, ConversationModel>(
       type: lastMessageSchema,
       default: null,
     },
-    // Set ONLY for direct conversations (`[idA, idB].sort().join(':')`).
-    // Leaving this omitted/undefined on groups ensures MongoDB's sparse unique index ignores them.
     directKey: {
       type: String,
       unique: true,
       sparse: true,
+    },
+    pinnedMessageId: {
+      type: Schema.Types.ObjectId,
+      default: null,
+    },
+    isEphemeralRoom: {
+      type: Boolean,
+      default: false,
+    },
+    roomCode: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
+    roomPasscodeHash: {
+      type: String,
+    },
+    expiresAt: {
+      type: Date,
     },
   },
   {
@@ -128,6 +181,7 @@ const conversationSchema = new Schema<IConversation, ConversationModel>(
 );
 
 conversationSchema.index({ 'members.userId': 1, updatedAt: -1 });
+conversationSchema.index({ isEphemeralRoom: 1, expiresAt: 1 }, { sparse: true });
 
 export const Conversation: ConversationModel =
   (mongoose.models.Conversation as ConversationModel | undefined) ??

@@ -1,68 +1,128 @@
 import type { Logger } from 'pino';
+import type { StorageService } from '../../lib/storage.js';
 import { RefreshToken } from '../auth/refreshToken.model.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import { Message } from '../messages/message.model.js';
+import { ScheduledMessage } from '../messages/scheduledMessage.model.js';
 import { User } from '../users/user.model.js';
 
 export interface CleanupResult {
   usersDeleted: number;
   conversationsDeleted: number;
   messagesDeleted: number;
+  filesDeleted: number;
 }
 
 export interface ScheduleCleanupOptions {
   intervalMs?: number;
   logger?: Logger;
+  storage?: StorageService;
 }
 
-export async function runCleanup(now: Date = new Date()): Promise<CleanupResult> {
-  const expiredUsers = await User.find({ isDemo: true, expiresAt: { $lte: now } }, { _id: 1 }).lean();
-  if (expiredUsers.length === 0) {
-    return { usersDeleted: 0, conversationsDeleted: 0, messagesDeleted: 0 };
+export async function runCleanup(
+  now: Date = new Date(),
+  storage?: StorageService,
+): Promise<CleanupResult> {
+  const [expiredUsers, expiredRooms] = await Promise.all([
+    User.find({ isDemo: true, expiresAt: { $lte: now } }, { _id: 1, avatarKey: 1 }).lean(),
+    Conversation.find(
+      { isEphemeralRoom: true, expiresAt: { $lte: now } },
+      { _id: 1, avatarKey: 1 },
+    ).lean(),
+  ]);
+
+  if (expiredUsers.length === 0 && expiredRooms.length === 0) {
+    return { usersDeleted: 0, conversationsDeleted: 0, messagesDeleted: 0, filesDeleted: 0 };
   }
 
-  const expiredIds = expiredUsers.map((u) => u._id);
-  const convDocs = await Conversation.find({ 'members.userId': { $in: expiredIds } }, { _id: 1 }).lean();
-  const convIds = convDocs.map((c) => c._id);
+  const expiredUserIds = expiredUsers.map((u) => u._id);
+  const expiredRoomIds = expiredRooms.map((r) => r._id);
+
+  const memberConvs =
+    expiredUserIds.length > 0
+      ? await Conversation.find(
+          { 'members.userId': { $in: expiredUserIds } },
+          { _id: 1, avatarKey: 1 },
+        ).lean()
+      : [];
+
+  const convIdMap = new Map<string, { _id: (typeof memberConvs)[number]['_id']; avatarKey?: string }>();
+  for (const c of [...expiredRooms, ...memberConvs]) {
+    convIdMap.set(c._id.toString(), c);
+  }
+  const convIds = Array.from(convIdMap.values()).map((c) => c._id);
+
+  const storageKeys: string[] = [];
+  for (const u of expiredUsers) {
+    if (u.avatarKey) storageKeys.push(u.avatarKey);
+  }
+  for (const c of convIdMap.values()) {
+    if (c.avatarKey) storageKeys.push(c.avatarKey);
+  }
+
+  if (convIds.length > 0) {
+    const msgsWithMedia = await Message.find(
+      { conversationId: { $in: convIds }, 'attachment.key': { $exists: true } },
+      { 'attachment.key': 1 },
+    ).lean();
+    for (const m of msgsWithMedia) {
+      if (m.attachment?.key) storageKeys.push(m.attachment.key);
+    }
+  }
+
+  if (storage && storageKeys.length > 0) {
+    await storage.deleteKeys(storageKeys).catch(() => undefined);
+  }
 
   const msgResult =
     convIds.length > 0
       ? await Message.deleteMany({ conversationId: { $in: convIds } })
       : { deletedCount: 0 };
 
+  if (convIds.length > 0) {
+    await ScheduledMessage.deleteMany({ conversationId: { $in: convIds } });
+  }
+
   const convResult =
     convIds.length > 0
       ? await Conversation.deleteMany({ _id: { $in: convIds } })
       : { deletedCount: 0 };
 
-  await RefreshToken.deleteMany({ userId: { $in: expiredIds } });
+  if (expiredUserIds.length > 0) {
+    await RefreshToken.deleteMany({ userId: { $in: expiredUserIds } });
+  }
 
-  const userResult = await User.deleteMany({ _id: { $in: expiredIds }, isDemo: true });
+  const userResult =
+    expiredUserIds.length > 0
+      ? await User.deleteMany({ _id: { $in: expiredUserIds }, isDemo: true })
+      : { deletedCount: 0 };
 
   return {
     usersDeleted: userResult.deletedCount ?? 0,
     conversationsDeleted: convResult.deletedCount ?? 0,
     messagesDeleted: msgResult.deletedCount ?? 0,
+    filesDeleted: storageKeys.length,
   };
 }
 
 export function scheduleCleanup({
   intervalMs = 60 * 60 * 1000,
   logger,
+  storage,
 }: ScheduleCleanupOptions = {}): () => void {
   const timer = setInterval(() => {
-    void runCleanup()
+    void runCleanup(new Date(), storage)
       .then((result) => {
         if (
           result.usersDeleted > 0 ||
           result.conversationsDeleted > 0 ||
           result.messagesDeleted > 0
         ) {
-          logger?.info(result, 'Demo cleanup completed');
+          logger?.info(result, 'Demo/room cleanup completed');
         }
       })
       .catch((err: unknown) => {
-        logger?.error({ err }, 'Demo cleanup failed');
+        logger?.error({ err }, 'Demo/room cleanup failed');
       });
   }, intervalMs);
 

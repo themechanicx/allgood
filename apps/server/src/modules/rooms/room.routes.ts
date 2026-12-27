@@ -1,0 +1,72 @@
+import {
+  createRoomSchema,
+  joinRoomSchema,
+  type CreateRoomInput,
+  type JoinRoomInput,
+} from '@chat/shared';
+import { Router, type Request } from 'express';
+import type { Redis } from 'ioredis';
+import { asyncHandler } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
+import { validate } from '../../lib/validate.js';
+import type { TokenService } from '../auth/tokens.js';
+import type { RoomService } from './room.service.js';
+
+export interface RoomRouterDeps {
+  redis: Redis;
+  tokens: TokenService;
+  roomService: RoomService;
+}
+
+function tryReadUserId(req: Request, tokens: TokenService): string | undefined {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return undefined;
+  try {
+    return tokens.verifyAccess(auth.slice(7).trim()).sub;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createRoomRouter({ redis, tokens, roomService }: RoomRouterDeps): Router {
+  const router = Router();
+  const createLimit = rateLimit(redis, 'room:create', 10, 3600);
+  const joinLimit = rateLimit(redis, 'room:join', 20, 900);
+
+  router.post(
+    '/',
+    createLimit,
+    validate(createRoomSchema),
+    asyncHandler(async (req, res) => {
+      const actorId = tryReadUserId(req, tokens);
+      const result = await roomService.createRoom(res, req.body as CreateRoomInput, actorId);
+      res.status(201).json(result);
+    }),
+  );
+
+  router.get(
+    '/:code',
+    asyncHandler(async (req, res) => {
+      const info = await roomService.getRoomInfo(req.params.code ?? '');
+      res.status(200).json(info);
+    }),
+  );
+
+  router.post(
+    '/:code/join',
+    joinLimit,
+    validate(joinRoomSchema),
+    asyncHandler(async (req, res) => {
+      const actorId = tryReadUserId(req, tokens);
+      const result = await roomService.joinRoom(
+        res,
+        req.params.code ?? '',
+        req.body as JoinRoomInput,
+        actorId,
+      );
+      res.status(200).json(result);
+    }),
+  );
+
+  return router;
+}

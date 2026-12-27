@@ -1,5 +1,7 @@
+import { scheduleMessageSchema, type ScheduleMessageInput } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { validate } from '../../lib/validate.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import type { MessageService } from './message.service.js';
 
@@ -33,12 +35,92 @@ export function createMessageRouter({
       }
 
       const conversationId = req.params.id ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+
+      const q = readCursorParam(req.query.q, 'q');
+      if (q !== undefined && q.trim().length > 0) {
+        const messages = await messageService.searchMessages(conversationId, q, req.userId);
+        res.status(200).json({ messages, hasMore: false });
+        return;
+      }
+
       const before = readCursorParam(req.query.before, 'before');
       const after = readCursorParam(req.query.after, 'after');
 
-      await conversationService.assertMember(conversationId, req.userId);
-      const result = await messageService.listMessages(conversationId, { before, after });
+      const result = await messageService.listMessages(conversationId, {
+        before,
+        after,
+        viewerUserId: req.userId,
+      });
       res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/star',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      await messageService.setStarred(req.userId, conversationId, messageId, true);
+      res.status(200).json({ ok: true, starred: true });
+    }),
+  );
+
+  router.delete(
+    '/:id/messages/:messageId/star',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      await messageService.setStarred(req.userId, conversationId, messageId, false);
+      res.status(200).json({ ok: true, starred: false });
+    }),
+  );
+
+  router.get(
+    '/:id/scheduled',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const items = await messageService.listScheduled(req.userId, conversationId);
+      res.status(200).json(items);
+    }),
+  );
+
+  router.post(
+    '/:id/scheduled',
+    requireAuth,
+    validate(scheduleMessageSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const item = await messageService.createScheduled(
+        req.userId,
+        conversationId,
+        req.body as ScheduleMessageInput,
+      );
+      res.status(201).json(item);
+    }),
+  );
+
+  router.delete(
+    '/:id/scheduled/:schedId',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const schedId = req.params.schedId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      await messageService.cancelScheduled(req.userId, conversationId, schedId);
+      res.status(204).send();
     }),
   );
 

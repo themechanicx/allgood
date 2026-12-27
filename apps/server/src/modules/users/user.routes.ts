@@ -1,12 +1,20 @@
+import { updateProfileSchema, type UpdateProfileInput } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
-import type { PresenceService } from '../../realtime/types.js';
-import { parseObjectId } from '../messages/message.service.js';
+import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
+import { validate } from '../../lib/validate.js';
+import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
+import type { ConversationService } from '../conversations/conversation.service.js';
+import { parseObjectId, type MessageService } from '../messages/message.service.js';
 import { User } from './user.model.js';
 
 export interface UserRouterDeps {
   requireAuth: RequestHandler;
   presence: PresenceService;
+  storage?: StorageService;
+  emitter?: RealtimeEmitter;
+  conversationService?: ConversationService;
+  messageService?: MessageService;
 }
 
 const SEARCH_LIMIT = 20;
@@ -15,7 +23,14 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function createUserRouter({ requireAuth, presence }: UserRouterDeps): Router {
+export function createUserRouter({
+  requireAuth,
+  presence,
+  storage,
+  emitter,
+  conversationService,
+  messageService,
+}: UserRouterDeps): Router {
   const router = Router();
 
   router.get(
@@ -45,6 +60,7 @@ export function createUserRouter({ requireAuth, presence }: UserRouterDeps): Rou
         _id: { $ne: actorOid },
         isDemo: false,
         isBot: false,
+        isGuest: { $ne: true },
         $or: [{ email: exactEmail }, { name: { $regex: `^${escaped}`, $options: 'i' } }],
       })
         .limit(SEARCH_LIMIT)
@@ -55,13 +71,86 @@ export function createUserRouter({ requireAuth, presence }: UserRouterDeps): Rou
         return;
       }
 
-      const onlineMap = await presence.isOnline(users.map((u) => u._id.toString()));
+      const avatarKeys = users.map((u) => u.avatarKey).filter((k): k is string => Boolean(k));
+      const [onlineMap, avatarMap] = await Promise.all([
+        presence.isOnline(users.map((u) => u._id.toString())),
+        storage && avatarKeys.length > 0 ? storage.getDownloadUrls(avatarKeys) : Promise.resolve(new Map<string, string>()),
+      ]);
       const result = users.map((u) => ({
-        ...u.toPublic(),
+        ...u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null),
         online: Boolean(onlineMap[u._id.toString()]),
       }));
 
       res.status(200).json(result);
+    }),
+  );
+
+  router.patch(
+    '/me',
+    requireAuth,
+    validate(updateProfileSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const actorHex = actorOid.toString();
+      const input = req.body as UpdateProfileInput;
+
+      const user = await User.findById(actorOid).exec();
+      if (!user) {
+        throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      }
+
+      if (input.name !== undefined) {
+        user.name = input.name;
+      }
+
+      if (input.avatarKey !== undefined) {
+        const prevKey = user.avatarKey;
+        if (input.avatarKey === null) {
+          user.avatarKey = undefined;
+        } else {
+          assertKeyOwnedBy(input.avatarKey, actorHex, 'avatar');
+          user.avatarKey = input.avatarKey;
+        }
+        if (prevKey && prevKey !== user.avatarKey && storage) {
+          await storage.deleteKeys([prevKey]).catch(() => undefined);
+        }
+      }
+
+      await user.save();
+      const avatarUrl =
+        user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
+      const publicUser = user.toPublic(avatarUrl);
+
+      if (emitter) {
+        emitter.toUser(actorHex, 'user:updated', publicUser);
+        if (conversationService) {
+          const peerIds = await conversationService.getPeerUserIds(actorHex);
+          for (const peerId of peerIds) {
+            emitter.toUser(peerId, 'user:updated', publicUser);
+          }
+        }
+      }
+
+      res.status(200).json(publicUser);
+    }),
+  );
+
+  router.get(
+    '/me/starred',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      if (!messageService) {
+        res.status(200).json([]);
+        return;
+      }
+      const messages = await messageService.listStarred(req.userId);
+      res.status(200).json(messages);
     }),
   );
 

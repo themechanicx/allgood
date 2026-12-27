@@ -1,6 +1,7 @@
-import type { ConversationDTO, ConversationMemberDTO, MessageDTO } from '@chat/shared';
+import type { ConversationDTO, ConversationMemberDTO, MessageDTO, UpdateGroupInput } from '@chat/shared';
 import type { Types } from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
+import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
 import { Message } from '../messages/message.model.js';
 import {
@@ -15,6 +16,7 @@ export interface ConversationServiceDeps {
   messageService: MessageService;
   emitter: RealtimeEmitter;
   presence: PresenceService;
+  storage?: StorageService;
 }
 
 export interface CreateDirectResult {
@@ -37,6 +39,16 @@ export interface ConversationService {
     input: { name: string; memberIds: string[] },
   ): Promise<ConversationDTO>;
   renameGroup(actorId: string, conversationId: string, name: string): Promise<ConversationDTO>;
+  updateGroup(
+    actorId: string,
+    conversationId: string,
+    input: UpdateGroupInput,
+  ): Promise<ConversationDTO>;
+  pinMessage(
+    actorId: string,
+    conversationId: string,
+    messageId: string | null,
+  ): Promise<ConversationDTO>;
   addMembers(
     actorId: string,
     conversationId: string,
@@ -54,6 +66,8 @@ export interface ConversationService {
   ): Promise<ConversationDTO>;
 }
 
+const UNREAD_MESSAGE_TYPES = ['text', 'image', 'file', 'audio', 'poll'];
+
 function compareLex(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
@@ -62,15 +76,36 @@ function compareLex(a: string, b: string): number {
 
 function mapLastMessage(conv: ConversationDocument): MessageDTO | null {
   if (!conv.lastMessage) return null;
+  const isDeleted = Boolean(conv.lastMessage.deletedAt);
   return {
     id: conv.lastMessage.id.toString(),
     conversationId: conv._id.toString(),
     senderId: conv.lastMessage.senderId ? conv.lastMessage.senderId.toString() : null,
     type: conv.lastMessage.type,
-    text: conv.lastMessage.text,
+    text: isDeleted ? '' : conv.lastMessage.text,
     clientId: conv.lastMessage.clientId,
     createdAt: conv.lastMessage.createdAt.toISOString(),
     deliveredTo: conv.lastMessage.deliveredTo.map((id) => id.toString()),
+    attachment:
+      !isDeleted && conv.lastMessage.attachmentName
+        ? {
+            key: '',
+            url: '',
+            name: conv.lastMessage.attachmentName,
+            size: 0,
+            mime: '',
+          }
+        : null,
+    deletedAt: conv.lastMessage.deletedAt ? conv.lastMessage.deletedAt.toISOString() : null,
+    ephemeral: conv.lastMessage.ephemeral
+      ? {
+          ttlSeconds: conv.lastMessage.ephemeral.ttlSeconds,
+          expiresAt: conv.lastMessage.ephemeral.expiresAt
+            ? conv.lastMessage.ephemeral.expiresAt.toISOString()
+            : null,
+        }
+      : null,
+    silent: Boolean(conv.lastMessage.silent),
   };
 }
 
@@ -78,6 +113,7 @@ export function createConversationService({
   messageService,
   emitter,
   presence,
+  storage,
 }: ConversationServiceDeps): ConversationService {
   function canTalk(
     a: Pick<IUser, 'isDemo' | 'demoPairId'>,
@@ -120,7 +156,8 @@ export function createConversationService({
 
     const filter: Record<string, unknown> = {
       conversationId: conv._id,
-      type: 'text',
+      type: { $in: UNREAD_MESSAGE_TYPES },
+      deletedAt: null,
       senderId: { $ne: viewerOid },
     };
     if (member.lastReadMessageId) {
@@ -133,6 +170,8 @@ export function createConversationService({
     conv: ConversationDocument,
     usersMap: Map<string, UserDocument>,
     onlineMap: Record<string, boolean>,
+    avatarUrls: Map<string, string>,
+    pinnedMap: Map<string, MessageDTO>,
     unreadCount: number,
   ): ConversationDTO {
     const members: ConversationMemberDTO[] = [];
@@ -140,9 +179,10 @@ export function createConversationService({
       const uid = member.userId.toString();
       const user = usersMap.get(uid);
       if (!user) continue;
+      const avatarUrl = user.avatarKey ? (avatarUrls.get(user.avatarKey) ?? null) : null;
       members.push({
         user: {
-          ...user.toPublic(),
+          ...user.toPublic(avatarUrl),
           online: Boolean(onlineMap[uid]),
         },
         role: member.role,
@@ -151,16 +191,53 @@ export function createConversationService({
       });
     }
 
+    const convAvatarUrl = conv.avatarKey ? (avatarUrls.get(conv.avatarKey) ?? null) : null;
+    const pinnedId = conv.pinnedMessageId?.toString();
+
     return {
       id: conv._id.toString(),
       type: conv.type,
       name: conv.name ?? null,
-      avatarUrl: null,
+      avatarUrl: convAvatarUrl,
       members,
       lastMessage: mapLastMessage(conv),
       updatedAt: conv.updatedAt.toISOString(),
       unreadCount,
+      pinnedMessage: pinnedId ? (pinnedMap.get(pinnedId) ?? null) : null,
+      isEphemeralRoom: Boolean(conv.isEphemeralRoom),
+      roomCode: conv.roomCode ?? null,
+      expiresAt: conv.expiresAt ? conv.expiresAt.toISOString() : null,
     };
+  }
+
+  async function resolvePinnedMap(convs: ConversationDocument[]): Promise<Map<string, MessageDTO>> {
+    const pinnedIds = convs
+      .map((c) => c.pinnedMessageId)
+      .filter((id): id is Types.ObjectId => Boolean(id));
+    const map = new Map<string, MessageDTO>();
+    if (pinnedIds.length === 0) return map;
+
+    const docs = await Message.find({ _id: { $in: pinnedIds }, deletedAt: null }).exec();
+    const dtos = await messageService.hydrateMessages(docs);
+    for (const dto of dtos) {
+      map.set(dto.id, dto);
+    }
+    return map;
+  }
+
+  async function resolveAvatarUrls(
+    convs: ConversationDocument[],
+    users: UserDocument[],
+  ): Promise<Map<string, string>> {
+    if (!storage) return new Map();
+    const keys: string[] = [];
+    for (const c of convs) {
+      if (c.avatarKey) keys.push(c.avatarKey);
+    }
+    for (const u of users) {
+      if (u.avatarKey) keys.push(u.avatarKey);
+    }
+    return keys.length > 0 ? storage.getDownloadUrls(keys) : new Map();
   }
 
   async function toDTOsForUser(
@@ -177,18 +254,22 @@ export function createConversationService({
     }
 
     const userIdList = Array.from(uniqueUserIds);
-    const [users, onlineMap, unreadCounts] = await Promise.all([
+    const [users, onlineMap, unreadCounts, pinnedMap] = await Promise.all([
       User.find({ _id: { $in: userIdList } }).exec(),
       presence.isOnline(userIdList),
       Promise.all(convs.map((conv) => computeUnreadCount(conv, viewerUserId))),
+      resolvePinnedMap(convs),
     ]);
+    const avatarUrls = await resolveAvatarUrls(convs, users);
 
     const usersMap = new Map<string, UserDocument>();
     for (const user of users) {
       usersMap.set(user._id.toString(), user);
     }
 
-    return convs.map((conv, index) => buildDTO(conv, usersMap, onlineMap, unreadCounts[index] ?? 0));
+    return convs.map((conv, index) =>
+      buildDTO(conv, usersMap, onlineMap, avatarUrls, pinnedMap, unreadCounts[index] ?? 0),
+    );
   }
 
   async function toDTOsPerRecipient(
@@ -197,7 +278,7 @@ export function createConversationService({
   ): Promise<Map<string, ConversationDTO>> {
     const uniqueMemberIds = Array.from(new Set(conv.members.map((m) => m.userId.toString())));
     const uniqueRecipients = Array.from(new Set(recipientIds));
-    const [users, onlineMap, unreadEntries] = await Promise.all([
+    const [users, onlineMap, unreadEntries, pinnedMap] = await Promise.all([
       User.find({ _id: { $in: uniqueMemberIds } }).exec(),
       presence.isOnline(uniqueMemberIds),
       Promise.all(
@@ -205,7 +286,9 @@ export function createConversationService({
           async (uid): Promise<[string, number]> => [uid, await computeUnreadCount(conv, uid)],
         ),
       ),
+      resolvePinnedMap([conv]),
     ]);
+    const avatarUrls = await resolveAvatarUrls([conv], users);
 
     const usersMap = new Map<string, UserDocument>();
     for (const user of users) {
@@ -214,7 +297,10 @@ export function createConversationService({
 
     const dtoByRecipient = new Map<string, ConversationDTO>();
     for (const [uid, unreadCount] of unreadEntries) {
-      dtoByRecipient.set(uid, buildDTO(conv, usersMap, onlineMap, unreadCount));
+      dtoByRecipient.set(
+        uid,
+        buildDTO(conv, usersMap, onlineMap, avatarUrls, pinnedMap, unreadCount),
+      );
     }
     return dtoByRecipient;
   }
@@ -227,7 +313,11 @@ export function createConversationService({
 
   async function listForUser(userId: string): Promise<ConversationDTO[]> {
     const userOid = parseObjectId(userId, 'user ID');
-    const convs = await Conversation.find({ 'members.userId': userOid })
+    const now = new Date();
+    const convs = await Conversation.find({
+      'members.userId': userOid,
+      $or: [{ isEphemeralRoom: { $ne: true } }, { expiresAt: { $gt: now } }],
+    })
       .sort({ updatedAt: -1 })
       .exec();
     return toDTOsForUser(convs, userOid.toString());
@@ -394,38 +484,104 @@ export function createConversationService({
     }
   }
 
-  async function renameGroup(
+  async function updateGroup(
     actorId: string,
     conversationId: string,
-    name: string,
+    input: UpdateGroupInput,
   ): Promise<ConversationDTO> {
     const actorOid = parseObjectId(actorId, 'user ID');
     const actorHex = actorOid.toString();
     const convId = parseObjectId(conversationId, 'conversation ID').toString();
 
     const conv = await assertMember(convId, actorHex);
-    requireGroupAdmin(conv, actorHex, 'rename the group');
+    requireGroupAdmin(conv, actorHex, 'update the group');
 
     const actor = await User.findById(actorOid).exec();
     const actorName = actor?.name ?? 'Someone';
+    const systemTexts: string[] = [];
 
-    conv.name = name;
+    if (input.name !== undefined && input.name !== conv.name) {
+      conv.name = input.name;
+      systemTexts.push(`${actorName} renamed the group to "${input.name}"`);
+    }
+
+    if (input.avatarKey !== undefined) {
+      const prevKey = conv.avatarKey;
+      if (input.avatarKey === null) {
+        conv.avatarKey = undefined;
+        systemTexts.push(`${actorName} removed the group icon`);
+      } else {
+        assertKeyOwnedBy(input.avatarKey, actorHex, 'avatar');
+        conv.avatarKey = input.avatarKey;
+        systemTexts.push(`${actorName} updated the group icon`);
+      }
+      if (prevKey && prevKey !== conv.avatarKey && storage) {
+        await storage.deleteKeys([prevKey]).catch(() => undefined);
+      }
+    }
+
     await conv.save();
 
-    const sysMsg = await messageService.addSystemMessage(
-      convId,
-      `${actorName} renamed the group to "${name}"`,
-    );
+    const sysMsgs: MessageDTO[] = [];
+    for (const text of systemTexts) {
+      sysMsgs.push(await messageService.addSystemMessage(convId, text));
+    }
 
     const updatedConv = (await Conversation.findById(conv._id).exec()) ?? conv;
     const memberIds = updatedConv.members.map((m) => m.userId.toString());
     const dtoByUser = await toDTOsPerRecipient(updatedConv, memberIds);
 
-    emitter.toConversation(convId, 'message:new', sysMsg);
+    for (const sysMsg of sysMsgs) {
+      emitter.toConversation(convId, 'message:new', sysMsg);
+    }
     for (const memberId of memberIds) {
       emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
     }
 
+    return dtoByUser.get(actorHex)!;
+  }
+
+  async function renameGroup(
+    actorId: string,
+    conversationId: string,
+    name: string,
+  ): Promise<ConversationDTO> {
+    return updateGroup(actorId, conversationId, { name });
+  }
+
+  async function pinMessage(
+    actorId: string,
+    conversationId: string,
+    messageId: string | null,
+  ): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const convId = parseObjectId(conversationId, 'conversation ID').toString();
+    const conv = await assertMember(convId, actorHex);
+
+    if (messageId === null) {
+      conv.pinnedMessageId = null;
+    } else {
+      const msgOid = parseObjectId(messageId, 'message ID');
+      const target = await Message.findOne({
+        _id: msgOid,
+        conversationId: conv._id,
+        deletedAt: null,
+      })
+        .select({ _id: 1 })
+        .lean();
+      if (!target) {
+        throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+      }
+      conv.pinnedMessageId = msgOid;
+    }
+
+    await conv.save();
+
+    const memberIds = conv.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(conv, memberIds);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
+    }
     return dtoByUser.get(actorHex)!;
   }
 
@@ -540,6 +696,16 @@ export function createConversationService({
     conv.members.splice(targetIndex, 1);
 
     if (conv.members.length === 0) {
+      if (storage) {
+        const msgs = await Message.find({ conversationId: conv._id, 'attachment.key': { $exists: true } })
+          .select({ 'attachment.key': 1 })
+          .lean();
+        const keys = msgs
+          .map((m) => m.attachment?.key)
+          .filter((k): k is string => Boolean(k));
+        if (conv.avatarKey) keys.push(conv.avatarKey);
+        if (keys.length > 0) await storage.deleteKeys(keys).catch(() => undefined);
+      }
       await Promise.all([
         Message.deleteMany({ conversationId: conv._id }).exec(),
         Conversation.deleteOne({ _id: conv._id }).exec(),
@@ -654,6 +820,8 @@ export function createConversationService({
     createDirect,
     createGroup,
     renameGroup,
+    updateGroup,
+    pinMessage,
     addMembers,
     removeMember,
     promoteAdmin,

@@ -7,10 +7,14 @@ import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import { errorHandler } from './lib/errors.js';
 import { createLogger, httpLogSerializers } from './lib/logger.js';
+import { createStorageService, type StorageService } from './lib/storage.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createRequireAuth } from './modules/auth/requireAuth.js';
 import { createTokenService } from './modules/auth/tokens.js';
+import { createCallRouter } from './modules/calls/call.routes.js';
+import { createCallService, type CallService } from './modules/calls/call.service.js';
+import { createIceService, type IceService } from './modules/calls/ice.service.js';
 import { createConversationRouter } from './modules/conversations/conversation.routes.js';
 import {
   createConversationService,
@@ -20,6 +24,11 @@ import { createDemoRouter } from './modules/demo/demo.routes.js';
 import { createDemoService } from './modules/demo/demo.service.js';
 import { createMessageRouter } from './modules/messages/message.routes.js';
 import { createMessageService, type MessageService } from './modules/messages/message.service.js';
+import { createPushRouter } from './modules/push/push.routes.js';
+import { createPushService, type PushService } from './modules/push/push.service.js';
+import { createRoomRouter } from './modules/rooms/room.routes.js';
+import { createRoomService } from './modules/rooms/room.service.js';
+import { createUploadRouter } from './modules/uploads/upload.routes.js';
 import { createUserRouter } from './modules/users/user.routes.js';
 import {
   createNoopEmitter,
@@ -32,6 +41,10 @@ export interface AppDeps {
   redis: Redis;
   emitter?: RealtimeEmitter;
   presence?: PresenceService;
+  storage?: StorageService;
+  iceService?: IceService;
+  callService?: CallService;
+  pushService?: PushService;
   conversationService?: ConversationService;
   messageService?: MessageService;
   webOrigin?: string;
@@ -61,14 +74,28 @@ export function createApp(deps: AppDeps): express.Express {
     throw new Error('jwtRefreshSecret is required and must be non-empty');
   }
 
+  const logger =
+    deps.logger ??
+    createLogger({
+      level: process.env.NODE_ENV === 'test' ? 'silent' : 'info',
+    });
+
+  const storage =
+    deps.storage ??
+    createStorageService({
+      signingSecret: deps.jwtRefreshSecret,
+    });
+  const iceService = deps.iceService ?? createIceService({ logger });
+  const pushService = deps.pushService ?? createPushService({ logger });
+
   const tokens = createTokenService({
     accessSecret: deps.jwtAccessSecret,
     refreshSecret: deps.jwtRefreshSecret,
     isProd,
   });
-  const authService = createAuthService(tokens);
+  const authService = createAuthService(tokens, storage);
   const requireAuth = createRequireAuth(tokens.verifyAccess);
-  const messageService = deps.messageService ?? createMessageService();
+  const messageService = deps.messageService ?? createMessageService({ storage, emitter });
   const demoService = createDemoService({
     redis: deps.redis,
     tokens,
@@ -81,22 +108,40 @@ export function createApp(deps: AppDeps): express.Express {
       messageService,
       emitter,
       presence,
+      storage,
     });
+  const callService =
+    deps.callService ??
+    createCallService({
+      emitter,
+      messageService,
+      storage,
+    });
+  const roomService = createRoomService({
+    tokens,
+    conversationService,
+    messageService,
+    emitter,
+    webOrigin,
+  });
 
   app.locals.messageService = messageService;
   app.locals.conversationService = conversationService;
+  app.locals.storage = storage;
+  app.locals.callService = callService;
+  app.locals.pushService = pushService;
 
-  const logger =
-    deps.logger ??
-    createLogger({
-      level: process.env.NODE_ENV === 'test' ? 'silent' : 'info',
-    });
-
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(
     cors({
       origin: webOrigin,
       credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
     }),
   );
   app.use(
@@ -104,6 +149,15 @@ export function createApp(deps: AppDeps): express.Express {
       logger,
       wrapSerializers: false,
       serializers: httpLogSerializers,
+    }),
+  );
+  // Mount binary local-upload route before express.json so raw PUT bodies stay intact.
+  app.use(
+    '/api/uploads',
+    createUploadRouter({
+      redis: deps.redis,
+      requireAuth,
+      storage,
     }),
   );
   app.use(express.json({ limit: '100kb' }));
@@ -130,7 +184,44 @@ export function createApp(deps: AppDeps): express.Express {
     }),
   );
 
-  app.use('/api/users', createUserRouter({ requireAuth, presence }));
+  app.use(
+    '/api/rooms',
+    createRoomRouter({
+      redis: deps.redis,
+      tokens,
+      roomService,
+    }),
+  );
+
+  app.use(
+    '/api/calls',
+    createCallRouter({
+      requireAuth,
+      iceService,
+      callService,
+      conversationService,
+    }),
+  );
+
+  app.use(
+    '/api/push',
+    createPushRouter({
+      requireAuth,
+      pushService,
+    }),
+  );
+
+  app.use(
+    '/api/users',
+    createUserRouter({
+      requireAuth,
+      presence,
+      storage,
+      emitter,
+      conversationService,
+      messageService,
+    }),
+  );
   app.use('/api/conversations', createConversationRouter({ requireAuth, conversationService }));
   app.use(
     '/api/conversations',

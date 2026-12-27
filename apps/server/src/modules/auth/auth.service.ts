@@ -2,6 +2,7 @@ import type { LoginInput, PublicUser, RegisterInput } from '@chat/shared';
 import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
 import { HttpError } from '../../lib/errors.js';
+import type { StorageService } from '../../lib/storage.js';
 import { User, type UserDocument } from '../users/user.model.js';
 import { RefreshToken } from './refreshToken.model.js';
 import type { IssueRefreshOptions, TokenService } from './tokens.js';
@@ -28,7 +29,12 @@ export interface AuthService {
   issueRefresh(res: Response, userId: string, options?: IssueRefreshOptions): Promise<string>;
 }
 
-export function createAuthService(tokens: TokenService): AuthService {
+export function createAuthService(tokens: TokenService, storage?: StorageService): AuthService {
+  async function toPublicWithAvatar(user: UserDocument): Promise<PublicUser> {
+    const avatarUrl =
+      user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
+    return user.toPublic(avatarUrl);
+  }
   async function register(res: Response, input: RegisterInput): Promise<AuthSessionResult> {
     const existing = await User.findOne({ email: input.email }).select({ _id: 1 }).lean();
     if (existing) {
@@ -79,7 +85,7 @@ export function createAuthService(tokens: TokenService): AuthService {
     await tokens.issueRefresh(res, userId);
 
     return {
-      user: user.toPublic(),
+      user: await toPublicWithAvatar(user),
       accessToken: tokens.signAccess(userId),
     };
   }
@@ -106,7 +112,7 @@ export function createAuthService(tokens: TokenService): AuthService {
     if (!user) {
       throw new HttpError(401, 'UNAUTHORIZED', 'User not found');
     }
-    return { user: user.toPublic() };
+    return { user: await toPublicWithAvatar(user) };
   }
 
   return {

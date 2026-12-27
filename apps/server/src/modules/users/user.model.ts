@@ -1,5 +1,14 @@
 import type { PublicUser } from '@chat/shared';
-import mongoose, { Schema, type HydratedDocument, type Model } from 'mongoose';
+import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 'mongoose';
+
+export interface IPushSubscription {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  createdAt: Date;
+}
 
 export interface IUser {
   email: string;
@@ -9,18 +18,33 @@ export interface IUser {
   lastSeen?: Date;
   isDemo: boolean;
   isBot: boolean;
+  isGuest: boolean;
   demoPairId?: string;
   expiresAt?: Date;
+  pushSubscriptions: IPushSubscription[];
+  starredMessageIds: Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
 
 export interface IUserMethods {
-  toPublic(): PublicUser;
+  toPublic(avatarUrl?: string | null): PublicUser;
 }
 
 export type UserModel = Model<IUser, object, IUserMethods>;
 export type UserDocument = HydratedDocument<IUser, IUserMethods>;
+
+const pushSubscriptionSchema = new Schema<IPushSubscription>(
+  {
+    endpoint: { type: String, required: true },
+    keys: {
+      p256dh: { type: String, required: true },
+      auth: { type: String, required: true },
+    },
+    createdAt: { type: Date, required: true, default: () => new Date() },
+  },
+  { _id: false },
+);
 
 const userSchema = new Schema<IUser, UserModel, IUserMethods>(
   {
@@ -56,6 +80,11 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
       default: false,
       required: true,
     },
+    isGuest: {
+      type: Boolean,
+      default: false,
+      required: true,
+    },
     demoPairId: {
       type: String,
     },
@@ -63,27 +92,39 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
     expiresAt: {
       type: Date,
     },
+    pushSubscriptions: {
+      type: [pushSubscriptionSchema],
+      default: [],
+    },
+    starredMessageIds: {
+      type: [Schema.Types.ObjectId],
+      default: [],
+    },
   },
   {
     timestamps: true,
   },
 );
 
-// Keep a 24h backup buffer so hourly runCleanup(now) deletes demo conversations, messages,
-// refresh tokens (and Phase 2 R2 objects) before MongoDB's TTL index removes the user doc.
+// Keep a 24h backup buffer so hourly runCleanup(now) deletes demo/room conversations, messages,
+// refresh tokens, and uploaded storage objects before MongoDB's TTL index removes the user doc.
 userSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 24 * 60 * 60 });
 
-userSchema.method('toPublic', function toPublic(this: UserDocument): PublicUser {
-  return {
-    id: this._id.toString(),
-    name: this.name,
-    email: this.email,
-    avatarUrl: null,
-    lastSeen: this.lastSeen ? this.lastSeen.toISOString() : null,
-    isDemo: this.isDemo,
-    isBot: this.isBot,
-  };
-});
+userSchema.method(
+  'toPublic',
+  function toPublic(this: UserDocument, avatarUrl: string | null = null): PublicUser {
+    return {
+      id: this._id.toString(),
+      name: this.name,
+      email: this.email,
+      avatarUrl,
+      lastSeen: this.lastSeen ? this.lastSeen.toISOString() : null,
+      isDemo: this.isDemo,
+      isBot: this.isBot,
+      ...(this.isGuest ? { isGuest: true } : {}),
+    };
+  },
+);
 
 export const User: UserModel =
   (mongoose.models.User as UserModel | undefined) ??

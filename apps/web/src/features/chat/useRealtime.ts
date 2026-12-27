@@ -2,9 +2,21 @@
 
 import { useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import type { ConversationDTO, MessageDTO } from '@chat/shared';
+import type {
+  ActiveCallDTO,
+  CallCollabInput,
+  CallIceInput,
+  CallMediaStateDTO,
+  CallParticipantDTO,
+  CallSdpInput,
+  ConversationDTO,
+  MessageDTO,
+  PublicUser,
+} from '@chat/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { useCallStore } from '@/features/calls/useCallStore';
+import { callManager } from '@/features/calls/webrtc';
 import { apiFetch } from '@/lib/api';
 import { disconnectSocket, getSocket } from '@/lib/socket';
 import { useAuth } from '@/stores/auth';
@@ -13,11 +25,13 @@ import {
   applyNewMessageToConversations,
   applyPresenceToConversations,
   applyReadToConversations,
+  applyUserUpdatedToConversations,
   flattenMessages,
   getLatestConfirmedMessageId,
   markMessagesDeliveredInPages,
   mergeAfterMessagesInPages,
   removeConversationFromList,
+  removeMessageFromPages,
   upsertConversation,
   upsertMessageInPages,
   type MessagesInfiniteData,
@@ -33,6 +47,7 @@ import { CONVERSATIONS_QUERY_KEY, getMessagesQueryKey } from './useConversations
 import { useTypingStore } from './useTypingStore';
 
 const MAX_CATCH_UP_PAGES = 20;
+const CONTENT_TYPES = new Set(['text', 'image', 'file', 'audio', 'poll']);
 
 export function useRealtime(): void {
   const queryClient = useQueryClient();
@@ -105,7 +120,6 @@ export function useRealtime(): void {
           cursor = last.id;
         }
       } catch {
-        // Fallback to invalidation if catch-up cursor request fails (e.g. removed from group).
         void queryClient.invalidateQueries({ queryKey: key });
         return;
       }
@@ -157,12 +171,12 @@ export function useRealtime(): void {
         queryClient.setQueryData<MessagesInfiniteData>(msgKey, result.data);
       }
 
-      const isIncomingText =
-        msg.type === 'text' && msg.senderId !== null && msg.senderId !== userId;
+      const isIncomingContent =
+        CONTENT_TYPES.has(msg.type) && msg.senderId !== null && msg.senderId !== userId;
       const isViewingAndFocused =
         activeConvIdRef.current === msg.conversationId && isDocumentActive();
 
-      if (isIncomingText && socket.connected) {
+      if (isIncomingContent && socket.connected) {
         if (!receiptTracker.hasEmitted(msg.conversationId, msg.id)) {
           receiptTracker.markEmitted(msg.conversationId, [msg.id]);
           socket.emit('message:delivered', {
@@ -179,7 +193,7 @@ export function useRealtime(): void {
       }
 
       const shouldIncrementUnread =
-        isIncomingText && !isViewingAndFocused && (result.data === undefined || result.inserted);
+        isIncomingContent && !isViewingAndFocused && (result.data === undefined || result.inserted);
 
       const convResult = applyNewMessageToConversations(
         queryClient.getQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY),
@@ -192,6 +206,29 @@ export function useRealtime(): void {
       } else {
         void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
       }
+    };
+
+    const onMessageUpdated = (msg: MessageDTO) => {
+      const msgKey = getMessagesQueryKey(msg.conversationId);
+      const result = upsertMessageInPages(queryClient.getQueryData<MessagesInfiniteData>(msgKey), msg);
+      if (result.data) {
+        queryClient.setQueryData<MessagesInfiniteData>(msgKey, result.data);
+      }
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) => {
+        if (!prev) return prev;
+        return prev.map((c) => {
+          if (c.id !== msg.conversationId || c.lastMessage?.id !== msg.id) return c;
+          return { ...c, lastMessage: msg };
+        });
+      });
+    };
+
+    const onMessageBurned = (payload: { conversationId: string; messageId: string }) => {
+      const msgKey = getMessagesQueryKey(payload.conversationId);
+      queryClient.setQueryData<MessagesInfiniteData>(msgKey, (prev) =>
+        removeMessageFromPages(prev, payload.messageId),
+      );
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
     };
 
     const onMessageDelivered = (payload: {
@@ -250,6 +287,16 @@ export function useRealtime(): void {
       );
     };
 
+    const onUserUpdated = (user: PublicUser) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        applyUserUpdatedToConversations(prev, user),
+      );
+      const auth = useAuth.getState();
+      if (auth.user?.id === user.id && auth.accessToken) {
+        auth.setSession({ user, accessToken: auth.accessToken, tabScopedDemo: auth.tabScopedDemo });
+      }
+    };
+
     const onConversationNew = (conv: ConversationDTO) => {
       queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
         upsertConversation(prev, conv),
@@ -275,6 +322,90 @@ export function useRealtime(): void {
       }
     };
 
+    const onCallIncoming = (call: ActiveCallDTO) => {
+      if (useCallStore.getState().activeCall) return;
+      useCallStore.getState().setIncomingCall(call);
+    };
+
+    const onCallParticipantJoined = (payload: {
+      callId: string;
+      conversationId: string;
+      participant: CallParticipantDTO;
+      participants: CallParticipantDTO[];
+    }) => {
+      useCallStore.getState().updateParticipantJoined(payload.participant, payload.participants);
+      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+        void callManager.onParticipantJoined(payload.callId, payload.participant.userId);
+      }
+    };
+
+    const onCallParticipantLeft = (payload: {
+      callId: string;
+      conversationId: string;
+      userId: string;
+    }) => {
+      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+        callManager.onParticipantLeft(payload.userId);
+      }
+    };
+
+    const onCallOffer = (payload: { callId: string; fromUserId: string; sdp: CallSdpInput['sdp'] }) => {
+      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+        void callManager.onOffer(payload.callId, payload.fromUserId, payload.sdp as RTCSessionDescriptionInit);
+      }
+    };
+
+    const onCallAnswer = (payload: { callId: string; fromUserId: string; sdp: CallSdpInput['sdp'] }) => {
+      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+        void callManager.onAnswer(payload.fromUserId, payload.sdp as RTCSessionDescriptionInit);
+      }
+    };
+
+    const onCallIce = (payload: {
+      callId: string;
+      fromUserId: string;
+      candidate: CallIceInput['candidate'];
+    }) => {
+      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+        void callManager.onIce(payload.fromUserId, payload.candidate as RTCIceCandidateInit);
+      }
+    };
+
+    const onCallMediaState = (payload: {
+      callId: string;
+      userId: string;
+      mediaState: CallMediaStateDTO;
+    }) => {
+      useCallStore.getState().updateParticipantMedia(payload.userId, payload.mediaState);
+    };
+
+    const onCallCollab = (payload: {
+      callId: string;
+      fromUserId: string;
+      kind: CallCollabInput['kind'];
+      payload: unknown;
+    }) => {
+      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+        callManager.onRemoteCollab(payload.kind, payload.payload);
+      }
+    };
+
+    const onCallFull = () => {
+      toast.error('Call is full (max 4 participants)');
+    };
+
+    const onCallEnded = (payload: { callId: string; reason: 'ended' | 'declined' | 'missed' }) => {
+      const store = useCallStore.getState();
+      if (store.incomingCall?.callId === payload.callId) {
+        store.setIncomingCall(null);
+      }
+      if (store.activeCall?.callId === payload.callId) {
+        callManager.cleanup();
+        if (payload.reason === 'declined') toast.info('Call declined');
+        else if (payload.reason === 'missed') toast.info('No answer');
+      }
+    };
+
     const onFocusOrVisibility = () => {
       const openId = activeConvIdRef.current;
       if (openId) {
@@ -285,13 +416,26 @@ export function useRealtime(): void {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('message:new', onMessageNew);
+    socket.on('message:updated', onMessageUpdated);
+    socket.on('message:burned', onMessageBurned);
     socket.on('message:delivered', onMessageDelivered);
     socket.on('message:read', onMessageRead);
     socket.on('typing', onTyping);
     socket.on('presence', onPresence);
+    socket.on('user:updated', onUserUpdated);
     socket.on('conversation:new', onConversationNew);
     socket.on('conversation:updated', onConversationUpdated);
     socket.on('conversation:removed', onConversationRemoved);
+    socket.on('call:incoming', onCallIncoming);
+    socket.on('call:participant-joined', onCallParticipantJoined);
+    socket.on('call:participant-left', onCallParticipantLeft);
+    socket.on('call:offer', onCallOffer);
+    socket.on('call:answer', onCallAnswer);
+    socket.on('call:ice', onCallIce);
+    socket.on('call:media-state', onCallMediaState);
+    socket.on('call:collab', onCallCollab);
+    socket.on('call:full', onCallFull);
+    socket.on('call:ended', onCallEnded);
 
     window.addEventListener('focus', onFocusOrVisibility);
     document.addEventListener('visibilitychange', onFocusOrVisibility);
@@ -301,16 +445,30 @@ export function useRealtime(): void {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('message:new', onMessageNew);
+      socket.off('message:updated', onMessageUpdated);
+      socket.off('message:burned', onMessageBurned);
       socket.off('message:delivered', onMessageDelivered);
       socket.off('message:read', onMessageRead);
       socket.off('typing', onTyping);
       socket.off('presence', onPresence);
+      socket.off('user:updated', onUserUpdated);
       socket.off('conversation:new', onConversationNew);
       socket.off('conversation:updated', onConversationUpdated);
       socket.off('conversation:removed', onConversationRemoved);
+      socket.off('call:incoming', onCallIncoming);
+      socket.off('call:participant-joined', onCallParticipantJoined);
+      socket.off('call:participant-left', onCallParticipantLeft);
+      socket.off('call:offer', onCallOffer);
+      socket.off('call:answer', onCallAnswer);
+      socket.off('call:ice', onCallIce);
+      socket.off('call:media-state', onCallMediaState);
+      socket.off('call:collab', onCallCollab);
+      socket.off('call:full', onCallFull);
+      socket.off('call:ended', onCallEnded);
 
       window.removeEventListener('focus', onFocusOrVisibility);
       document.removeEventListener('visibilitychange', onFocusOrVisibility);
+      callManager.cleanup();
       useTypingStore.getState().clearAll();
       receiptTracker.clear();
       hasConnectedOnceRef.current = false;

@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import type { ConversationDTO, PublicUser } from '@chat/shared';
 import {
+  Camera,
   Check,
   Loader2,
   LogOut,
@@ -33,6 +34,7 @@ import {
   useRemoveGroupMember,
   useRenameGroup,
 } from './useConversations';
+import { uploadFile } from './upload';
 import { useUserSearch } from './useUserSearch';
 
 interface GroupInfoSheetProps {
@@ -57,6 +59,8 @@ export function GroupInfoSheet({
   const [showAddMember, setShowAddMember] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmingLeave, setConfirmingLeave] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const renameGroup = useRenameGroup(conversation.id);
   const addMembers = useAddGroupMembers(conversation.id);
@@ -142,6 +146,22 @@ export function GroupInfoSheet({
     }
   };
 
+  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingAvatar(true);
+    try {
+      const uploaded = await uploadFile(file, 'avatar');
+      await renameGroup.mutateAsync({ avatarKey: uploaded.key });
+      toast.success('Group icon updated');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not update group icon');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
   const title = conversation.name?.trim() || 'Untitled group';
 
   return (
@@ -166,7 +186,39 @@ export function GroupInfoSheet({
 
           <div className="relay-scroll flex-1 overflow-y-auto px-5 py-6">
             <div className="flex flex-col items-center text-center">
-              <ChatAvatar name={title} seed={conversation.id} isGroup size="lg" className="mb-3" />
+              <div className="relative mb-3">
+                <ChatAvatar
+                  name={title}
+                  seed={conversation.id}
+                  avatarUrl={conversation.avatarUrl}
+                  isGroup
+                  size="lg"
+                />
+                {isAdmin ? (
+                  <>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => void handleAvatarUpload(e)}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingAvatar}
+                      onClick={() => avatarInputRef.current?.click()}
+                      aria-label="Change group icon"
+                      className="absolute -right-1 -bottom-1 inline-flex size-6 items-center justify-center rounded-full border border-card bg-primary text-primary-foreground shadow-sm hover:bg-primary-hover"
+                    >
+                      {uploadingAvatar ? (
+                        <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Camera className="size-3" aria-hidden="true" />
+                      )}
+                    </button>
+                  </>
+                ) : null}
+              </div>
 
               {isEditingName && isAdmin ? (
                 <form

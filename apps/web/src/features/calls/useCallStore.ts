@@ -1,0 +1,144 @@
+'use client';
+
+import type { ActiveCallDTO, CallKind, CallMediaStateDTO, CallParticipantDTO } from '@chat/shared';
+import { create } from 'zustand';
+
+export interface StrokePayload {
+  points: Array<{ x: number; y: number }>;
+  color: string;
+  width: number;
+}
+
+export interface NotePayload {
+  text: string;
+  language: string;
+}
+
+interface CallStoreState {
+  incomingCall: ActiveCallDTO | null;
+  activeCall: ActiveCallDTO | null;
+  localStream: MediaStream | null;
+  remoteStreams: Record<string, MediaStream>;
+  mediaState: CallMediaStateDTO;
+  minimized: boolean;
+  collabOpen: boolean;
+  strokes: StrokePayload[];
+  note: NotePayload;
+  statusText: string;
+
+  setIncomingCall: (call: ActiveCallDTO | null) => void;
+  setActiveCall: (call: ActiveCallDTO | null) => void;
+  updateParticipantJoined: (participant: CallParticipantDTO, participants: CallParticipantDTO[]) => void;
+  updateParticipantLeft: (userId: string) => void;
+  updateParticipantMedia: (userId: string, state: CallMediaStateDTO) => void;
+  setLocalStream: (stream: MediaStream | null) => void;
+  setRemoteStream: (userId: string, stream: MediaStream) => void;
+  removeRemoteStream: (userId: string) => void;
+  setMediaState: (partial: Partial<CallMediaStateDTO>) => void;
+  setMinimized: (minimized: boolean) => void;
+  setCollabOpen: (open: boolean) => void;
+  addStroke: (stroke: StrokePayload) => void;
+  clearStrokes: () => void;
+  setNote: (note: NotePayload) => void;
+  setStatusText: (text: string) => void;
+  resetCall: () => void;
+}
+
+const DEFAULT_MEDIA: CallMediaStateDTO = {
+  audioEnabled: true,
+  videoEnabled: true,
+  screenSharing: false,
+};
+
+export const useCallStore = create<CallStoreState>((set) => ({
+  incomingCall: null,
+  activeCall: null,
+  localStream: null,
+  remoteStreams: {},
+  mediaState: { ...DEFAULT_MEDIA },
+  minimized: false,
+  collabOpen: false,
+  strokes: [],
+  note: { text: '// Shared call notes\n', language: 'ts' },
+  statusText: '',
+
+  setIncomingCall: (incomingCall) => set({ incomingCall }),
+  setActiveCall: (activeCall) => set({ activeCall }),
+  updateParticipantJoined: (participant, participants) =>
+    set((s) =>
+      s.activeCall
+        ? {
+            activeCall: {
+              ...s.activeCall,
+              participants,
+              connectedAt: s.activeCall.connectedAt ?? new Date().toISOString(),
+            },
+            statusText: participants.length > 1 ? 'Connected' : s.statusText,
+          }
+        : s.incomingCall && s.incomingCall.participants.some((p) => p.userId === participant.userId)
+          ? s
+          : s,
+    ),
+  updateParticipantLeft: (userId) =>
+    set((s) => {
+      const nextStreams = { ...s.remoteStreams };
+      delete nextStreams[userId];
+      return {
+        remoteStreams: nextStreams,
+        activeCall: s.activeCall
+          ? {
+              ...s.activeCall,
+              participants: s.activeCall.participants.filter((p) => p.userId !== userId),
+            }
+          : null,
+      };
+    }),
+  updateParticipantMedia: (userId, state) =>
+    set((s) => ({
+      activeCall: s.activeCall
+        ? {
+            ...s.activeCall,
+            participants: s.activeCall.participants.map((p) =>
+              p.userId === userId ? { ...p, mediaState: state } : p,
+            ),
+          }
+        : null,
+    })),
+  setLocalStream: (localStream) => set({ localStream }),
+  setRemoteStream: (userId, stream) =>
+    set((s) => ({ remoteStreams: { ...s.remoteStreams, [userId]: stream } })),
+  removeRemoteStream: (userId) =>
+    set((s) => {
+      const next = { ...s.remoteStreams };
+      delete next[userId];
+      return { remoteStreams: next };
+    }),
+  setMediaState: (partial) => set((s) => ({ mediaState: { ...s.mediaState, ...partial } })),
+  setMinimized: (minimized) => set({ minimized }),
+  setCollabOpen: (collabOpen) => set({ collabOpen }),
+  addStroke: (stroke) => set((s) => ({ strokes: [...s.strokes.slice(-500), stroke] })),
+  clearStrokes: () => set({ strokes: [] }),
+  setNote: (note) => set({ note }),
+  setStatusText: (statusText) => set({ statusText }),
+  resetCall: () =>
+    set({
+      activeCall: null,
+      incomingCall: null,
+      localStream: null,
+      remoteStreams: {},
+      mediaState: { ...DEFAULT_MEDIA },
+      minimized: false,
+      collabOpen: false,
+      strokes: [],
+      note: { text: '// Shared call notes\n', language: 'ts' },
+      statusText: '',
+    }),
+}));
+
+export function getInitialMediaState(kind: CallKind): CallMediaStateDTO {
+  return {
+    audioEnabled: true,
+    videoEnabled: kind === 'video',
+    screenSharing: false,
+  };
+}

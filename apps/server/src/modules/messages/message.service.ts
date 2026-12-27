@@ -1,13 +1,27 @@
 import crypto from 'node:crypto';
-import type { MessageDTO, MessageType } from '@chat/shared';
+import type {
+  AttachmentInput,
+  CallInfoDTO,
+  MessageDTO,
+  MessageType,
+  PollInput,
+  ScheduledMessageDTO,
+} from '@chat/shared';
 import mongoose, { type Types } from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
+import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
+import type { RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
-import { Message } from './message.model.js';
+import { User } from '../users/user.model.js';
+import { Message, type IMessageReplyTo, type MessageDocument } from './message.model.js';
+import { ScheduledMessage } from './scheduledMessage.model.js';
 
 const HEX_OBJECT_ID = /^[a-fA-F0-9]{24}$/;
 const BEFORE_PAGE_SIZE = 30;
 const AFTER_PAGE_CAP = 100;
+const SEARCH_LIMIT = 40;
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
+const MAX_REACTIONS_PER_MESSAGE = 12;
 
 export function parseObjectId(id: string, label = 'ID'): Types.ObjectId {
   if (!HEX_OBJECT_ID.test(id) || !mongoose.isValidObjectId(id)) {
@@ -20,12 +34,43 @@ export function isDuplicateKeyError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === 11000;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function buildLastMessageSnapshot(doc: MessageDocument) {
+  return {
+    id: doc._id,
+    senderId: doc.senderId,
+    type: doc.type,
+    text: doc.deletedAt ? '' : doc.text,
+    clientId: doc.clientId,
+    createdAt: doc.createdAt,
+    deliveredTo: doc.deliveredTo,
+    attachmentName: doc.deletedAt ? null : (doc.attachment?.name ?? null),
+    deletedAt: doc.deletedAt ?? null,
+    ephemeral: doc.ephemeral
+      ? {
+          ttlSeconds: doc.ephemeral.ttlSeconds,
+          expiresAt: doc.ephemeral.expiresAt ?? null,
+        }
+      : null,
+    silent: Boolean(doc.silent),
+  };
+}
+
 export interface CreateMessageInput {
   conversationId: string;
   senderId: string | null;
   clientId: string;
   text: string;
   type: MessageType;
+  attachment?: AttachmentInput;
+  poll?: PollInput;
+  replyToId?: string;
+  callInfo?: CallInfoDTO;
+  ephemeralTtlSec?: number;
+  silent?: boolean;
 }
 
 export interface CreateMessageResult {
@@ -36,6 +81,7 @@ export interface CreateMessageResult {
 export interface ListMessagesOptions {
   before?: string;
   after?: string;
+  viewerUserId?: string;
 }
 
 export interface ListMessagesResult {
@@ -43,18 +89,142 @@ export interface ListMessagesResult {
   hasMore: boolean;
 }
 
+export interface MessageServiceDeps {
+  storage?: StorageService;
+  emitter?: RealtimeEmitter;
+}
+
 export interface MessageService {
   create(input: CreateMessageInput): Promise<CreateMessageResult>;
   addSystemMessage(conversationId: string, text: string): Promise<MessageDTO>;
   listMessages(conversationId: string, options?: ListMessagesOptions): Promise<ListMessagesResult>;
+  searchMessages(conversationId: string, query: string, viewerUserId?: string): Promise<MessageDTO[]>;
+  hydrateMessage(doc: MessageDocument, viewerUserId?: string): Promise<MessageDTO>;
+  hydrateMessages(docs: MessageDocument[], viewerUserId?: string): Promise<MessageDTO[]>;
+  editMessage(actorId: string, conversationId: string, messageId: string, text: string): Promise<MessageDTO>;
+  deleteMessage(actorId: string, conversationId: string, messageId: string): Promise<MessageDTO>;
+  toggleReaction(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ): Promise<MessageDTO>;
+  votePoll(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    optionId: string,
+  ): Promise<MessageDTO>;
+  revealEphemeral(actorId: string, conversationId: string, messageId: string): Promise<MessageDTO>;
+  burnExpiredEphemerals(now?: Date): Promise<number>;
+  setStarred(actorId: string, conversationId: string, messageId: string, starred: boolean): Promise<void>;
+  listStarred(actorId: string): Promise<MessageDTO[]>;
+  createScheduled(
+    actorId: string,
+    conversationId: string,
+    input: { text: string; scheduledFor: string; silent?: boolean },
+  ): Promise<ScheduledMessageDTO>;
+  listScheduled(actorId: string, conversationId: string): Promise<ScheduledMessageDTO[]>;
+  cancelScheduled(actorId: string, conversationId: string, scheduledId: string): Promise<void>;
+  processDueScheduled(now?: Date): Promise<number>;
 }
 
-export function createMessageService(): MessageService {
+export function createMessageService(deps: MessageServiceDeps = {}): MessageService {
+  const { storage, emitter } = deps;
+
+  async function hydrateMessages(
+    docs: MessageDocument[],
+    viewerUserId?: string,
+  ): Promise<MessageDTO[]> {
+    if (docs.length === 0) return [];
+
+    const keys = docs
+      .filter((d) => !d.deletedAt && d.attachment?.key)
+      .map((d) => d.attachment!.key);
+
+    const [urlMap, starredSet] = await Promise.all([
+      storage && keys.length > 0 ? storage.getDownloadUrls(keys) : Promise.resolve(new Map<string, string>()),
+      viewerUserId && HEX_OBJECT_ID.test(viewerUserId)
+        ? User.findById(viewerUserId, { starredMessageIds: 1 })
+            .lean()
+            .then((u) => new Set((u?.starredMessageIds ?? []).map((id) => id.toString())))
+        : Promise.resolve(new Set<string>()),
+    ]);
+
+    return docs.map((doc) => {
+      const attachmentUrl =
+        !doc.deletedAt && doc.attachment?.key ? (urlMap.get(doc.attachment.key) ?? '') : null;
+      return doc.toDTO({
+        attachmentUrl,
+        starredByMe: viewerUserId ? starredSet.has(doc._id.toString()) : undefined,
+      });
+    });
+  }
+
+  async function hydrateMessage(doc: MessageDocument, viewerUserId?: string): Promise<MessageDTO> {
+    const [dto] = await hydrateMessages([doc], viewerUserId);
+    return dto!;
+  }
+
   async function create(input: CreateMessageInput): Promise<CreateMessageResult> {
     const convOid = parseObjectId(input.conversationId, 'conversation ID');
     const senderOid = input.senderId === null ? null : parseObjectId(input.senderId, 'sender ID');
 
-    let message;
+    if (input.attachment) {
+      if (!senderOid) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Attachments require a sender');
+      }
+      const expectedKind = input.type === 'audio' ? 'voice' : 'attachment';
+      assertKeyOwnedBy(input.attachment.key, senderOid.toString(), expectedKind);
+    }
+
+    let replyTo: IMessageReplyTo | null = null;
+    if (input.replyToId) {
+      const replyOid = parseObjectId(input.replyToId, 'reply message ID');
+      const target = await Message.findOne({ _id: replyOid, conversationId: convOid }).lean();
+      if (!target) {
+        throw new HttpError(404, 'NOT_FOUND', 'Message being replied to not found');
+      }
+      replyTo = {
+        id: target._id,
+        senderId: target.senderId,
+        type: target.type,
+        text: target.deletedAt ? '' : (target.ephemeral ? '' : target.text.slice(0, 200)),
+        attachmentName: target.deletedAt ? null : (target.attachment?.name ?? null),
+        deleted: Boolean(target.deletedAt),
+      };
+    }
+
+    const pollData = input.poll
+      ? {
+          question: input.poll.question,
+          allowMultiple: input.poll.allowMultiple,
+          options: input.poll.options.map((text, idx) => ({
+            id: `opt_${idx}_${crypto.randomBytes(3).toString('hex')}`,
+            text,
+            voterIds: [],
+          })),
+        }
+      : null;
+
+    const callInfoData = input.callInfo
+      ? {
+          callId: input.callInfo.callId,
+          kind: input.callInfo.kind,
+          status: input.callInfo.status,
+          durationSec: input.callInfo.durationSec,
+          participantIds: input.callInfo.participantIds.map((id) =>
+            parseObjectId(id, 'participant ID'),
+          ),
+        }
+      : null;
+
+    const ephemeralData =
+      input.ephemeralTtlSec && (input.ephemeralTtlSec === 30 || input.ephemeralTtlSec === 300)
+        ? { ttlSeconds: input.ephemeralTtlSec, expiresAt: null }
+        : null;
+
+    let message: MessageDocument;
     try {
       message = await Message.create({
         conversationId: convOid,
@@ -63,6 +233,12 @@ export function createMessageService(): MessageService {
         text: input.text,
         clientId: input.clientId,
         deliveredTo: [],
+        attachment: input.attachment ?? null,
+        replyTo,
+        poll: pollData,
+        callInfo: callInfoData,
+        ephemeral: ephemeralData,
+        silent: Boolean(input.silent),
       });
     } catch (err) {
       if (isDuplicateKeyError(err)) {
@@ -76,7 +252,7 @@ export function createMessageService(): MessageService {
         if (existing.conversationId.toString() !== convOid.toString()) {
           throw new HttpError(409, 'CONFLICT', 'clientId already used in another conversation');
         }
-        return { message: existing.toDTO(), created: false };
+        return { message: await hydrateMessage(existing, senderOid?.toString()), created: false };
       }
       throw err;
     }
@@ -92,22 +268,14 @@ export function createMessageService(): MessageService {
       },
       {
         $set: {
-          lastMessage: {
-            id: message._id,
-            senderId: message.senderId,
-            type: message.type,
-            text: message.text,
-            clientId: message.clientId,
-            createdAt: message.createdAt,
-            deliveredTo: message.deliveredTo,
-          },
+          lastMessage: buildLastMessageSnapshot(message),
           updatedAt: message.createdAt,
         },
       },
       { timestamps: false },
     );
 
-    return { message: message.toDTO(), created: true };
+    return { message: await hydrateMessage(message, senderOid?.toString()), created: true };
   }
 
   async function addSystemMessage(conversationId: string, text: string): Promise<MessageDTO> {
@@ -141,7 +309,7 @@ export function createMessageService(): MessageService {
       const hasMore = docs.length > AFTER_PAGE_CAP;
       const page = hasMore ? docs.slice(0, AFTER_PAGE_CAP) : docs;
       return {
-        messages: page.map((doc) => doc.toDTO()),
+        messages: await hydrateMessages(page, options.viewerUserId),
         hasMore,
       };
     }
@@ -159,14 +327,405 @@ export function createMessageService(): MessageService {
     const hasMore = docs.length > BEFORE_PAGE_SIZE;
     const page = (hasMore ? docs.slice(0, BEFORE_PAGE_SIZE) : docs).reverse();
     return {
-      messages: page.map((doc) => doc.toDTO()),
+      messages: await hydrateMessages(page, options.viewerUserId),
       hasMore,
     };
+  }
+
+  async function searchMessages(
+    conversationId: string,
+    query: string,
+    viewerUserId?: string,
+  ): Promise<MessageDTO[]> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const trimmed = query.trim().slice(0, 100);
+    if (!trimmed) return [];
+
+    const regex = new RegExp(escapeRegExp(trimmed), 'i');
+    const docs = await Message.find({
+      conversationId: convOid,
+      deletedAt: null,
+      ephemeral: null,
+      $or: [{ text: regex }, { 'attachment.name': regex }, { 'poll.question': regex }],
+    })
+      .sort({ _id: -1 })
+      .limit(SEARCH_LIMIT)
+      .exec();
+
+    return hydrateMessages(docs, viewerUserId);
+  }
+
+  async function syncLastMessageIfMatching(doc: MessageDocument): Promise<void> {
+    await Conversation.updateOne(
+      { _id: doc.conversationId, 'lastMessage.id': doc._id },
+      { $set: { lastMessage: buildLastMessageSnapshot(doc) } },
+      { timestamps: false },
+    );
+  }
+
+  async function editMessage(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    text: string,
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg) throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+    if (!msg.senderId || msg.senderId.toString() !== actorOid.toString()) {
+      throw new HttpError(403, 'FORBIDDEN', 'You can only edit your own messages');
+    }
+    if (msg.type !== 'text' || msg.deletedAt) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Only active text messages can be edited');
+    }
+    if (Date.now() - msg.createdAt.getTime() > EDIT_WINDOW_MS) {
+      throw new HttpError(400, 'EDIT_WINDOW_EXPIRED', 'Messages can only be edited within 15 minutes');
+    }
+
+    msg.text = text;
+    msg.editedAt = new Date();
+    await msg.save();
+    await syncLastMessageIfMatching(msg);
+    return hydrateMessage(msg);
+  }
+
+  async function deleteMessage(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg) throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+    if (!msg.senderId || msg.senderId.toString() !== actorOid.toString()) {
+      throw new HttpError(403, 'FORBIDDEN', 'You can only delete your own messages');
+    }
+
+    if (msg.attachment?.key && storage) {
+      await storage.deleteKeys([msg.attachment.key]).catch(() => undefined);
+    }
+
+    msg.deletedAt = new Date();
+    msg.text = '';
+    msg.attachment = null;
+    msg.poll = null;
+    msg.reactions = [];
+    await msg.save();
+    await syncLastMessageIfMatching(msg);
+    return hydrateMessage(msg);
+  }
+
+  async function toggleReaction(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg) throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+    if (msg.deletedAt || msg.type === 'system') {
+      throw new HttpError(400, 'BAD_REQUEST', 'Cannot react to this message');
+    }
+
+    const reactions = msg.reactions ?? [];
+    const existingIdx = reactions.findIndex((r) => r.emoji === emoji);
+    if (existingIdx !== -1) {
+      const group = reactions[existingIdx]!;
+      const userIdx = group.userIds.findIndex((id) => id.toString() === actorHex);
+      if (userIdx !== -1) {
+        group.userIds.splice(userIdx, 1);
+        if (group.userIds.length === 0) {
+          reactions.splice(existingIdx, 1);
+        }
+      } else {
+        group.userIds.push(actorOid);
+      }
+    } else {
+      if (reactions.length >= MAX_REACTIONS_PER_MESSAGE) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Too many reactions on this message');
+      }
+      reactions.push({ emoji, userIds: [actorOid] });
+    }
+
+    msg.reactions = reactions;
+    msg.markModified('reactions');
+    await msg.save();
+    return hydrateMessage(msg);
+  }
+
+  async function votePoll(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    optionId: string,
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg || msg.type !== 'poll' || !msg.poll || msg.deletedAt) {
+      throw new HttpError(404, 'NOT_FOUND', 'Poll not found');
+    }
+
+    const target = msg.poll.options.find((opt) => opt.id === optionId);
+    if (!target) {
+      throw new HttpError(404, 'NOT_FOUND', 'Poll option not found');
+    }
+
+    const alreadyVoted = target.voterIds.some((id) => id.toString() === actorHex);
+    if (!msg.poll.allowMultiple) {
+      for (const opt of msg.poll.options) {
+        opt.voterIds = opt.voterIds.filter((id) => id.toString() !== actorHex);
+      }
+    }
+    if (!alreadyVoted) {
+      target.voterIds.push(actorOid);
+    } else if (msg.poll.allowMultiple) {
+      target.voterIds = target.voterIds.filter((id) => id.toString() !== actorHex);
+    }
+
+    msg.markModified('poll');
+    await msg.save();
+    return hydrateMessage(msg);
+  }
+
+  async function revealEphemeral(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg || !msg.ephemeral || msg.deletedAt) {
+      throw new HttpError(404, 'NOT_FOUND', 'Whisper message not found');
+    }
+
+    if (msg.ephemeral.expiresAt || msg.senderId?.toString() === actorOid.toString()) {
+      return hydrateMessage(msg);
+    }
+
+    const expiresAt = new Date(Date.now() + msg.ephemeral.ttlSeconds * 1000);
+    const updated = await Message.findOneAndUpdate(
+      { _id: msgOid, conversationId: convOid, 'ephemeral.expiresAt': null },
+      { $set: { 'ephemeral.expiresAt': expiresAt } },
+      { new: true },
+    );
+    const finalDoc = updated ?? msg;
+    await syncLastMessageIfMatching(finalDoc);
+    return hydrateMessage(finalDoc);
+  }
+
+  async function burnExpiredEphemerals(now: Date = new Date()): Promise<number> {
+    const expired = await Message.find({ 'ephemeral.expiresAt': { $lte: now } }).exec();
+    if (expired.length === 0) return 0;
+
+    const keys = expired.filter((m) => m.attachment?.key).map((m) => m.attachment!.key);
+    if (keys.length > 0 && storage) {
+      await storage.deleteKeys(keys).catch(() => undefined);
+    }
+
+    const expiredIds = expired.map((m) => m._id);
+    const affectedConvIds = Array.from(new Set(expired.map((m) => m.conversationId.toString())));
+    await Message.deleteMany({ _id: { $in: expiredIds } }).exec();
+
+    for (const msg of expired) {
+      emitter?.toConversation(msg.conversationId.toString(), 'message:burned', {
+        conversationId: msg.conversationId.toString(),
+        messageId: msg._id.toString(),
+      });
+    }
+
+    for (const convId of affectedConvIds) {
+      const conv = await Conversation.findById(convId).exec();
+      if (!conv) continue;
+      if (conv.lastMessage && expiredIds.some((id) => id.equals(conv.lastMessage!.id))) {
+        const latest = await Message.findOne({ conversationId: conv._id }).sort({ _id: -1 }).exec();
+        conv.lastMessage = latest ? buildLastMessageSnapshot(latest) : null;
+        await conv.save();
+      }
+      if (conv.pinnedMessageId && expiredIds.some((id) => id.equals(conv.pinnedMessageId!))) {
+        conv.pinnedMessageId = null;
+        await conv.save();
+      }
+    }
+
+    return expired.length;
+  }
+
+  async function setStarred(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    starred: boolean,
+  ): Promise<void> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+
+    const exists = await Message.exists({ _id: msgOid, conversationId: convOid });
+    if (!exists) throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+
+    if (starred) {
+      await User.updateOne({ _id: actorOid }, { $addToSet: { starredMessageIds: msgOid } }).exec();
+    } else {
+      await User.updateOne({ _id: actorOid }, { $pull: { starredMessageIds: msgOid } }).exec();
+    }
+  }
+
+  async function listStarred(actorId: string): Promise<MessageDTO[]> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const user = await User.findById(actorOid, { starredMessageIds: 1 }).lean();
+    const starredIds = user?.starredMessageIds ?? [];
+    if (starredIds.length === 0) return [];
+
+    const memberConvs = await Conversation.find({ 'members.userId': actorOid }, { _id: 1 }).lean();
+    const convIds = memberConvs.map((c) => c._id);
+    if (convIds.length === 0) return [];
+
+    const docs = await Message.find({
+      _id: { $in: starredIds },
+      conversationId: { $in: convIds },
+      deletedAt: null,
+    })
+      .sort({ _id: -1 })
+      .limit(100)
+      .exec();
+
+    return hydrateMessages(docs, actorHexSafe(actorOid));
+  }
+
+  function actorHexSafe(id: Types.ObjectId): string {
+    return id.toString();
+  }
+
+  async function createScheduled(
+    actorId: string,
+    conversationId: string,
+    input: { text: string; scheduledFor: string; silent?: boolean },
+  ): Promise<ScheduledMessageDTO> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const sendAt = new Date(input.scheduledFor);
+    if (Number.isNaN(sendAt.getTime()) || sendAt.getTime() <= Date.now() + 5_000) {
+      throw new HttpError(
+        400,
+        'VALIDATION_ERROR',
+        'Scheduled time must be at least a few seconds in the future',
+      );
+    }
+    const maxFutureMs = 30 * 24 * 60 * 60 * 1000;
+    if (sendAt.getTime() > Date.now() + maxFutureMs) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot schedule more than 30 days ahead');
+    }
+
+    const doc = await ScheduledMessage.create({
+      conversationId: convOid,
+      senderId: actorOid,
+      text: input.text,
+      silent: Boolean(input.silent),
+      scheduledFor: sendAt,
+      status: 'pending',
+    });
+    return doc.toDTO();
+  }
+
+  async function listScheduled(actorId: string, conversationId: string): Promise<ScheduledMessageDTO[]> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const docs = await ScheduledMessage.find({
+      conversationId: convOid,
+      senderId: actorOid,
+      status: 'pending',
+    })
+      .sort({ scheduledFor: 1 })
+      .exec();
+    return docs.map((d) => d.toDTO());
+  }
+
+  async function cancelScheduled(
+    actorId: string,
+    conversationId: string,
+    scheduledId: string,
+  ): Promise<void> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const schedOid = parseObjectId(scheduledId, 'scheduled message ID');
+
+    const res = await ScheduledMessage.updateOne(
+      { _id: schedOid, conversationId: convOid, senderId: actorOid, status: 'pending' },
+      { $set: { status: 'cancelled' } },
+    ).exec();
+    if (res.matchedCount === 0) {
+      throw new HttpError(404, 'NOT_FOUND', 'Scheduled message not found');
+    }
+  }
+
+  async function processDueScheduled(now: Date = new Date()): Promise<number> {
+    let sent = 0;
+    for (let i = 0; i < 20; i += 1) {
+      const due = await ScheduledMessage.findOneAndUpdate(
+        { status: 'pending', scheduledFor: { $lte: now } },
+        { $set: { status: 'sent' } },
+        { sort: { scheduledFor: 1 }, new: true },
+      ).exec();
+      if (!due) break;
+
+      const member = await Conversation.exists({
+        _id: due.conversationId,
+        'members.userId': due.senderId,
+      });
+      if (!member) continue;
+
+      const { message, created } = await create({
+        conversationId: due.conversationId.toString(),
+        senderId: due.senderId.toString(),
+        clientId: crypto.randomUUID(),
+        text: due.text,
+        type: 'text',
+        silent: due.silent,
+      });
+      if (created) {
+        emitter?.toConversation(due.conversationId.toString(), 'message:new', message);
+        sent += 1;
+      }
+    }
+    return sent;
   }
 
   return {
     create,
     addSystemMessage,
     listMessages,
+    searchMessages,
+    hydrateMessage,
+    hydrateMessages,
+    editMessage,
+    deleteMessage,
+    toggleReaction,
+    votePoll,
+    revealEphemeral,
+    burnExpiredEphemerals,
+    setStarred,
+    listStarred,
+    createScheduled,
+    listScheduled,
+    cancelScheduled,
+    processDueScheduled,
   };
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ConversationDTO } from '@chat/shared';
+import type { ConversationDTO, MessageDTO } from '@chat/shared';
 import { ArrowDown, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -22,6 +22,16 @@ interface MessageListProps {
   onRetryLoad: () => void;
   onLoadOlder: () => Promise<void>;
   onRetryMessage: (clientId: string) => void;
+  onReply?: (message: MessageDTO) => void;
+  onEdit?: (message: MessageDTO) => void;
+  onDelete?: (messageId: string) => void;
+  onReact?: (messageId: string, emoji: string) => void;
+  onVotePoll?: (messageId: string, optionId: string) => void;
+  onReveal?: (messageId: string) => void;
+  onPin?: (messageId: string) => void;
+  onToggleStar?: (messageId: string, nextStarred: boolean) => void;
+  onCallBack?: (kind: 'audio' | 'video') => void;
+  jumpToMessageId?: string | null;
 }
 
 const NEAR_BOTTOM_PX = 120;
@@ -38,6 +48,16 @@ export function MessageList({
   onRetryLoad,
   onLoadOlder,
   onRetryMessage,
+  onReply,
+  onEdit,
+  onDelete,
+  onReact,
+  onVotePoll,
+  onReveal,
+  onPin,
+  onToggleStar,
+  onCallBack,
+  jumpToMessageId,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -137,6 +157,18 @@ export function MessageList({
     }
   }, [scrollToBottom, typingLabel]);
 
+  const jumpToMessage = useCallback((messageId: string) => {
+    const el = scrollRef.current?.querySelector(`[data-message-id="${messageId}"]`);
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 600 });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (jumpToMessageId) jumpToMessage(jumpToMessageId);
+  }, [jumpToMessage, jumpToMessageId]);
+
   if (isLoading) {
     return (
       <div
@@ -207,20 +239,28 @@ export function MessageList({
               const sameGroupAsPrev =
                 !showDateSeparator &&
                 prev !== null &&
-                prev.type === 'text' &&
-                msg.type === 'text' &&
+                prev.type !== 'system' &&
+                prev.type !== 'call' &&
+                msg.type !== 'system' &&
+                msg.type !== 'call' &&
                 prev.senderId === msg.senderId;
 
               const sameGroupAsNext =
                 next !== null &&
                 isSameLocalDay(msg.createdAt, next.createdAt) &&
-                next.type === 'text' &&
-                msg.type === 'text' &&
+                next.type !== 'system' &&
+                next.type !== 'call' &&
+                msg.type !== 'system' &&
+                msg.type !== 'call' &&
                 next.senderId === msg.senderId;
 
               const isOwn = msg.senderId === meId;
               const showSenderName =
-                conversation.type === 'group' && !isOwn && msg.type === 'text' && !sameGroupAsPrev;
+                conversation.type === 'group' &&
+                !isOwn &&
+                msg.type !== 'system' &&
+                msg.type !== 'call' &&
+                !sameGroupAsPrev;
               const senderName =
                 conversation.type === 'group' && !isOwn
                   ? getSenderName(msg.senderId, conversation)
@@ -245,6 +285,7 @@ export function MessageList({
 
                   <MessageBubble
                     message={msg}
+                    meId={meId}
                     isOwn={isOwn}
                     isGroup={conversation.type === 'group'}
                     senderName={senderName}
@@ -252,6 +293,16 @@ export function MessageList({
                     isLastInGroup={!sameGroupAsNext}
                     status={status}
                     onRetry={onRetryMessage}
+                    onReply={onReply}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                    onReact={onReact}
+                    onVotePoll={onVotePoll}
+                    onReveal={onReveal}
+                    onPin={onPin}
+                    onToggleStar={onToggleStar}
+                    onJumpTo={jumpToMessage}
+                    onCallBack={onCallBack}
                   />
                 </div>
               );

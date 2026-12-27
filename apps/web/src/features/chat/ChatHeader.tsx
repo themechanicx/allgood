@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import type { ConversationDTO } from '@chat/shared';
-import { ArrowLeft, Info } from 'lucide-react';
+import type { ActiveCallDTO, CallKind, ConversationDTO } from '@chat/shared';
+import { ArrowLeft, Info, Phone, Search, Video } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ChatAvatar } from './ChatAvatar';
@@ -12,6 +12,9 @@ interface ChatHeaderProps {
   conversation: ConversationDTO;
   meId: string;
   typingLabel: string | null;
+  activeCall?: ActiveCallDTO | null;
+  onStartCall?: (kind: CallKind) => void;
+  onToggleSearch?: () => void;
   onOpenGroupInfo: () => void;
 }
 
@@ -19,6 +22,9 @@ export function ChatHeader({
   conversation,
   meId,
   typingLabel,
+  activeCall = null,
+  onStartCall,
+  onToggleSearch,
   onOpenGroupInfo,
 }: ChatHeaderProps) {
   const isGroup = conversation.type === 'group';
@@ -39,12 +45,7 @@ export function ChatHeader({
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-2 sm:px-4">
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-        <Button
-          asChild
-          variant="ghost"
-          size="icon"
-          className="size-11 shrink-0 md:hidden"
-        >
+        <Button asChild variant="ghost" size="icon" className="size-11 shrink-0 md:hidden">
           <Link href="/chat" aria-label="Back to conversations">
             <ArrowLeft className="size-5" aria-hidden="true" />
           </Link>
@@ -78,18 +79,67 @@ export function ChatHeader({
         </div>
       </div>
 
-      {isGroup ? (
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={onOpenGroupInfo}
-          aria-label="Group info"
-          title="Group info"
-          className="size-11 shrink-0 md:size-10"
-        >
-          <Info className="size-5" aria-hidden="true" />
-        </Button>
-      ) : null}
+      <div className="flex shrink-0 items-center gap-0.5">
+        {activeCall && onStartCall ? (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => onStartCall(activeCall.kind)}
+            className="mr-1 h-8 rounded-full px-3 text-xs"
+          >
+            Join call ({activeCall.participants.length}/4)
+          </Button>
+        ) : onStartCall ? (
+          <>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => onStartCall('audio')}
+              aria-label="Voice call"
+              title="Voice call"
+              className="size-10 text-muted-foreground hover:text-foreground"
+            >
+              <Phone className="size-4.5" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => onStartCall('video')}
+              aria-label="Video call"
+              title="Video call"
+              className="size-10 text-muted-foreground hover:text-foreground"
+            >
+              <Video className="size-4.5" aria-hidden="true" />
+            </Button>
+          </>
+        ) : null}
+
+        {onToggleSearch ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggleSearch}
+            aria-label="Search in conversation"
+            title="Search"
+            className="size-10 text-muted-foreground hover:text-foreground"
+          >
+            <Search className="size-4.5" aria-hidden="true" />
+          </Button>
+        ) : null}
+
+        {isGroup ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onOpenGroupInfo}
+            aria-label="Group info"
+            title="Group info"
+            className="size-10 text-muted-foreground hover:text-foreground"
+          >
+            <Info className="size-4.5" aria-hidden="true" />
+          </Button>
+        ) : null}
+      </div>
     </header>
   );
 }

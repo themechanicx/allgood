@@ -15,7 +15,10 @@ import {
   MoreVertical,
   Plus,
   Search,
+  Sparkles,
+  Star,
   Sun,
+  UserCog,
   Users,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
@@ -29,6 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
 import { apiFetch } from '@/lib/api';
 import { disconnectSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
@@ -44,9 +48,13 @@ import {
 import { StatusTicks } from './MessageBubble';
 import { NewChatDialog } from './NewChatDialog';
 import { NewGroupDialog } from './NewGroupDialog';
+import { ProfileSettingsDialog } from './ProfileSettingsDialog';
+import { StarredMessagesDialog } from './StarredMessagesDialog';
 import { messageStatus } from './ticks';
 import { useConversations } from './useConversations';
 import { useTypingStore } from './useTypingStore';
+
+const CONTENT_PREVIEW_TYPES = new Set(['text', 'image', 'file', 'audio', 'poll']);
 
 function ConversationRow({
   conversation,
@@ -64,20 +72,38 @@ function ConversationRow({
   const typingLabel = typingUserIds ? formatTypingText(typingUserIds, conversation, meId) : null;
 
   const last = conversation.lastMessage;
-  const isOwnLast = last !== null && last.type === 'text' && last.senderId === meId;
-  const status = isOwnLast && last ? messageStatus(last, conversation, meId) : null;
+  const isOwnLast =
+    last !== null && CONTENT_PREVIEW_TYPES.has(last.type) && last.senderId === meId;
+  const status = isOwnLast && last && !last.deletedAt ? messageStatus(last, conversation, meId) : null;
 
   let previewText = 'No messages yet';
   let previewIsSystem = false;
   if (last) {
-    if (last.type === 'system') {
-      previewText = last.text;
+    let body = last.text;
+    if (last.deletedAt) {
+      body = 'Message deleted';
       previewIsSystem = true;
+    } else if (last.ephemeral) {
+      body = 'Whisper message';
+    } else if (last.type === 'image') {
+      body = 'Photo';
+    } else if (last.type === 'audio') {
+      body = 'Voice message';
+    } else if (last.type === 'file') {
+      body = last.attachment?.name ?? 'File';
+    } else if (last.type === 'poll') {
+      body = last.poll?.question ? `Poll: ${last.poll.question}` : 'Poll';
+    } else if (last.type === 'system' || last.type === 'call') {
+      previewIsSystem = true;
+    }
+
+    if (last.type === 'system' || last.type === 'call') {
+      previewText = body;
     } else if (isGroup && !isOwnLast) {
       const firstName = getSenderName(last.senderId, conversation).split(/\s+/)[0] ?? 'Member';
-      previewText = `${firstName}: ${last.text}`;
+      previewText = `${firstName}: ${body}`;
     } else {
-      previewText = last.text;
+      previewText = body;
     }
   }
 
@@ -174,6 +200,9 @@ export function ConversationList() {
   const [filter, setFilter] = useState('');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newRoomOpen, setNewRoomOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [starredOpen, setStarredOpen] = useState(false);
 
   const { data: conversations, isLoading, isError, refetch } = useConversations();
 
@@ -238,6 +267,11 @@ export function ConversationList() {
                 <Users className="size-4 text-primary" aria-hidden="true" />
                 New group
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setNewRoomOpen(true)}>
+                <Sparkles className="size-4 text-primary" aria-hidden="true" />
+                Instant Room
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -262,6 +296,15 @@ export function ConversationList() {
                   <DropdownMenuSeparator />
                 </>
               ) : null}
+              <DropdownMenuItem onSelect={() => setProfileOpen(true)}>
+                <UserCog className="size-4" aria-hidden="true" />
+                Profile & settings
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setStarredOpen(true)}>
+                <Star className="size-4" aria-hidden="true" />
+                Starred messages
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuLabel>Theme</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => setTheme('light')}>
                 <Sun className="size-4" aria-hidden="true" />
@@ -300,6 +343,8 @@ export function ConversationList() {
             aria-hidden="true"
           />
           <input
+            id="conversation-search"
+            name="conversationSearch"
             type="search"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -361,6 +406,9 @@ export function ConversationList() {
 
       <NewChatDialog open={newChatOpen} onOpenChange={setNewChatOpen} />
       <NewGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />
+      <CreateRoomDialog open={newRoomOpen} onOpenChange={setNewRoomOpen} />
+      <ProfileSettingsDialog open={profileOpen} onOpenChange={setProfileOpen} />
+      <StarredMessagesDialog open={starredOpen} onOpenChange={setStarredOpen} />
     </div>
   );
 }

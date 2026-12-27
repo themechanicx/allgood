@@ -4,20 +4,30 @@
 
 A full-stack WhatsApp/Discord-inspired messaging platform built with TypeScript across a pnpm monorepo — featuring instant 1:1 and group chat, live presence, typing indicators, delivery/read receipts, and a zero-signup interactive two-tab demo.
 
-> **Live Demo:** `[Live Demo — deploy pending]` *(see [docs/DEPLOY.md](docs/DEPLOY.md) for free-tier deployment steps)*
+> **Live Demo:** https://relay-two-woad.vercel.app *(API: https://relay-server-dq37.onrender.com)*
 
 ---
 
-## Features (Phase 1)
+## Features
 
+### Core Messaging & WhatsApp Web Parity
 - **Instant 1:1 & group messaging** over Socket.IO with cursor-paginated MongoDB history
-- **Delivery & read receipts** — pending clock, sent tick, delivered double-tick, and sky-blue read double-tick
-- **Online/offline presence & "last seen"** backed by Redis socket reference counting across tabs
-- **Live typing indicators** with client-side throttling and automatic idle expiry
-- **Group management** — create groups, add/remove members, promote admins, rename, leave with oldest-member admin handoff, and system messages
-- **Authentication** — bcrypt email/password signup & login, short-lived JWT access tokens (15 min), and rotating httpOnly refresh cookies (7 days) with reuse detection
-- **Recruiter-friendly Try Interactive Demo** — one click provisions an isolated pair (`You (demo)` + `Demo Friend`), a direct chat, a `Demo Team` group with scripted `Echo Bot`, a single-use friend invite link, and automatic 24-hour cleanup
-- **Responsive UI** — minimal light/dark theme (`next-themes` + Tailwind v4 + Radix primitives), two-pane desktop layout, and single-pane mobile navigation
+- **Rich formatting** (`*bold*`, `_italic_`, `~strike~`, `` `code` ``, auto-links), **reply quotes** with jump-to-message, **emoji reactions**, **message editing** (15-min window), **delete for everyone**, **pinned messages**, **starred messages**, **in-chat search**, and **scheduled messages**
+- **Media, voice notes & polls** — images with lightbox, documents with inline PDF preview (up to 25 MB on R2 / 10 MB signed fallback), browser voice recording with **1× / 1.5× / 2×** playback speed, interactive single/multi-choice **polls**, and profile/group avatars
+- **Delivery & read receipts**, **online/offline presence & "last seen"**, **live typing indicators**, and **group admin management**
+
+### Calls & Collaboration
+- **1:1 & group mesh WebRTC audio/video calls** (up to 4 participants), **screen sharing**, call history logs with Call Back, and Metered.ca/static TURN support
+- **Live P2P Whiteboard & Code/Notes Pad** inside calls (synced via `RTCDataChannel` with Socket.IO fallback) — save whiteboard snapshots or code snippets straight into chat
+
+### What Makes Relay Unique
+- **Relay Rooms (Zero-Signup Self-Destructing Links)** — create an expiring 1h / 24h room (optional passcode) and let anyone join chat, file drop, and 4-person video calls without signing up or sharing a phone number; rooms and guest data auto-delete on expiry
+- **Whisper (Burn-After-Read) & Silent Send** — send blurred messages/photos that self-destruct 30 s or 5 m after reveal, or deliver messages quietly without ringing notifications
+- **Interactive Try Demo** — one click provisions an isolated pair (`You (demo)` + `Demo Friend` + `Echo Bot`) with a single-use friend invite link and 24-hour cleanup
+
+### Notifications & UX
+- **Web Push notifications (VAPID service worker)** for offline/backgrounded messages and incoming calls
+- **Minimal light/dark UI** with zero clutter, PC/tablet/mobile responsive layout, and PWA installability
 
 ---
 
@@ -60,11 +70,11 @@ flowchart LR
 
 | Phase | Scope | Status |
 |-------|-------|--------|
-| **Phase 1** | Foundation, auth, 1:1 & group text chat, presence, typing, receipts, Try Demo, E2E tests | **Complete** |
-| **Phase 2** | Image & file sharing (direct-to-bucket presigned uploads via Cloudflare R2, 25 MB cap) | Planned |
-| **Phase 3** | 1:1 audio & video calls (WebRTC signaling + Metered.ca TURN relay) | Planned |
-| **Phase 4** | Group mesh video calls (capped at 4 participants) | Planned |
-| **Phase 5** | Web Push notifications (VAPID service worker), polish, GIF walkthrough | Planned |
+| **Phase 1** | Foundation, auth, 1:1 & group text chat, presence, typing, receipts, Try Demo, E2E tests | **Complete & Live** |
+| **Phase 2** | Image/file/voice sharing, avatars (R2 + signed fallback), reactions, replies, edits, polls, search, pin, star, scheduled messages | **Complete** |
+| **Phase 3** | 1:1 audio & video calls (WebRTC signaling + TURN) + live P2P Whiteboard / Code Pad | **Complete** |
+| **Phase 4** | Group mesh video calls (capped at 4) + screen sharing + call history logs | **Complete** |
+| **Phase 5** | Relay Rooms (zero-signup), Whisper & Silent Send, Web Push (VAPID), polish & E2E | **Complete** |
 
 ---
 

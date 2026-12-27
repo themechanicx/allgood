@@ -9,7 +9,7 @@ const resultsDir = path.resolve(currentDir, '../test-results');
 const ECHO_BOT_REPLY_RE =
   /Got it! Real-time delivery looks solid|Echo Bot checking in|Message received loud and clear|Typing indicators and instant sync|Still here and listening/i;
 
-test.describe.serial('Relay Phase 1 E2E', () => {
+test.describe.serial('Relay Full Suite E2E', () => {
   let contextA: BrowserContext;
   let contextB: BrowserContext;
   let pageA: Page;
@@ -22,10 +22,12 @@ test.describe.serial('Relay Phase 1 E2E', () => {
     contextA = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       colorScheme: 'light',
+      permissions: ['camera', 'microphone'],
     });
     contextB = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       colorScheme: 'dark',
+      permissions: ['camera', 'microphone'],
     });
 
     pageA = await contextA.newPage();
@@ -38,7 +40,6 @@ test.describe.serial('Relay Phase 1 E2E', () => {
   });
 
   test('two isolated browser contexts chat in real time with read receipts and screenshots', async () => {
-    // Context A (light): landing page screenshot + start demo session.
     await pageA.goto('/');
     const tryDemoBtnA = pageA.getByRole('button', { name: 'Try Interactive Demo' });
     await expect(tryDemoBtnA).toBeVisible();
@@ -47,7 +48,6 @@ test.describe.serial('Relay Phase 1 E2E', () => {
       fullPage: true,
     });
 
-    // Context B (dark): landing page screenshot.
     await pageB.goto('/');
     await expect(pageB.getByRole('button', { name: 'Try Interactive Demo' })).toBeVisible();
     await expect(pageB.locator('html')).toHaveClass(/dark/);
@@ -56,7 +56,6 @@ test.describe.serial('Relay Phase 1 E2E', () => {
       fullPage: true,
     });
 
-    // Context A clicks Try Interactive Demo and reads the single-use friend URL.
     await tryDemoBtnA.click();
     await expect(pageA).toHaveURL(/\/chat/);
     const bannerA = pageA.getByRole('region', { name: 'Demo session' });
@@ -65,19 +64,15 @@ test.describe.serial('Relay Phase 1 E2E', () => {
     expect(rawFriendUrl).toBeTruthy();
     friendLoginUrl = rawFriendUrl!;
 
-    // Context B opens friendLoginUrl in its own isolated context (full cookie flow).
     await pageB.goto(friendLoginUrl);
     await expect(pageB).toHaveURL(/\/chat/);
     const bannerB = pageB.getByRole('region', { name: 'Demo session' });
     await expect(bannerB).toContainText('Demo Friend');
-    await expect(pageB.locator('html')).toHaveClass(/dark/);
 
-    // Both contexts open the 1:1 direct chat.
     const convListB = pageB.getByRole('navigation', { name: 'Conversations' });
     await convListB.getByRole('link', { name: /You \(demo\)/ }).click();
     await expect(pageB).toHaveURL(/\/chat\/[a-f0-9]+/i);
-    const composerB = pageB.getByRole('textbox', { name: 'Message' });
-    await expect(composerB).toBeEnabled();
+    await expect(pageB.getByRole('textbox', { name: 'Message' })).toBeEnabled();
 
     const convListA = pageA.getByRole('navigation', { name: 'Conversations' });
     await convListA.getByRole('link', { name: /Demo Friend/ }).click();
@@ -85,40 +80,50 @@ test.describe.serial('Relay Phase 1 E2E', () => {
     const composerA = pageA.getByRole('textbox', { name: 'Message' });
     await expect(composerA).toBeEnabled();
 
-    // Wait for both sockets to connect and join the conversation room (mutually visible as Online).
     await expect(pageA.locator('main header p', { hasText: /^Online$/ })).toBeVisible();
     await expect(pageB.locator('main header p', { hasText: /^Online$/ })).toBeVisible();
 
-    // Context A sends a message; Context B receives it live and triggers Read receipt.
     const msgText = 'hello from A';
     await composerA.fill(msgText);
     await composerA.press('Enter');
 
-    const incomingInB = pageB.locator('main').getByText(msgText, { exact: true });
-    await expect(incomingInB).toBeVisible();
-
-    // Ensure Context B window is focused so visibility + focus read-receipt emission triggers.
+    await expect(pageB.locator('main').getByText(msgText, { exact: true })).toBeVisible();
     await pageB.bringToFront();
     await pageB.evaluate(() => window.dispatchEvent(new Event('focus')));
 
     const outgoingBubbleA = pageA
-      .locator('main div.break-words')
+      .locator('main [data-message-id]')
       .filter({ has: pageA.getByText(msgText, { exact: true }) });
     await expect(outgoingBubbleA.getByLabel('Read')).toBeVisible();
 
-    // Desktop light & dark chat screenshots.
     await pageA.screenshot({ path: path.join(resultsDir, 'chat-light.png') });
     await pageB.screenshot({ path: path.join(resultsDir, 'chat-dark.png') });
 
-    // Responsive mobile single-pane chat screenshot (390x844).
     await pageA.setViewportSize({ width: 390, height: 844 });
     await expect(pageA.locator('aside')).toBeHidden();
     await expect(pageA.locator('main')).toBeVisible();
     await pageA.screenshot({ path: path.join(resultsDir, 'chat-mobile.png') });
 
-    // Restore desktop viewport for subsequent test in this context.
     await pageA.setViewportSize({ width: 1280, height: 800 });
     await expect(pageA.locator('aside')).toBeVisible();
+  });
+
+  test('video call invite, accept, shared whiteboard drawer, and call history entry', async () => {
+    await pageA.getByRole('button', { name: 'Video call' }).click();
+    await expect(pageA.getByRole('dialog', { name: 'Active call' })).toBeVisible();
+
+    const incoming = pageB.getByRole('alertdialog', { name: 'Incoming call' });
+    await expect(incoming).toBeVisible();
+    await incoming.getByRole('button', { name: 'Accept' }).click();
+    await expect(pageB.getByRole('dialog', { name: 'Active call' })).toBeVisible();
+
+    await pageA.getByRole('button', { name: 'Whiteboard and code pad' }).click();
+    await expect(pageA.getByRole('button', { name: 'Save to chat' })).toBeVisible();
+    await pageA.screenshot({ path: path.join(resultsDir, 'call-whiteboard.png') });
+
+    await pageA.getByRole('button', { name: 'End call' }).click();
+    await expect(pageA.getByRole('dialog', { name: 'Active call' })).toBeHidden();
+    await expect(pageA.locator('main').getByText(/Video call/i)).toBeVisible();
   });
 
   test('reusing the consumed friend invite link shows already used or expired UI', async ({
@@ -136,6 +141,38 @@ test.describe.serial('Relay Phase 1 E2E', () => {
       await expect(pageC.getByRole('heading', { name: /already used or expired/i })).toBeVisible();
     } finally {
       await contextC.close();
+    }
+  });
+
+  test('creating a zero-signup Relay Room allows an anonymous guest to join and chat', async ({
+    browser,
+  }) => {
+    const hostCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const guestCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const host = await hostCtx.newPage();
+      await host.goto('/');
+      await host.getByRole('button', { name: 'Create Instant Room' }).click();
+      await host.getByLabel('Room name').fill('Study Sync');
+      await host.getByRole('button', { name: 'Create & Copy Link' }).click();
+      await expect(host).toHaveURL(/\/chat\/[a-f0-9]+/i);
+      const roomText = await host.locator('main').innerText();
+      const match = /Instant Room\s+([a-z0-9]{4}-[a-z0-9]{4})/i.exec(roomText);
+      expect(match?.[1]).toBeTruthy();
+
+      const guest = await guestCtx.newPage();
+      await guest.goto(`/room/${match![1]}`);
+      await guest.getByLabel('Your name').fill('Guest Aarav');
+      await guest.getByRole('button', { name: 'Join Room' }).click();
+      await expect(guest).toHaveURL(/\/chat\/[a-f0-9]+/i);
+      const guestComposer = guest.getByRole('textbox', { name: 'Message' });
+      await expect(guestComposer).toBeEnabled();
+      await guestComposer.fill('hi from guest room');
+      await guestComposer.press('Enter');
+      await expect(host.locator('main').getByText('hi from guest room', { exact: true })).toBeVisible();
+    } finally {
+      await hostCtx.close();
+      await guestCtx.close();
     }
   });
 

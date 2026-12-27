@@ -1,15 +1,22 @@
 import http from 'node:http';
+import type { MessageDTO } from '@chat/shared';
 import type { Redis } from 'ioredis';
 import type { Logger } from 'pino';
 import { createApp } from './app.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { connectDb as defaultConnectDb, disconnectDb as defaultDisconnectDb } from './db.js';
 import { createLogger } from './lib/logger.js';
+import { createStorageService, type StorageService } from './lib/storage.js';
 import { createTokenService } from './modules/auth/tokens.js';
+import { createCallService, type CallService } from './modules/calls/call.service.js';
+import { createIceService } from './modules/calls/ice.service.js';
+import { Conversation } from './modules/conversations/conversation.model.js';
 import { createConversationService } from './modules/conversations/conversation.service.js';
 import { createDemoBot, type DemoBot } from './modules/demo/bot.js';
 import { runCleanup, scheduleCleanup } from './modules/demo/cleanup.js';
 import { createMessageService } from './modules/messages/message.service.js';
+import { createPushService } from './modules/push/push.service.js';
+import { User } from './modules/users/user.model.js';
 import { createSocketEmitter } from './realtime/emitter.js';
 import { registerRealtimeHandlers } from './realtime/handlers/index.js';
 import { closeIO, createIO } from './realtime/io.js';
@@ -132,14 +139,44 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   let httpServer: http.Server;
   let io: AppServer | undefined;
   let bot: DemoBot | undefined;
+  let callService: CallService | undefined;
   let stopCleanup: (() => void) | undefined;
+  let ephemeralTimer: ReturnType<typeof setInterval> | undefined;
+  let scheduledTimer: ReturnType<typeof setInterval> | undefined;
+  let storage: StorageService | undefined;
+
   try {
     await connectDb(mongoUrl);
     logger.info('Connected to MongoDB');
 
     const isProd = config.NODE_ENV === 'production';
     const presence = createPresenceService(redis);
-    const messageService = createMessageService();
+    storage = createStorageService({
+      r2Endpoint: config.R2_ENDPOINT,
+      r2AccessKeyId: config.R2_ACCESS_KEY_ID,
+      r2SecretAccessKey: config.R2_SECRET_ACCESS_KEY,
+      r2Bucket: config.R2_BUCKET,
+      r2PublicUrl: config.R2_PUBLIC_URL,
+      signingSecret: config.JWT_REFRESH_SECRET,
+    });
+    logger.info({ storageMode: storage.mode }, 'Storage service initialized');
+
+    const iceService = createIceService({
+      meteredAppName: config.METERED_APP_NAME,
+      meteredApiKey: config.METERED_API_KEY,
+      turnUrl: config.TURN_URL,
+      turnUsername: config.TURN_USERNAME,
+      turnCredential: config.TURN_CREDENTIAL,
+      logger,
+    });
+
+    const pushService = createPushService({
+      publicKey: config.VAPID_PUBLIC_KEY,
+      privateKey: config.VAPID_PRIVATE_KEY,
+      subject: config.VAPID_SUBJECT,
+      logger,
+    });
+
     const tokenService = createTokenService({
       accessSecret: config.JWT_ACCESS_SECRET,
       refreshSecret: config.JWT_REFRESH_SECRET,
@@ -162,10 +199,33 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       },
     };
 
+    const messageService = createMessageService({ storage, emitter });
+
     const conversationService = createConversationService({
       messageService,
       emitter,
       presence,
+      storage,
+    });
+
+    callService = createCallService({
+      emitter,
+      messageService,
+      storage,
+      onCallInvite: async (call, recipientIds) => {
+        if (!pushService.enabled) return;
+        const initiator = call.participants.find((p) => p.userId === call.initiatorId);
+        const onlineMap = await presence.isOnline(recipientIds);
+        for (const recipientId of recipientIds) {
+          if (onlineMap[recipientId]) continue;
+          await pushService.notifyUser(recipientId, {
+            title: `Incoming ${call.kind} call`,
+            body: `${initiator?.name ?? 'Someone'} is calling you on Relay`,
+            url: `/chat/${call.conversationId}`,
+            tag: `call-${call.callId}`,
+          });
+        }
+      },
     });
 
     bot = createDemoBot({
@@ -175,10 +235,52 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       logger,
     });
 
+    const onMessage = async (conversationId: string, message: MessageDTO) => {
+      await bot?.onMessage(conversationId, message);
+      if (!pushService.enabled || message.silent || !message.senderId) return;
+
+      const conv = await Conversation.findById(conversationId, { members: 1, name: 1, type: 1 }).lean();
+      if (!conv) return;
+      const recipientIds = conv.members
+        .map((m) => m.userId.toString())
+        .filter((id) => id !== message.senderId);
+      if (recipientIds.length === 0) return;
+
+      const [onlineMap, sender] = await Promise.all([
+        presence.isOnline(recipientIds),
+        User.findById(message.senderId, { name: 1 }).lean(),
+      ]);
+      const body = message.ephemeral
+        ? 'Sent a whisper message'
+        : message.type === 'image'
+          ? 'Sent a photo'
+          : message.type === 'audio'
+            ? 'Sent a voice message'
+            : message.type === 'file'
+              ? `Sent ${message.attachment?.name ?? 'a file'}`
+              : message.type === 'poll'
+                ? `Poll: ${message.poll?.question ?? ''}`
+                : message.text.slice(0, 120);
+
+      for (const recipientId of recipientIds) {
+        if (onlineMap[recipientId]) continue;
+        await pushService.notifyUser(recipientId, {
+          title: conv.type === 'group' ? (conv.name ?? 'Relay group') : (sender?.name ?? 'Relay'),
+          body: conv.type === 'group' ? `${sender?.name ?? 'Member'}: ${body}` : body,
+          url: `/chat/${conversationId}`,
+          tag: `conv-${conversationId}`,
+        });
+      }
+    };
+
     const app = createApp({
       redis,
       emitter,
       presence,
+      storage,
+      iceService,
+      callService,
+      pushService,
       conversationService,
       messageService,
       webOrigin: config.WEB_ORIGIN,
@@ -199,34 +301,54 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       subClient,
       webOrigin: config.WEB_ORIGIN,
       logger,
+      onUserOffline: (userId) => callService?.handleUserDisconnect(userId),
       registerHandlers: registerRealtimeHandlers({
         redis,
         messageService,
+        callService,
         logger,
-        onMessage: bot.onMessage,
+        onMessage,
       }),
     });
     socketEmitter = createSocketEmitter(io);
 
     await listenHttpServer(httpServer, config.PORT);
-    void runCleanup()
+    void runCleanup(new Date(), storage)
       .then((result) => {
         if (
           result.usersDeleted > 0 ||
           result.conversationsDeleted > 0 ||
           result.messagesDeleted > 0
         ) {
-          logger.info(result, 'Initial demo cleanup completed');
+          logger.info(result, 'Initial demo/room cleanup completed');
         }
       })
       .catch((err: unknown) => {
-        logger.error({ err }, 'Initial demo cleanup failed');
+        logger.error({ err }, 'Initial demo/room cleanup failed');
       });
-    stopCleanup = scheduleCleanup({ logger });
+    stopCleanup = scheduleCleanup({ logger, storage });
+
+    ephemeralTimer = setInterval(() => {
+      void messageService.burnExpiredEphemerals().catch((err: unknown) => {
+        logger.error({ err }, 'Whisper burn sweep failed');
+      });
+    }, 5_000);
+    ephemeralTimer.unref?.();
+
+    scheduledTimer = setInterval(() => {
+      void messageService.processDueScheduled().catch((err: unknown) => {
+        logger.error({ err }, 'Scheduled message sweep failed');
+      });
+    }, 10_000);
+    scheduledTimer.unref?.();
+
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Relay server listening');
   } catch (err) {
     bot?.stop();
+    callService?.stopAllTimers();
     stopCleanup?.();
+    if (ephemeralTimer) clearInterval(ephemeralTimer);
+    if (scheduledTimer) clearInterval(scheduledTimer);
     if (io) {
       await closeIO(io).catch((closeErr: unknown) => {
         logger.error({ err: closeErr }, 'Error closing Socket.IO after startup failure');
@@ -250,7 +372,10 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
 
     try {
       bot?.stop();
+      callService?.stopAllTimers();
       stopCleanup?.();
+      if (ephemeralTimer) clearInterval(ephemeralTimer);
+      if (scheduledTimer) clearInterval(scheduledTimer);
       if (io) {
         await closeIO(io);
       } else {
