@@ -16,6 +16,8 @@ import {
   createConversationService,
   type ConversationService,
 } from './modules/conversations/conversation.service.js';
+import { createDemoRouter } from './modules/demo/demo.routes.js';
+import { createDemoService } from './modules/demo/demo.service.js';
 import { createMessageRouter } from './modules/messages/message.routes.js';
 import { createMessageService, type MessageService } from './modules/messages/message.service.js';
 import { createUserRouter } from './modules/users/user.routes.js';
@@ -61,6 +63,12 @@ export function createApp(deps: AppDeps): express.Express {
   const authService = createAuthService(tokens);
   const requireAuth = createRequireAuth(tokens.verifyAccess);
   const messageService = deps.messageService ?? createMessageService();
+  const demoService = createDemoService({
+    redis: deps.redis,
+    tokens,
+    messageService,
+    webOrigin,
+  });
   const conversationService =
     deps.conversationService ??
     createConversationService({
@@ -105,6 +113,14 @@ export function createApp(deps: AppDeps): express.Express {
       redis: deps.redis,
       authService,
       requireAuth,
+    }),
+  );
+
+  app.use(
+    '/api/demo',
+    createDemoRouter({
+      redis: deps.redis,
+      demoService,
     }),
   );
 

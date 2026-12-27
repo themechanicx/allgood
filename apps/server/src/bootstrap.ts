@@ -7,6 +7,8 @@ import { connectDb as defaultConnectDb, disconnectDb as defaultDisconnectDb } fr
 import { createLogger } from './lib/logger.js';
 import { createTokenService } from './modules/auth/tokens.js';
 import { createConversationService } from './modules/conversations/conversation.service.js';
+import { createDemoBot, type DemoBot } from './modules/demo/bot.js';
+import { scheduleCleanup } from './modules/demo/cleanup.js';
 import { createMessageService } from './modules/messages/message.service.js';
 import { createSocketEmitter } from './realtime/emitter.js';
 import { registerRealtimeHandlers } from './realtime/handlers/index.js';
@@ -129,6 +131,8 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
 
   let httpServer: http.Server;
   let io: AppServer | undefined;
+  let bot: DemoBot | undefined;
+  let stopCleanup: (() => void) | undefined;
   try {
     await connectDb(mongoUrl);
     logger.info('Connected to MongoDB');
@@ -164,6 +168,13 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       presence,
     });
 
+    bot = createDemoBot({
+      emitter,
+      messageService,
+      enabled: config.DEMO_BOT_ENABLED,
+      logger,
+    });
+
     const app = createApp({
       redis,
       emitter,
@@ -191,13 +202,17 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         redis,
         messageService,
         logger,
+        onMessage: bot.onMessage,
       }),
     });
     socketEmitter = createSocketEmitter(io);
 
     await listenHttpServer(httpServer, config.PORT);
+    stopCleanup = scheduleCleanup({ logger });
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Relay server listening');
   } catch (err) {
+    bot?.stop();
+    stopCleanup?.();
     if (io) {
       await closeIO(io).catch((closeErr: unknown) => {
         logger.error({ err: closeErr }, 'Error closing Socket.IO after startup failure');
@@ -220,6 +235,8 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     forceTimer.unref();
 
     try {
+      bot?.stop();
+      stopCleanup?.();
       if (io) {
         await closeIO(io);
       } else {
