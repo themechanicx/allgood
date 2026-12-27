@@ -8,7 +8,7 @@ import { createLogger } from './lib/logger.js';
 import { createTokenService } from './modules/auth/tokens.js';
 import { createConversationService } from './modules/conversations/conversation.service.js';
 import { createDemoBot, type DemoBot } from './modules/demo/bot.js';
-import { scheduleCleanup } from './modules/demo/cleanup.js';
+import { runCleanup, scheduleCleanup } from './modules/demo/cleanup.js';
 import { createMessageService } from './modules/messages/message.service.js';
 import { createSocketEmitter } from './realtime/emitter.js';
 import { registerRealtimeHandlers } from './realtime/handlers/index.js';
@@ -208,6 +208,19 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     socketEmitter = createSocketEmitter(io);
 
     await listenHttpServer(httpServer, config.PORT);
+    void runCleanup()
+      .then((result) => {
+        if (
+          result.usersDeleted > 0 ||
+          result.conversationsDeleted > 0 ||
+          result.messagesDeleted > 0
+        ) {
+          logger.info(result, 'Initial demo cleanup completed');
+        }
+      })
+      .catch((err: unknown) => {
+        logger.error({ err }, 'Initial demo cleanup failed');
+      });
     stopCleanup = scheduleCleanup({ logger });
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Relay server listening');
   } catch (err) {

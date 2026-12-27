@@ -69,7 +69,9 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
   },
 );
 
-userSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+// Keep a 24h backup buffer so hourly runCleanup(now) deletes demo conversations, messages,
+// refresh tokens (and Phase 2 R2 objects) before MongoDB's TTL index removes the user doc.
+userSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 24 * 60 * 60 });
 
 userSchema.method('toPublic', function toPublic(this: UserDocument): PublicUser {
   return {

@@ -83,7 +83,7 @@ describe('auth routes', () => {
 
     const userIndexes = await User.collection.indexes();
     const userTtlIndex = userIndexes.find(
-      (idx) => idx.key?.expiresAt === 1 && idx.expireAfterSeconds === 0,
+      (idx) => idx.key?.expiresAt === 1 && idx.expireAfterSeconds === 24 * 60 * 60,
     );
     expect(userTtlIndex).toBeDefined();
 

@@ -299,6 +299,15 @@ describe('try demo', () => {
     expect(await RefreshToken.countDocuments({ userId: realB.body.user.id })).toBe(1);
   });
 
+  it('User expiresAt TTL index keeps a 24h backup buffer so hourly runCleanup runs before TTL deletion', async () => {
+    await User.init();
+    const indexes = await User.collection.indexes();
+    const ttlIndex = indexes.find((idx) => idx.key?.expiresAt === 1);
+    expect(ttlIndex).toBeDefined();
+    expect(ttlIndex?.expireAfterSeconds).toBe(24 * 60 * 60);
+    expect(ttlIndex?.expireAfterSeconds).toBeGreaterThanOrEqual(2 * 3600);
+  });
+
   it('rate limits POST /api/demo to 5 per hour per IP (6th returns 429 RATE_LIMITED)', async () => {
     const { app } = makeApp();
 
