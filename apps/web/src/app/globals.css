@@ -1,0 +1,199 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #f4f6f5;
+  --surface: #ffffff;
+  --surface-subtle: #edf1f0;
+  --surface-hover: #e5ebe9;
+  --border: #d0d8d5;
+  --border-strong: #9aa7a2;
+
+  --fg: #11181c;
+  --fg-muted: #4b5960;
+  --fg-subtle: #5b6970;
+
+  --primary: #0f766e;
+  --primary-hover: #0d665f;
+  --primary-fg: #ffffff;
+  --accent-dot: #0d9488;
+  --ring: #0f766e;
+
+  --bubble-out: #0f766e;
+  --bubble-out-fg: #ffffff;
+  --bubble-in: #ffffff;
+  --bubble-in-fg: #11181c;
+  --bubble-in-border: #d6dedb;
+
+  --tick-read: #0284c7;
+  --danger: #b42318;
+  --danger-bg: #fef3f2;
+  --danger-border: #f5c2be;
+
+  --scrollbar-track: #e8eeec;
+  --scrollbar-thumb: #6c7c77;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --bg: #0b1114;
+    --surface: #121b20;
+    --surface-subtle: #182329;
+    --surface-hover: #1f2d35;
+    --border: #2a3942;
+    --border-strong: #465a66;
+
+    --fg: #eef3f5;
+    --fg-muted: #a9b8bf;
+    --fg-subtle: #90a1aa;
+
+    --primary: #0d9488;
+    --primary-hover: #10a597;
+    --primary-fg: #041514;
+    --accent-dot: #10b981;
+    --ring: #2dd4bf;
+
+    --bubble-out: #0f5c53;
+    --bubble-out-fg: #f0fdfa;
+    --bubble-in: #1a252b;
+    --bubble-in-fg: #eef3f5;
+    --bubble-in-border: #2c3d46;
+
+    --tick-read: #38bdf8;
+    --danger: #fda29b;
+    --danger-bg: #2b1414;
+    --danger-border: #7a271a;
+
+    --scrollbar-track: #121b20;
+    --scrollbar-thumb: #677d88;
+  }
+}
+
+html.light {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --bg: #0b1114;
+  --surface: #121b20;
+  --surface-subtle: #182329;
+  --surface-hover: #1f2d35;
+  --border: #2a3942;
+  --border-strong: #465a66;
+
+  --fg: #eef3f5;
+  --fg-muted: #a9b8bf;
+  --fg-subtle: #90a1aa;
+
+  --primary: #0d9488;
+  --primary-hover: #10a597;
+  --primary-fg: #041514;
+  --accent-dot: #10b981;
+  --ring: #2dd4bf;
+
+  --bubble-out: #0f5c53;
+  --bubble-out-fg: #f0fdfa;
+  --bubble-in: #1a252b;
+  --bubble-in-fg: #eef3f5;
+  --bubble-in-border: #2c3d46;
+
+  --tick-read: #38bdf8;
+  --danger: #fda29b;
+  --danger-bg: #2b1414;
+  --danger-border: #7a271a;
+
+  --scrollbar-track: #121b20;
+  --scrollbar-thumb: #677d88;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--fg);
+  --color-muted: var(--surface-subtle);
+  --color-muted-foreground: var(--fg-muted);
+  --color-accent: var(--surface-hover);
+  --color-accent-foreground: var(--fg);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-fg);
+  --color-accent-dot: var(--accent-dot);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--border-strong);
+  --color-ring: var(--ring);
+  --color-bubble-out: var(--bubble-out);
+  --color-bubble-out-foreground: var(--bubble-out-fg);
+  --color-bubble-in: var(--bubble-in);
+  --color-bubble-in-foreground: var(--bubble-in-fg);
+  --color-bubble-in-border: var(--bubble-in-border);
+  --color-tick-read: var(--tick-read);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+html {
+  background-color: var(--bg);
+  color: var(--fg);
+  accent-color: var(--primary);
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  min-height: 100dvh;
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Accessible thin scrollbar without animating scrollbar-color (WebKit bug). */
+.relay-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .relay-scroll {
+    scrollbar-width: auto;
+  }
+
+  .relay-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .relay-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  .relay-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+/* Native focus-visible rings & Forced Colors safety. */
+@media (forced-colors: active) {
+  button,
+  input,
+  textarea,
+  [role="dialog"] {
+    border: 1px solid ButtonBorder;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
