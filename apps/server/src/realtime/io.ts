@@ -37,6 +37,8 @@ export interface CreateIODeps {
   registerHandlers?: (socket: AppSocket, ctx: SocketHandlerContext) => void;
 }
 
+const pendingCleanupsByIO = new WeakMap<AppServer, Set<Promise<void>>>();
+
 async function disconnectPresence(
   presence: PresenceService,
   userId: string,
@@ -61,6 +63,8 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
   }
 
   const emitter = createSocketEmitter(io);
+  const pendingCleanups = new Set<Promise<void>>();
+  pendingCleanupsByIO.set(io, pendingCleanups);
 
   io.use(async (socket, next) => {
     try {
@@ -94,32 +98,44 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
     const userId = socket.data.userId;
     let disconnected = false;
     let countedOnline = false;
-    let cleanedUp = false;
+    let cleanupPromise: Promise<void> | null = null;
 
-    const cleanupPresence = async () => {
-      if (cleanedUp || !countedOnline) {
-        return;
+    const cleanupPresence = (): Promise<void> => {
+      if (cleanupPromise) {
+        return cleanupPromise;
       }
-      cleanedUp = true;
-      try {
-        const { wentOffline, lastSeen } = await disconnectPresence(deps.presence, userId);
-        if (wentOffline) {
-          const peerIds = await deps.conversationService.getPeerUserIds(userId);
-          const payload = {
-            userId,
-            online: false,
-            lastSeen: (lastSeen ?? new Date()).toISOString(),
-          };
-          for (const peerId of peerIds) {
-            emitter.toUser(peerId, 'presence', payload);
+      if (!countedOnline) {
+        return Promise.resolve();
+      }
+
+      const runCleanup = async (): Promise<void> => {
+        try {
+          const { wentOffline, lastSeen } = await disconnectPresence(deps.presence, userId);
+          if (wentOffline) {
+            const peerIds = await deps.conversationService.getPeerUserIds(userId);
+            const payload = {
+              userId,
+              online: false,
+              lastSeen: (lastSeen ?? new Date()).toISOString(),
+            };
+            for (const peerId of peerIds) {
+              emitter.toUser(peerId, 'presence', payload);
+            }
           }
+        } catch (err) {
+          deps.logger?.error(
+            { err, userId, socketId: socket.id },
+            'Failed to clean up socket presence',
+          );
         }
-      } catch (err) {
-        deps.logger?.error(
-          { err, userId, socketId: socket.id },
-          'Failed to clean up socket presence',
-        );
-      }
+      };
+
+      const tracked = runCleanup().finally(() => {
+        pendingCleanups.delete(tracked);
+      });
+      cleanupPromise = tracked;
+      pendingCleanups.add(tracked);
+      return tracked;
     };
 
     // Attach disconnect listener and feature handlers synchronously before any awaits
@@ -183,6 +199,8 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
           { err, userId, socketId: socket.id },
           'Failed to initialize socket connection',
         );
+        disconnected = true;
+        socket.disconnect(true);
         if (countedOnline) {
           await cleanupPresence();
         }
@@ -204,4 +222,11 @@ export async function closeIO(io: AppServer): Promise<void> {
       resolve();
     });
   });
+
+  const pendingCleanups = pendingCleanupsByIO.get(io);
+  if (pendingCleanups) {
+    while (pendingCleanups.size > 0) {
+      await Promise.allSettled([...pendingCleanups]);
+    }
+  }
 }

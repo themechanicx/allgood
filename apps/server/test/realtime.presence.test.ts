@@ -14,7 +14,7 @@ import { User } from '../src/modules/users/user.model.js';
 import { createSocketEmitter } from '../src/realtime/emitter.js';
 import { closeIO, createIO } from '../src/realtime/io.js';
 import { createPresenceService } from '../src/realtime/presence.js';
-import type { AppServer, RealtimeEmitter } from '../src/realtime/types.js';
+import type { AppServer, PresenceService, RealtimeEmitter } from '../src/realtime/types.js';
 import { TEST_JWT_ACCESS_SECRET, TEST_JWT_REFRESH_SECRET } from './setup.js';
 
 type PresenceEvent = Parameters<ServerToClientEvents['presence']>[0];
@@ -44,9 +44,18 @@ afterEach(async () => {
   }
 });
 
-async function createTestServer(): Promise<TestServerHarness> {
+interface CreateTestServerOptions {
+  wrapPresence?: (base: ReturnType<typeof createPresenceService>) => PresenceService;
+  getPeerUserIds?: (
+    base: (userId: string) => Promise<string[]>,
+    userId: string,
+  ) => Promise<string[]>;
+}
+
+async function createTestServer(options: CreateTestServerOptions = {}): Promise<TestServerHarness> {
   const redis = new RedisMock();
-  const presence = createPresenceService(redis);
+  const basePresence = createPresenceService(redis);
+  const presence = options.wrapPresence ? options.wrapPresence(basePresence) : basePresence;
   const messageService = createMessageService();
   const tokenService = createTokenService({
     accessSecret: TEST_JWT_ACCESS_SECRET,
@@ -71,11 +80,18 @@ async function createTestServer(): Promise<TestServerHarness> {
     },
   };
 
-  const conversationService = createConversationService({
+  const baseConversationService = createConversationService({
     messageService,
     emitter: emitterProxy,
     presence,
   });
+  const conversationService = options.getPeerUserIds
+    ? {
+        ...baseConversationService,
+        getPeerUserIds: (userId: string) =>
+          options.getPeerUserIds!(baseConversationService.getPeerUserIds, userId),
+      }
+    : baseConversationService;
 
   const io = createIO(httpServer, {
     redis,
@@ -131,7 +147,7 @@ async function createTestServer(): Promise<TestServerHarness> {
     io,
     httpServer,
     redis,
-    presence,
+    presence: basePresence,
     emitter,
     tokenService,
     sockets,
@@ -438,5 +454,103 @@ describe('realtime socket auth, presence, and room eviction', () => {
     );
     expect(aliceMessages).toHaveLength(1);
     expect(bobMessages).toHaveLength(2);
+  });
+
+  it('disconnects socket and cleans up presence when getPeerUserIds rejects during init', async () => {
+    let calls = 0;
+    const harness = await createTestServer({
+      getPeerUserIds: async (base, userId) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error('peer lookup failed');
+        }
+        return base(userId);
+      },
+    });
+    const alice = await createUser('alice@example.com', 'Alice');
+    const aliceId = alice._id.toString();
+
+    const aliceSocket = harness.connectClient(harness.tokenService.signAccess(aliceId));
+    const disconnectedPromise = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('Expected socket to be disconnected on init failure')),
+        1000,
+      );
+      aliceSocket.once('disconnect', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+
+    await waitForConnect(aliceSocket);
+    await disconnectedPromise;
+
+    expect(aliceSocket.connected).toBe(false);
+    await delay(50);
+    expect(await harness.redis.hget('presence:counts', aliceId)).toBeNull();
+    expect(await harness.presence.isOnline([aliceId])).toEqual({ [aliceId]: false });
+  });
+
+  it('closeIO waits for in-flight presence cleanup to settle before resolving', async () => {
+    let cleanupStarted = false;
+    let cleanupFinished = false;
+    let releaseCleanup!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseCleanup = resolve;
+    });
+
+    const harness = await createTestServer({
+      wrapPresence: (base) => ({
+        connect: (userId) => base.connect(userId),
+        disconnect: (userId) => base.disconnect(userId),
+        isOnline: (userIds) => base.isOnline(userIds),
+        disconnectWithTimestamp: async (userId) => {
+          cleanupStarted = true;
+          await gate;
+          const result = await base.disconnectWithTimestamp(userId);
+          cleanupFinished = true;
+          return result;
+        },
+      }),
+    });
+
+    try {
+      const alice = await createUser('alice@example.com', 'Alice');
+      const aliceId = alice._id.toString();
+      const aliceSocket = harness.connectClient(harness.tokenService.signAccess(aliceId));
+      await waitForConnect(aliceSocket);
+
+      // Wait until server init finishes counting Alice online.
+      for (let i = 0; i < 50; i += 1) {
+        if ((await harness.redis.hget('presence:counts', aliceId)) === '1') {
+          break;
+        }
+        await delay(10);
+      }
+      expect(await harness.redis.hget('presence:counts', aliceId)).toBe('1');
+
+      let closeResolved = false;
+      const closePromise = closeIO(harness.io).then(() => {
+        closeResolved = true;
+      });
+
+      for (let i = 0; i < 50 && !cleanupStarted; i += 1) {
+        await delay(10);
+      }
+      expect(cleanupStarted).toBe(true);
+
+      await delay(100);
+      expect(closeResolved).toBe(false);
+      expect(cleanupFinished).toBe(false);
+
+      releaseCleanup();
+      await closePromise;
+
+      expect(closeResolved).toBe(true);
+      expect(cleanupFinished).toBe(true);
+      expect(await harness.redis.hget('presence:counts', aliceId)).toBeNull();
+    } finally {
+      releaseCleanup();
+    }
   });
 });
