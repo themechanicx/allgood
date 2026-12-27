@@ -1,0 +1,366 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import type { ConversationDTO } from '@chat/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Bot,
+  Check,
+  LogOut,
+  MessageSquarePlus,
+  Monitor,
+  Moon,
+  MoreVertical,
+  Plus,
+  Search,
+  Sun,
+  Users,
+} from 'lucide-react';
+import { useTheme } from 'next-themes';
+import { BrandMark } from '@/components/BrandMark';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { apiFetch } from '@/lib/api';
+import { disconnectSocket } from '@/lib/socket';
+import { cn } from '@/lib/utils';
+import { useAuth } from '@/stores/auth';
+import { ChatAvatar } from './ChatAvatar';
+import {
+  formatListTime,
+  formatTypingText,
+  getConversationTitle,
+  getOtherMember,
+  getSenderName,
+} from './format';
+import { StatusTicks } from './MessageBubble';
+import { NewChatDialog } from './NewChatDialog';
+import { NewGroupDialog } from './NewGroupDialog';
+import { messageStatus } from './ticks';
+import { useConversations } from './useConversations';
+import { useTypingStore } from './useTypingStore';
+
+function ConversationRow({
+  conversation,
+  meId,
+  isActive,
+}: {
+  conversation: ConversationDTO;
+  meId: string;
+  isActive: boolean;
+}) {
+  const typingUserIds = useTypingStore((s) => s.typingByConv[conversation.id]);
+  const isGroup = conversation.type === 'group';
+  const other = isGroup ? null : getOtherMember(conversation, meId);
+  const title = getConversationTitle(conversation, meId);
+  const typingLabel = typingUserIds ? formatTypingText(typingUserIds, conversation, meId) : null;
+
+  const last = conversation.lastMessage;
+  const isOwnLast = last !== null && last.type === 'text' && last.senderId === meId;
+  const status = isOwnLast && last ? messageStatus(last, conversation, meId) : null;
+
+  let previewText = 'No messages yet';
+  let previewIsSystem = false;
+  if (last) {
+    if (last.type === 'system') {
+      previewText = last.text;
+      previewIsSystem = true;
+    } else if (isGroup && !isOwnLast) {
+      const firstName = getSenderName(last.senderId, conversation).split(/\s+/)[0] ?? 'Member';
+      previewText = `${firstName}: ${last.text}`;
+    } else {
+      previewText = last.text;
+    }
+  }
+
+  const timestamp = last?.createdAt ?? conversation.updatedAt;
+
+  return (
+    <Link
+      href={`/chat/${conversation.id}`}
+      aria-current={isActive ? 'page' : undefined}
+      className={cn(
+        'flex min-h-16 items-center gap-3 px-3 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
+        isActive ? 'bg-accent' : 'hover:bg-accent/60',
+      )}
+    >
+      <ChatAvatar
+        name={title}
+        seed={isGroup ? conversation.id : (other?.user.id ?? conversation.id)}
+        avatarUrl={isGroup ? conversation.avatarUrl : other?.user.avatarUrl}
+        online={!isGroup && Boolean(other?.user.online)}
+        isGroup={isGroup}
+        isBot={!isGroup && Boolean(other?.user.isBot)}
+        size="md"
+      />
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-semibold text-foreground">{title}</span>
+            {!isGroup && other?.user.isBot ? (
+              <span
+                title="Bot"
+                className="inline-flex shrink-0 items-center text-muted-foreground"
+              >
+                <Bot className="size-3.5" aria-hidden="true" />
+                <span className="sr-only">Bot</span>
+              </span>
+            ) : null}
+          </div>
+          <time
+            dateTime={timestamp}
+            className={cn(
+              'shrink-0 text-[0.6875rem] tabular-nums',
+              conversation.unreadCount > 0 ? 'font-medium text-primary' : 'text-muted-foreground',
+            )}
+          >
+            {formatListTime(timestamp)}
+          </time>
+        </div>
+
+        <div className="mt-0.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1">
+            {typingLabel ? (
+              <span className="truncate text-xs font-medium text-primary">{typingLabel}</span>
+            ) : (
+              <>
+                {status ? <StatusTicks status={status} variant="list" /> : null}
+                <span
+                  className={cn(
+                    'truncate text-xs',
+                    previewIsSystem ? 'italic text-muted-foreground' : 'text-muted-foreground',
+                    conversation.unreadCount > 0 && 'font-medium text-foreground/85',
+                  )}
+                >
+                  {previewText}
+                </span>
+              </>
+            )}
+          </div>
+
+          {conversation.unreadCount > 0 ? (
+            <span
+              aria-label={`${conversation.unreadCount} unread`}
+              className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[0.6875rem] font-semibold leading-none text-primary-foreground tabular-nums"
+            >
+              {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
+            </span>
+          ) : null}
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+export function ConversationList() {
+  const router = useRouter();
+  const params = useParams<{ id?: string | string[] }>();
+  const queryClient = useQueryClient();
+  const { theme, setTheme } = useTheme();
+
+  const user = useAuth((s) => s.user);
+  const tabScopedDemo = useAuth((s) => s.tabScopedDemo);
+  const clearAuth = useAuth((s) => s.clear);
+
+  const [filter, setFilter] = useState('');
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+
+  const { data: conversations, isLoading, isError, refetch } = useConversations();
+
+  const activeId = typeof params?.id === 'string' ? params.id : null;
+  const meId = user?.id ?? '';
+
+  const filteredConversations = useMemo(() => {
+    const list = conversations ?? [];
+    const q = filter.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((conv) => {
+      const title = getConversationTitle(conv, meId).toLowerCase();
+      const lastText = conv.lastMessage?.text.toLowerCase() ?? '';
+      return title.includes(q) || lastText.includes(q);
+    });
+  }, [conversations, filter, meId]);
+
+  const handleSignOut = async () => {
+    if (!tabScopedDemo) {
+      await apiFetch('/api/auth/logout', { method: 'POST', skipAuthRefresh: true }).catch(
+        () => undefined,
+      );
+    }
+    disconnectSocket();
+    useTypingStore.getState().clearAll();
+    queryClient.clear();
+    clearAuth();
+    router.replace('/login');
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-card">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+        <Link
+          href="/chat"
+          className="flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          {user ? (
+            <ChatAvatar name={user.name} seed={user.id} avatarUrl={user.avatarUrl} size="sm" />
+          ) : null}
+          <BrandMark size="sm" />
+        </Link>
+
+        <div className="flex items-center gap-0.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="New conversation"
+                className="size-11 md:size-9"
+              >
+                <Plus className="size-5" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setNewChatOpen(true)}>
+                <MessageSquarePlus className="size-4 text-primary" aria-hidden="true" />
+                New chat
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setNewGroupOpen(true)}>
+                <Users className="size-4 text-primary" aria-hidden="true" />
+                New group
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Account and settings"
+                className="size-11 md:size-9"
+              >
+                <MoreVertical className="size-5" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              {user ? (
+                <>
+                  <DropdownMenuLabel className="font-normal">
+                    <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
+              <DropdownMenuLabel>Theme</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => setTheme('light')}>
+                <Sun className="size-4" aria-hidden="true" />
+                <span className="flex-1">Light</span>
+                {theme === 'light' ? <Check className="size-4 text-primary" aria-hidden="true" /> : null}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setTheme('dark')}>
+                <Moon className="size-4" aria-hidden="true" />
+                <span className="flex-1">Dark</span>
+                {theme === 'dark' ? <Check className="size-4 text-primary" aria-hidden="true" /> : null}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setTheme('system')}>
+                <Monitor className="size-4" aria-hidden="true" />
+                <span className="flex-1">System</span>
+                {theme === 'system' || !theme ? (
+                  <Check className="size-4 text-primary" aria-hidden="true" />
+                ) : null}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => void handleSignOut()}
+                className="text-danger focus:text-danger"
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      <div className="shrink-0 px-3 py-2.5">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Search chats"
+            aria-label="Search conversations"
+            className="h-10 w-full rounded-full border border-border bg-muted/75 pr-3.5 pl-9 text-base text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring/40 sm:h-9 sm:text-sm"
+          />
+        </div>
+      </div>
+
+      <nav aria-label="Conversations" className="relay-scroll min-h-0 flex-1 overflow-y-auto">
+        {isLoading ? (
+          <div className="space-y-1 px-3 py-2" aria-label="Loading conversations">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="flex h-16 items-center gap-3 px-1">
+                <div className="size-10 shrink-0 animate-pulse rounded-full bg-muted" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />
+                  <div className="h-2.5 w-1/2 animate-pulse rounded bg-muted" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : isError ? (
+          <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+            <p className="text-sm text-muted-foreground">Could not load conversations.</p>
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              Retry
+            </Button>
+          </div>
+        ) : filteredConversations.length === 0 ? (
+          <div className="px-6 py-12 text-center">
+            {filter.trim() ? (
+              <p className="text-sm text-muted-foreground">No chats match &ldquo;{filter}&rdquo;.</p>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">No conversations yet.</p>
+                <Button size="sm" onClick={() => setNewChatOpen(true)}>
+                  <MessageSquarePlus className="size-4" aria-hidden="true" />
+                  New chat
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <ul className="divide-y divide-border/50">
+            {filteredConversations.map((conv) => (
+              <li key={conv.id}>
+                <ConversationRow
+                  conversation={conv}
+                  meId={meId}
+                  isActive={conv.id === activeId}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </nav>
+
+      <NewChatDialog open={newChatOpen} onOpenChange={setNewChatOpen} />
+      <NewGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />
+    </div>
+  );
+}

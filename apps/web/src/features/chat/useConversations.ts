@@ -1,0 +1,144 @@
+'use client';
+
+import type {
+  AddMembersInput,
+  ConversationDTO,
+  CreateDirectInput,
+  CreateGroupInput,
+  RenameGroupInput,
+} from '@chat/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/stores/auth';
+import { removeConversationFromList, upsertConversation } from './messageCache';
+import { useTypingStore } from './useTypingStore';
+
+export const CONVERSATIONS_QUERY_KEY = ['conversations'] as const;
+
+export function getMessagesQueryKey(conversationId: string) {
+  return ['messages', conversationId] as const;
+}
+
+export function useConversations() {
+  const status = useAuth((s) => s.status);
+  const query = useQuery({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+    queryFn: () => apiFetch<ConversationDTO[]>('/api/conversations'),
+    enabled: status === 'authenticated',
+  });
+
+  return query;
+}
+
+export function useCreateDirectConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateDirectInput) =>
+      apiFetch<ConversationDTO>('/api/conversations/direct', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function useCreateGroupConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateGroupInput) =>
+      apiFetch<ConversationDTO>('/api/conversations/group', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function useRenameGroup(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: RenameGroupInput) =>
+      apiFetch<ConversationDTO>(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function useAddGroupMembers(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AddMembersInput) =>
+      apiFetch<ConversationDTO>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/members`,
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function useRemoveGroupMember(conversationId: string) {
+  const queryClient = useQueryClient();
+  const meId = useAuth((s) => s.user?.id);
+
+  return useMutation({
+    mutationFn: (userId: string) =>
+      apiFetch<ConversationDTO | undefined>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(userId)}`,
+        {
+          method: 'DELETE',
+        },
+      ),
+    onSuccess: (conversation, userId) => {
+      if (!conversation || userId === meId) {
+        queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+          removeConversationFromList(prev, conversationId),
+        );
+        queryClient.removeQueries({ queryKey: getMessagesQueryKey(conversationId) });
+        useTypingStore.getState().clearConversation(conversationId);
+        return;
+      }
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function usePromoteGroupAdmin(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) =>
+      apiFetch<ConversationDTO>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/admins/${encodeURIComponent(userId)}`,
+        {
+          method: 'POST',
+        },
+      ),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
