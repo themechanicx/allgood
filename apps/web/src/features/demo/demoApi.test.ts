@@ -149,4 +149,31 @@ describe('demoApi', () => {
     expect(auth.tabScopedDemo).toBe(false);
     expect(auth.friendLoginUrl).toBeNull();
   });
+
+  it('joinDemo() clears any stale friendLoginUrl from a prior session', async () => {
+    useAuth.getState().setSession({
+      user: demoYou,
+      accessToken: 'prior-you-token',
+      friendLoginUrl: 'http://localhost:3000/demo/join?t=stale-token',
+      tabScopedDemo: false,
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          user: demoFriend,
+          accessToken: 'friend-cookie-token',
+        },
+        200,
+      ),
+    );
+
+    await joinDemo('fresh-join-token', false);
+
+    const auth = useAuth.getState();
+    expect(auth.user).toEqual(demoFriend);
+    expect(auth.accessToken).toBe('friend-cookie-token');
+    expect(auth.tabScopedDemo).toBe(false);
+    expect(auth.friendLoginUrl).toBeNull();
+  });
 });

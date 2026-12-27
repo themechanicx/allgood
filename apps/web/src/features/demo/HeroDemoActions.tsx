@@ -3,12 +3,16 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useTypingStore } from '@/features/chat/useTypingStore';
+import { disconnectSocket } from '@/lib/socket';
 import { getDemoErrorMessage, startFreshDemo } from './demoApi';
 
 export function HeroDemoActions() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -19,6 +23,9 @@ export function HeroDemoActions() {
 
     try {
       await startFreshDemo();
+      disconnectSocket();
+      useTypingStore.getState().clearAll();
+      queryClient.clear();
       router.push('/chat');
     } catch (err) {
       setError(getDemoErrorMessage(err));

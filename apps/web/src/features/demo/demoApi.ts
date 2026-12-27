@@ -56,6 +56,7 @@ export async function joinDemo(
   useAuth.getState().setSession({
     user: result.user,
     accessToken: result.accessToken,
+    friendLoginUrl: null,
     tabScopedDemo: isSameBrowserTab,
   });
 

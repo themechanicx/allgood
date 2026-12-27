@@ -3,10 +3,13 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, Link2Off, Loader2 } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/button';
+import { useTypingStore } from '@/features/chat/useTypingStore';
 import { ApiError } from '@/lib/api';
+import { disconnectSocket } from '@/lib/socket';
 import {
   getDemoErrorMessage,
   joinDemo,
@@ -52,6 +55,7 @@ function JoinDemoFallback() {
 function JoinDemoContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const token = searchParams.get('t')?.trim() ?? '';
   const tabParam = searchParams.get('tab');
@@ -76,6 +80,9 @@ function JoinDemoContent() {
     void getOrStartJoin(token, isSameBrowserTab)
       .then(() => {
         if (active) {
+          disconnectSocket();
+          useTypingStore.getState().clearAll();
+          queryClient.clear();
           router.replace('/chat');
         }
       })
@@ -91,7 +98,7 @@ function JoinDemoContent() {
     return () => {
       active = false;
     };
-  }, [token, tabParam, router]);
+  }, [token, tabParam, router, queryClient]);
 
   const handleStartFreshDemo = async () => {
     if (startingFresh) return;
@@ -100,6 +107,9 @@ function JoinDemoContent() {
 
     try {
       await startFreshDemo();
+      disconnectSocket();
+      useTypingStore.getState().clearAll();
+      queryClient.clear();
       router.replace('/chat');
     } catch (err) {
       setFreshError(getDemoErrorMessage(err));
