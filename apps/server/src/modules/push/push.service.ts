@@ -1,6 +1,6 @@
 import type { PushSubscriptionInput } from '@chat/shared';
 import type { Logger } from 'pino';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { User } from '../users/user.model.js';
 
 export interface PushConfig {
