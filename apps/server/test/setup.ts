@@ -67,10 +67,16 @@ export interface MakeAppResult {
   presence: PresenceService;
 }
 
+export const TEST_JWT_ACCESS_SECRET = 'test-access-secret-at-least-16-chars';
+export const TEST_JWT_REFRESH_SECRET = 'test-refresh-secret-at-least-16-chars';
+
 export function makeApp(overrides?: {
   emitter?: RealtimeEmitter;
   presence?: PresenceService;
   webOrigin?: string;
+  jwtAccessSecret?: string;
+  jwtRefreshSecret?: string;
+  isProd?: boolean;
 }): MakeAppResult {
   const redis = sharedRedis ?? new RedisMock();
   const emitter = overrides?.emitter ?? createNoopEmitter();
@@ -80,6 +86,9 @@ export function makeApp(overrides?: {
     emitter,
     presence,
     webOrigin: overrides?.webOrigin ?? 'http://localhost:3000',
+    jwtAccessSecret: overrides?.jwtAccessSecret ?? TEST_JWT_ACCESS_SECRET,
+    jwtRefreshSecret: overrides?.jwtRefreshSecret ?? TEST_JWT_REFRESH_SECRET,
+    isProd: overrides?.isProd ?? false,
   });
 
   return { app, redis, emitter, presence };

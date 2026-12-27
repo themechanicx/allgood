@@ -114,6 +114,10 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     const app = createApp({
       redis,
       webOrigin: config.WEB_ORIGIN,
+      logger,
+      jwtAccessSecret: config.JWT_ACCESS_SECRET,
+      jwtRefreshSecret: config.JWT_REFRESH_SECRET,
+      isProd: config.NODE_ENV === 'production',
     });
 
     // Task 5 attaches Socket.IO to this httpServer.

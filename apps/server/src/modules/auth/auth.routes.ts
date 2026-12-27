@@ -1,0 +1,69 @@
+import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@chat/shared';
+import { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
+import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
+import { validate } from '../../lib/validate.js';
+import type { AuthService } from './auth.service.js';
+
+export interface AuthRouterDeps {
+  redis: Redis;
+  authService: AuthService;
+  requireAuth: RequestHandler;
+}
+
+export function createAuthRouter({ redis, authService, requireAuth }: AuthRouterDeps): Router {
+  const router = Router();
+  const registerLimit = rateLimit(redis, 'auth:register', 10, 60);
+  const loginLimit = rateLimit(redis, 'auth:login', 10, 60);
+
+  router.post(
+    '/register',
+    registerLimit,
+    validate(registerSchema),
+    asyncHandler(async (req, res) => {
+      const result = await authService.register(res, req.body as RegisterInput);
+      res.status(201).json(result);
+    }),
+  );
+
+  router.post(
+    '/login',
+    loginLimit,
+    validate(loginSchema),
+    asyncHandler(async (req, res) => {
+      const result = await authService.login(res, req.body as LoginInput);
+      res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/refresh',
+    asyncHandler(async (req, res) => {
+      const result = await authService.refresh(req, res);
+      res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/logout',
+    asyncHandler(async (req, res) => {
+      await authService.logout(req, res);
+      res.status(204).send();
+    }),
+  );
+
+  router.get(
+    '/me',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const result = await authService.getMe(req.userId);
+      res.status(200).json(result);
+    }),
+  );
+
+  return router;
+}
