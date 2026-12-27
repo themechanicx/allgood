@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { useParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
+import { DemoBanner } from '@/features/demo/DemoBanner';
 import { ConversationList } from './ConversationList';
 import { useRealtime } from './useRealtime';
 
@@ -18,8 +19,7 @@ export function ChatShell({ children }: ChatShellProps) {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
-      {/* Slot reserved for Task 10 DemoBanner */}
-      <div id="demo-banner-slot" />
+      <DemoBanner />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside
