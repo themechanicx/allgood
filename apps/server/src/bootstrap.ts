@@ -9,6 +9,7 @@ import { createTokenService } from './modules/auth/tokens.js';
 import { createConversationService } from './modules/conversations/conversation.service.js';
 import { createMessageService } from './modules/messages/message.service.js';
 import { createSocketEmitter } from './realtime/emitter.js';
+import { registerRealtimeHandlers } from './realtime/handlers/index.js';
 import { closeIO, createIO } from './realtime/io.js';
 import { createPresenceService } from './realtime/presence.js';
 import type { AppServer, RealtimeEmitter } from './realtime/types.js';
@@ -186,6 +187,11 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       subClient,
       webOrigin: config.WEB_ORIGIN,
       logger,
+      registerHandlers: registerRealtimeHandlers({
+        redis,
+        messageService,
+        logger,
+      }),
     });
     socketEmitter = createSocketEmitter(io);
 

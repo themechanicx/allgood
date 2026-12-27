@@ -1,0 +1,267 @@
+import {
+  messageDeliveredSchema,
+  readSchema,
+  sendMessageSchema,
+  type MessageDTO,
+  type SendMessageAckResult,
+} from '@chat/shared';
+import type { Redis } from 'ioredis';
+import type { Types } from 'mongoose';
+import type { Logger } from 'pino';
+import { HttpError } from '../../lib/errors.js';
+import { consumeRateLimit } from '../../lib/rateLimit.js';
+import { Conversation } from '../../modules/conversations/conversation.model.js';
+import { Message } from '../../modules/messages/message.model.js';
+import { parseObjectId, type MessageService } from '../../modules/messages/message.service.js';
+import type { SocketHandlerContext } from '../io.js';
+import type { AppSocket } from '../types.js';
+
+export const MESSAGE_RATE_LIMIT_POINTS = 20;
+export const MESSAGE_RATE_LIMIT_DURATION_SEC = 10;
+
+export type OnMessageHook = (conversationId: string, message: MessageDTO) => void | Promise<void>;
+
+export interface MessageHandlerContext extends SocketHandlerContext {
+  redis: Redis;
+  messageService: MessageService;
+  logger?: Logger;
+  onMessage?: OnMessageHook;
+}
+
+function tryParseObjectId(value: string): Types.ObjectId | null {
+  try {
+    return parseObjectId(value);
+  } catch {
+    return null;
+  }
+}
+
+function mapMembershipError(err: unknown): string {
+  if (err instanceof HttpError) {
+    if (err.code === 'INVALID_ID') return 'INVALID_ID';
+    if (err.status === 404 || err.status === 403) return 'FORBIDDEN';
+    return err.code;
+  }
+  return 'INTERNAL_ERROR';
+}
+
+export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerContext): void {
+  const { userId, redis, emitter, conversationService, messageService, logger, onMessage } = ctx;
+
+  socket.on('message:send', (payload, ack) => {
+    const safeAck: (res: SendMessageAckResult) => void =
+      typeof ack === 'function' ? ack : () => {};
+
+    void (async () => {
+      try {
+        const parsed = sendMessageSchema.safeParse(payload);
+        if (!parsed.success) {
+          safeAck({ ok: false, error: 'VALIDATION_ERROR' });
+          return;
+        }
+
+        const rate = await consumeRateLimit(
+          redis,
+          `rl:msg:${userId}`,
+          MESSAGE_RATE_LIMIT_POINTS,
+          MESSAGE_RATE_LIMIT_DURATION_SEC,
+        );
+        if (!rate.allowed) {
+          safeAck({ ok: false, error: 'RATE_LIMITED' });
+          return;
+        }
+
+        const convOid = tryParseObjectId(parsed.data.conversationId);
+        if (!convOid) {
+          safeAck({ ok: false, error: 'INVALID_ID' });
+          return;
+        }
+        const convId = convOid.toString();
+
+        try {
+          await conversationService.assertMember(convId, userId);
+        } catch (err) {
+          safeAck({ ok: false, error: mapMembershipError(err) });
+          return;
+        }
+
+        let created: boolean;
+        let message: MessageDTO;
+        try {
+          const result = await messageService.create({
+            conversationId: convId,
+            senderId: userId,
+            clientId: parsed.data.clientId,
+            text: parsed.data.text,
+            type: 'text',
+          });
+          created = result.created;
+          message = result.message;
+        } catch (err) {
+          if (err instanceof HttpError) {
+            safeAck({ ok: false, error: err.code });
+            return;
+          }
+          throw err;
+        }
+
+        safeAck({ ok: true, message });
+
+        if (created) {
+          emitter.toConversation(convId, 'message:new', message);
+          if (onMessage) {
+            Promise.resolve()
+              .then(() => onMessage(convId, message))
+              .catch((err: unknown) => {
+                logger?.error(
+                  { err, conversationId: convId, messageId: message.id },
+                  'onMessage hook failed',
+                );
+              });
+          }
+        }
+      } catch (err) {
+        logger?.error({ err, userId, socketId: socket.id }, 'Failed to handle message:send');
+        safeAck({ ok: false, error: 'INTERNAL_ERROR' });
+      }
+    })();
+  });
+
+  socket.on('message:delivered', (payload) => {
+    void (async () => {
+      try {
+        const parsed = messageDeliveredSchema.safeParse(payload);
+        if (!parsed.success) return;
+
+        const convOid = tryParseObjectId(parsed.data.conversationId);
+        const userOid = tryParseObjectId(userId);
+        if (!convOid || !userOid) return;
+        const convId = convOid.toString();
+
+        const dedupedIds = new Map<string, Types.ObjectId>();
+        for (const rawId of parsed.data.messageIds) {
+          const oid = tryParseObjectId(rawId);
+          if (oid) {
+            dedupedIds.set(oid.toString(), oid);
+          }
+        }
+        const validIds = Array.from(dedupedIds.values());
+        if (validIds.length === 0) return;
+
+        try {
+          await conversationService.assertMember(convId, userId);
+        } catch {
+          return;
+        }
+
+        const filter = {
+          _id: { $in: validIds },
+          conversationId: convOid,
+          senderId: { $ne: userOid, $type: 'objectId' as const },
+          deliveredTo: { $ne: userOid },
+        };
+
+        const candidates = await Message.find(filter).select({ _id: 1, senderId: 1 }).lean();
+        if (candidates.length === 0) return;
+
+        const candidateIds = candidates.map((doc) => doc._id);
+        const updateRes = await Message.updateMany(
+          {
+            _id: { $in: candidateIds },
+            conversationId: convOid,
+            senderId: { $ne: userOid, $type: 'objectId' as const },
+            deliveredTo: { $ne: userOid },
+          },
+          { $addToSet: { deliveredTo: userOid } },
+        );
+        if (updateRes.modifiedCount === 0) return;
+
+        await Conversation.updateOne(
+          {
+            _id: convOid,
+            'lastMessage.id': { $in: candidateIds },
+          },
+          { $addToSet: { 'lastMessage.deliveredTo': userOid } },
+          { timestamps: false },
+        );
+
+        const bySender = new Map<string, string[]>();
+        for (const doc of candidates) {
+          if (!doc.senderId) continue;
+          const senderId = doc.senderId.toString();
+          const list = bySender.get(senderId);
+          if (list) {
+            list.push(doc._id.toString());
+          } else {
+            bySender.set(senderId, [doc._id.toString()]);
+          }
+        }
+
+        for (const [senderId, messageIds] of bySender) {
+          emitter.toUser(senderId, 'message:delivered', {
+            conversationId: convId,
+            messageIds,
+            userId,
+          });
+        }
+      } catch (err) {
+        logger?.error({ err, userId, socketId: socket.id }, 'Failed to handle message:delivered');
+      }
+    })();
+  });
+
+  socket.on('message:read', (payload) => {
+    void (async () => {
+      try {
+        const parsed = readSchema.safeParse(payload);
+        if (!parsed.success) return;
+
+        const convOid = tryParseObjectId(parsed.data.conversationId);
+        const msgOid = tryParseObjectId(parsed.data.messageId);
+        const userOid = tryParseObjectId(userId);
+        if (!convOid || !msgOid || !userOid) return;
+        const convId = convOid.toString();
+        const msgId = msgOid.toString();
+
+        try {
+          await conversationService.assertMember(convId, userId);
+        } catch {
+          return;
+        }
+
+        const exists = await Message.exists({ _id: msgOid, conversationId: convOid });
+        if (!exists) return;
+
+        const updated = await Conversation.findOneAndUpdate(
+          {
+            _id: convOid,
+            members: {
+              $elemMatch: {
+                userId: userOid,
+                $or: [
+                  { lastReadMessageId: null },
+                  { lastReadMessageId: { $exists: false } },
+                  { lastReadMessageId: { $lt: msgOid } },
+                ],
+              },
+            },
+          },
+          {
+            $set: { 'members.$.lastReadMessageId': msgOid },
+          },
+          { new: true, timestamps: false },
+        );
+
+        if (!updated) return;
+
+        emitter.toConversation(convId, 'message:read', {
+          conversationId: convId,
+          messageId: msgId,
+          userId,
+        });
+      } catch (err) {
+        logger?.error({ err, userId, socketId: socket.id }, 'Failed to handle message:read');
+      }
+    })();
+  });
+}
