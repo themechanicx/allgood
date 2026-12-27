@@ -85,6 +85,13 @@ Browser (Next.js app on Vercel)
 ```
 Screens: login/signup, chat list + chat view, new chat / new group dialog, incoming-call modal, in-call view (grid for group), profile settings. Dark mode.
 
+### Brand & Visual Direction (Relay)
+- **Brand name:** **Relay** (minimal geometric SVG brand mark + clean wordmark).
+- **Aesthetic:** minimal, aesthetic, branded, professional, WhatsApp Web-inspired (and cleaner), **zero clutter**.
+- **No dead/placeholder buttons:** omit audio/video call & attachment buttons in Phase 1 until Phases 2–3 wire them; no marketing badge soup, no heavy chrome.
+- **Color palette:** calm neutral light/dark surfaces with deep emerald/teal brand accent (`#0F766E` light / `#0F5C53` dark outgoing bubbles; crisp white / `#1A252B` incoming bubbles; sky-blue read ticks `#0284C7` / `#38BDF8`), WCAG ≥ 4.5:1 text contrast & ≥ 3:1 UI borders, non-color indicators (icons/labels) alongside status colors.
+- **Modern Web Guidance conventions:** `<meta name="color-scheme" content="light dark">`, `:root { color-scheme: light dark; }`, `scrollbar-width: thin` + `scrollbar-color` with `@supports not (scrollbar-color: auto)` WebKit fallback (never animate `scrollbar-color`), Forced Colors Mode safe borders.
+
 ## 10. Quality & delivery
 - Tests: Vitest unit tests for server services; integration tests for REST + socket events (socket.io-client against an in-memory Mongo); one Playwright happy-path (two browsers chat).
 - GitHub Actions CI: lint, typecheck, test.
@@ -104,6 +111,7 @@ If time runs short, cut from the bottom up.
 - Per-visitor "Try Demo" pair, auto-deleted after 24 h
 - No fixed deadline; owner delegated all remaining calls to the builder ("jo best hai karo")
 - Approach 1 (Vercel + Render split)
+- Minimal, aesthetic, branded, professional WhatsApp-inspired UI with zero clutter
 
 ## 12. Builder's calls (proposed, correctable)
 - Cloudflare R2 instead of AWS S3 (S3-compatible SDK, swap via env)
