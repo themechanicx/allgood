@@ -8,6 +8,7 @@ import { ArrowLeft, Loader2, Pin, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useCallStore } from '@/features/calls/useCallStore';
 import { callManager } from '@/features/calls/webrtc';
 import { RoomBanner } from '@/features/rooms/RoomBanner';
 import { apiFetch } from '@/lib/api';
@@ -38,7 +39,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<MessageDTO[]>([]);
   const [jumpToId, setJumpToId] = useState<string | null>(null);
-  const [activeCall, setActiveCall] = useState<ActiveCallDTO | null>(null);
+  const activeCall = useCallStore((s) => s.activeCallsByConv[conversationId] ?? null);
 
   const { data: conversations, isLoading: isLoadingConversations } = useConversations();
   const pinMutation = usePinMessage(conversationId);
@@ -76,8 +77,8 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     setSearchResults([]);
     setJumpToId(null);
     apiFetch<{ call: ActiveCallDTO | null }>(`/api/calls/active/${encodeURIComponent(conversationId)}`)
-      .then((res) => setActiveCall(res.call))
-      .catch(() => setActiveCall(null));
+      .then((res) => useCallStore.getState().setConversationActiveCall(conversationId, res.call))
+      .catch(() => useCallStore.getState().setConversationActiveCall(conversationId, null));
   }, [conversationId]);
 
   useEffect(() => {

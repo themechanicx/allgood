@@ -212,6 +212,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     callService = createCallService({
       emitter,
       messageService,
+      presence,
       storage,
       onCallInvite: async (call, recipientIds) => {
         if (!pushService.enabled) return;
@@ -302,6 +303,12 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       subClient,
       webOrigin: config.WEB_ORIGIN,
       logger,
+      onUserConnected: (userId) => {
+        const pending = callService?.getPendingIncomingForUser(userId) ?? [];
+        for (const call of pending) {
+          emitter.toUser(userId, 'call:incoming', call);
+        }
+      },
       onUserOffline: (userId) => callService?.handleUserDisconnect(userId),
       registerHandlers: registerRealtimeHandlers({
         redis,

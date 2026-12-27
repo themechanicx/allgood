@@ -12,6 +12,7 @@ import { createCallService } from '../src/modules/calls/call.service.js';
 import { createConversationService } from '../src/modules/conversations/conversation.service.js';
 import { runCleanup } from '../src/modules/demo/cleanup.js';
 import { createMessageService } from '../src/modules/messages/message.service.js';
+import { User } from '../src/modules/users/user.model.js';
 import { createSocketEmitter } from '../src/realtime/emitter.js';
 import { registerRealtimeHandlers } from '../src/realtime/handlers/index.js';
 import { closeIO, createIO } from '../src/realtime/io.js';
@@ -59,7 +60,7 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
     };
     const messageService = createMessageService({ emitter });
     const conversationService = createConversationService({ messageService, emitter, presence });
-    const callService = createCallService({ emitter, messageService });
+    const callService = createCallService({ emitter, messageService, presence });
 
     const app = createApp({
       redis,
@@ -81,6 +82,11 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
       presence,
       conversationService,
       webOrigin: 'http://localhost:3000',
+      onUserConnected: (uid) => {
+        for (const call of callService.getPendingIncomingForUser(uid)) {
+          emitter.toUser(uid, 'call:incoming', call);
+        }
+      },
       onUserOffline: (uid) => callService.handleUserDisconnect(uid),
       registerHandlers: registerRealtimeHandlers({ redis, messageService, callService }),
     });
@@ -154,6 +160,10 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
     expect(invAck?.ok).toBe(true);
     if (!invAck?.ok) throw new Error('expected ok');
     const callId = invAck.call.callId;
+    expect(invAck.call.conversationType).toBe('group');
+    expect(invAck.call.conversationName).toBe('Call Crew');
+    expect(invAck.call.ringingTargets?.length).toBe(4);
+    expect(invAck.call.ringingTargets?.every((t: { online: boolean }) => t.online)).toBe(true);
     await incomingP;
 
     // U2, U3, U4 join (reaching cap of 4)
@@ -196,6 +206,88 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
       .set('Authorization', `Bearer ${users[0].accessToken}`)
       .expect(200);
     expect(msgs.body.messages.some((m: { type: string }) => m.type === 'call')).toBe(true);
+  });
+
+  it('logs canceled calls distinctly, replays pending incoming calls on connect, and blocks calling bots', async () => {
+    const { app, registerUser, connectSocket } = await boot();
+    const alice = await registerUser('Alice', 'call-alice@example.com');
+    const bob = await registerUser('Bob', 'call-bob@example.com');
+    const botUser = await registerUser('Echo Bot', 'call-bot@example.com');
+
+    const directRes = await request(app)
+      .post('/api/conversations/direct')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .send({ userId: bob.user.id })
+      .expect(201);
+    const directConvId = directRes.body.id as string;
+
+    const botConvRes = await request(app)
+      .post('/api/conversations/direct')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .send({ userId: botUser.user.id })
+      .expect(201);
+    const botConvId = botConvRes.body.id as string;
+    await User.updateOne({ _id: botUser.user.id }, { $set: { isBot: true } });
+
+    const aliceSock = await connectSocket(alice.accessToken);
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Direct call to bot is blocked cleanly
+    const botAck = await aliceSock.timeout(3000).emitWithAck('call:invite', {
+      conversationId: botConvId,
+      kind: 'audio',
+    });
+    expect(botAck?.ok).toBe(false);
+    if (botAck && !botAck.ok) expect(botAck.error).toBe('CANNOT_CALL_BOT');
+
+    // Call offline Bob -> ringingTargets reports online: false
+    const invAck = await aliceSock.timeout(3000).emitWithAck('call:invite', {
+      conversationId: directConvId,
+      kind: 'audio',
+    });
+    expect(invAck?.ok).toBe(true);
+    if (!invAck?.ok) throw new Error('expected ok');
+    expect(invAck.call.conversationName).toBe('Bob');
+    expect(invAck.call.ringingTargets).toEqual([
+      expect.objectContaining({ userId: bob.user.id, name: 'Bob', online: false }),
+    ]);
+
+    // GET /api/calls/incoming returns the ringing call for Bob
+    const incomingApi = await request(app)
+      .get('/api/calls/incoming')
+      .set('Authorization', `Bearer ${bob.accessToken}`)
+      .expect(200);
+    expect(incomingApi.body.calls).toHaveLength(1);
+    expect(incomingApi.body.calls[0].callId).toBe(invAck.call.callId);
+
+    // Late-connecting Bob receives call:incoming immediately on connect
+    const reconnectedBob = createClient(
+      (aliceSock.io as unknown as { uri: string }).uri,
+      { auth: { token: bob.accessToken }, transports: ['websocket'] },
+    );
+    const replayedOnReconnectP = waitForEvent<ActiveCallDTO>(reconnectedBob as TestSocket, 'call:incoming');
+    try {
+      const replayedCall = await replayedOnReconnectP;
+      expect(replayedCall.callId).toBe(invAck.call.callId);
+
+      // Caller cancels before answer -> reason 'canceled', persisted status 'canceled'
+      const endedP = waitForEvent<{ callId: string; reason: string }>(aliceSock, 'call:ended');
+      aliceSock.emit('call:end', { callId: invAck.call.callId });
+      const ended = await endedP;
+      expect(ended.reason).toBe('canceled');
+
+      await new Promise((r) => setTimeout(r, 80));
+      const msgs = await request(app)
+        .get(`/api/conversations/${directConvId}/messages`)
+        .set('Authorization', `Bearer ${alice.accessToken}`)
+        .expect(200);
+      const callMsg = msgs.body.messages.find((m: { type: string }) => m.type === 'call');
+      expect(callMsg).toBeTruthy();
+      expect(callMsg.callInfo.status).toBe('canceled');
+      expect(callMsg.text).toBe('Canceled voice call');
+    } finally {
+      reconnectedBob.disconnect();
+    }
   });
 
   it('creates zero-signup Relay Rooms with passcode, guest join, cleanup, and push subscription routes', async () => {

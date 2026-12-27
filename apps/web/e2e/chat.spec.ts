@@ -110,20 +110,52 @@ test.describe.serial('Relay Full Suite E2E', () => {
 
   test('video call invite, accept, shared whiteboard drawer, and call history entry', async () => {
     await pageA.getByRole('button', { name: 'Video call' }).click();
-    await expect(pageA.getByRole('dialog', { name: 'Active call' })).toBeVisible();
+    const callDialogA = pageA.getByRole('dialog', { name: 'Active call' });
+    await expect(callDialogA).toBeVisible();
+    await expect(callDialogA.getByText('Calling Demo Friend…')).toBeVisible();
+    await expect(callDialogA.getByText(/You \(demo\) \(You\)/)).toHaveCount(0);
+    await pageA.screenshot({ path: path.join(resultsDir, 'call-ringing.png') });
 
     const incoming = pageB.getByRole('alertdialog', { name: 'Incoming call' });
     await expect(incoming).toBeVisible();
     await incoming.getByRole('button', { name: 'Accept' }).click();
-    await expect(pageB.getByRole('dialog', { name: 'Active call' })).toBeVisible();
+    const callDialogB = pageB.getByRole('dialog', { name: 'Active call' });
+    await expect(callDialogB).toBeVisible();
+
+    await expect(callDialogA.getByText('Demo Friend', { exact: true }).first()).toBeVisible();
+    await expect(callDialogB.getByText('You (demo)', { exact: true }).first()).toBeVisible();
+    await expect(callDialogA.getByText(/· 0:\d{2}/)).toBeVisible();
+    await expect(callDialogB.getByText(/· 0:\d{2}/)).toBeVisible();
+
+    await expect
+      .poll(async () =>
+        callDialogA.locator('video').evaluateAll((els) => els.filter((v) => (v as HTMLVideoElement).videoWidth > 0).length),
+      )
+      .toBe(2);
+    await expect
+      .poll(async () =>
+        callDialogB.locator('video').evaluateAll((els) => els.filter((v) => (v as HTMLVideoElement).videoWidth > 0).length),
+      )
+      .toBe(2);
 
     await pageA.getByRole('button', { name: 'Whiteboard and code pad' }).click();
     await expect(pageA.getByRole('button', { name: 'Save to chat' })).toBeVisible();
     await pageA.screenshot({ path: path.join(resultsDir, 'call-whiteboard.png') });
 
     await pageA.getByRole('button', { name: 'End call' }).click();
-    await expect(pageA.getByRole('dialog', { name: 'Active call' })).toBeHidden();
+    await expect(callDialogA).toBeHidden();
+    await expect(callDialogB).toBeHidden();
     await expect(pageA.locator('main').getByText(/Video call/i)).toBeVisible();
+
+    // Unanswered caller cancel shows "Canceled voice call" for caller and "Missed voice call" for callee.
+    await pageA.getByRole('button', { name: 'Voice call' }).click();
+    await expect(callDialogA).toBeVisible();
+    await expect(incoming).toBeVisible();
+    await pageA.getByRole('button', { name: 'End call' }).click();
+    await expect(callDialogA).toBeHidden();
+    await expect(incoming).toBeHidden();
+    await expect(pageA.locator('main').getByText('Canceled voice call', { exact: true })).toBeVisible();
+    await expect(pageB.locator('main').getByText('Missed voice call', { exact: true })).toBeVisible();
   });
 
   test('reusing the consumed friend invite link shows already used or expired UI', async ({

@@ -11,12 +11,18 @@ class RelayCallManager {
   private pcs = new Map<string, RTCPeerConnection>();
   private dataChannels = new Map<string, RTCDataChannel>();
   private iceQueue = new Map<string, RTCIceCandidateInit[]>();
+  private remoteTrackStreams = new Map<string, MediaStream>();
   private iceServers: IceServerDTO[] = [
     { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
   ];
   private cameraTrack: MediaStreamTrack | null = null;
   private screenStream: MediaStream | null = null;
   private attemptId = 0;
+  private joiningCallId: string | null = null;
+
+  isForCurrentCall(callId: string): boolean {
+    return useCallStore.getState().activeCall?.callId === callId || this.joiningCallId === callId;
+  }
 
   private async fetchIceServers(): Promise<void> {
     try {
@@ -143,21 +149,35 @@ class RelayCallManager {
     };
 
     pc.ontrack = (ev) => {
-      const stream = ev.streams[0];
-      if (stream) {
-        useCallStore.getState().setRemoteStream(peerId, stream);
+      const store = useCallStore.getState();
+      const existingStream = ev.streams[0];
+      if (existingStream) {
+        this.remoteTrackStreams.set(peerId, existingStream);
+        store.setRemoteStream(peerId, existingStream);
+        return;
       }
+      const stream = this.remoteTrackStreams.get(peerId) ?? new MediaStream();
+      if (!stream.getTracks().some((t) => t.id === ev.track.id)) {
+        stream.addTrack(ev.track);
+      }
+      const cloned = new MediaStream(stream.getTracks());
+      this.remoteTrackStreams.set(peerId, cloned);
+      store.setRemoteStream(peerId, cloned);
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
+    const syncConnectionStatus = () => {
+      const state = pc.connectionState;
+      const iceState = pc.iceConnectionState;
+      if (state === 'connected' || iceState === 'connected' || iceState === 'completed') {
         useCallStore.getState().setStatusText('Connected');
-      } else if (pc.connectionState === 'connecting') {
+      } else if (state === 'connecting' || iceState === 'checking') {
         useCallStore.getState().setStatusText('Connecting…');
-      } else if (pc.connectionState === 'failed') {
+      } else if (state === 'failed' || iceState === 'failed') {
         useCallStore.getState().setStatusText('Reconnecting…');
       }
     };
+    pc.onconnectionstatechange = syncConnectionStatus;
+    pc.oniceconnectionstatechange = syncConnectionStatus;
 
     pc.ondatachannel = (ev) => {
       this.wireDataChannel(peerId, ev.channel);
@@ -177,6 +197,9 @@ class RelayCallManager {
 
   private async initiateOffer(callId: string, peerId: string): Promise<void> {
     const pc = this.createPeerConnection(callId, peerId);
+    if (pc.localDescription || pc.signalingState !== 'stable') {
+      return;
+    }
     if (!this.dataChannels.has(peerId)) {
       const dc = pc.createDataChannel('relay-collab');
       this.wireDataChannel(peerId, dc);
@@ -196,6 +219,11 @@ class RelayCallManager {
       toast.info('You are already in a call');
       return;
     }
+    const socket = getSocket();
+    if (!socket.connected) {
+      toast.error('Reconnecting to server — please try again in a moment');
+      return;
+    }
 
     const myAttempt = ++this.attemptId;
     await this.fetchIceServers();
@@ -213,15 +241,24 @@ class RelayCallManager {
     store.setMediaState(initialMedia);
     store.setStatusText('Calling…');
 
-    const socket = getSocket();
     socket.timeout(10_000).emit('call:invite', { conversationId, kind }, (err, res) => {
       if (this.attemptId !== myAttempt) return;
       if (err || !res || !res.ok) {
         this.cleanup();
-        toast.error(res && !res.ok && res.error === 'CALL_FULL' ? 'Call is full (max 4)' : 'Could not start call');
+        const code = res && !res.ok ? res.error : '';
+        const msg =
+          code === 'CANNOT_CALL_BOT'
+            ? "You can't call a bot"
+            : code === 'CALL_FULL'
+              ? 'Call is full (max 4)'
+              : code === 'ROOM_EXPIRED'
+                ? 'This room has expired'
+                : 'Could not start call';
+        toast.error(msg);
         return;
       }
       store.setActiveCall(res.call);
+      store.setConversationActiveCall(res.call.conversationId, res.call);
       const myId = useAuth.getState().user?.id ?? '';
       const otherParticipants = res.call.participants.filter((p) => p.userId !== myId);
       if (otherParticipants.length > 0) {
@@ -233,6 +270,12 @@ class RelayCallManager {
             this.createPeerConnection(res.call.callId, p.userId);
           }
         }
+      } else if (res.call.ringingTargets?.some((t) => t.online)) {
+        store.setStatusText('Ringing…');
+      } else if ((res.call.ringingTargets?.length ?? 0) > 0) {
+        store.setStatusText('Offline — waiting for answer…');
+      } else {
+        store.setStatusText('Calling…');
       }
     });
   }
@@ -240,6 +283,7 @@ class RelayCallManager {
   async acceptCall(call: ActiveCallDTO): Promise<void> {
     const store = useCallStore.getState();
     store.setIncomingCall(null);
+    this.joiningCallId = call.callId;
 
     const myAttempt = ++this.attemptId;
     await this.fetchIceServers();
@@ -255,23 +299,34 @@ class RelayCallManager {
     if (!this.cameraTrack) initialMedia.videoEnabled = false;
     store.setLocalStream(localStream);
     store.setMediaState(initialMedia);
+    // Set activeCall before emitting call:accept so early SDP offers/ICE arriving before ack are never dropped.
+    store.setActiveCall(call);
     store.setStatusText('Connecting…');
 
     const socket = getSocket();
     socket.timeout(10_000).emit('call:accept', { callId: call.callId }, (err, res) => {
       if (this.attemptId !== myAttempt) return;
+      this.joiningCallId = null;
       if (err || !res || !res.ok) {
         this.cleanup();
-        toast.error(res && !res.ok && res.error === 'CALL_FULL' ? 'Call is full (max 4)' : 'Could not join call');
+        const code = res && !res.ok ? res.error : '';
+        toast.error(
+          code === 'CALL_FULL'
+            ? 'Call is full (max 4)'
+            : code === 'CALL_ENDED'
+              ? 'Call has already ended'
+              : 'Could not join call',
+        );
         return;
       }
       store.setActiveCall(res.call);
+      store.setConversationActiveCall(res.call.conversationId, res.call);
       store.setStatusText('Connecting…');
       // Deterministic offer rule avoids SDP glare across 2-4 mesh peers.
       const myId = useAuth.getState().user?.id ?? '';
       for (const peer of res.call.participants) {
         if (peer.userId === myId) continue;
-        if (myId < peer.userId) {
+        if (myId < peer.userId && !this.pcs.get(peer.userId)?.localDescription) {
           void this.initiateOffer(res.call.callId, peer.userId);
         } else {
           this.createPeerConnection(res.call.callId, peer.userId);
@@ -309,33 +364,42 @@ class RelayCallManager {
     this.dataChannels.get(userId)?.close();
     this.dataChannels.delete(userId);
     this.iceQueue.delete(userId);
+    this.remoteTrackStreams.delete(userId);
     useCallStore.getState().updateParticipantLeft(userId);
   }
 
   async onOffer(callId: string, fromUserId: string, sdp: RTCSessionDescriptionInit): Promise<void> {
-    const pc = this.createPeerConnection(callId, fromUserId);
-    const myId = useAuth.getState().user?.id ?? '';
-    const polite = myId > fromUserId;
-    if (pc.signalingState !== 'stable') {
-      if (!polite) return;
-      await pc.setLocalDescription({ type: 'rollback' }).catch(() => undefined);
+    try {
+      const pc = this.createPeerConnection(callId, fromUserId);
+      const myId = useAuth.getState().user?.id ?? '';
+      const polite = myId > fromUserId;
+      if (pc.signalingState !== 'stable') {
+        if (!polite) return;
+        await pc.setLocalDescription({ type: 'rollback' }).catch(() => undefined);
+      }
+      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+      await this.flushIceQueue(fromUserId, pc);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      getSocket().emit('call:answer', {
+        callId,
+        toUserId: fromUserId,
+        sdp: { type: answer.type, sdp: answer.sdp },
+      });
+    } catch {
+      // Ignore signaling errors if the call closed mid-negotiation.
     }
-    await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-    await this.flushIceQueue(fromUserId, pc);
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    getSocket().emit('call:answer', {
-      callId,
-      toUserId: fromUserId,
-      sdp: { type: answer.type, sdp: answer.sdp },
-    });
   }
 
   async onAnswer(fromUserId: string, sdp: RTCSessionDescriptionInit): Promise<void> {
-    const pc = this.pcs.get(fromUserId);
-    if (!pc) return;
-    await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-    await this.flushIceQueue(fromUserId, pc);
+    try {
+      const pc = this.pcs.get(fromUserId);
+      if (!pc) return;
+      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+      await this.flushIceQueue(fromUserId, pc);
+    } catch {
+      // Ignore signaling errors if the call closed mid-negotiation.
+    }
   }
 
   async onIce(fromUserId: string, candidate: RTCIceCandidateInit): Promise<void> {
@@ -478,6 +542,7 @@ class RelayCallManager {
 
   cleanup(): void {
     this.attemptId += 1;
+    this.joiningCallId = null;
     const store = useCallStore.getState();
     store.localStream?.getTracks().forEach((t) => t.stop());
     this.screenStream?.getTracks().forEach((t) => t.stop());
@@ -489,6 +554,7 @@ class RelayCallManager {
     for (const pc of this.pcs.values()) pc.close();
     this.pcs.clear();
     this.iceQueue.clear();
+    this.remoteTrackStreams.clear();
     store.resetCall();
   }
 }

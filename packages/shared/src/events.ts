@@ -70,7 +70,7 @@ export interface PollDTO {
 export interface CallInfoDTO {
   callId: string;
   kind: CallKind;
-  status: 'completed' | 'missed' | 'declined';
+  status: 'completed' | 'missed' | 'declined' | 'canceled';
   durationSec: number;
   participantIds: string[];
 }
@@ -151,6 +151,13 @@ export interface CallParticipantDTO {
   mediaState: CallMediaStateDTO;
 }
 
+export interface CallCalleeDTO {
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  online: boolean;
+}
+
 export interface ActiveCallDTO {
   callId: string;
   conversationId: string;
@@ -160,6 +167,9 @@ export interface ActiveCallDTO {
   startedAt: string;
   connectedAt: string | null;
   maxParticipants: number;
+  conversationType?: ConversationType;
+  conversationName?: string | null;
+  ringingTargets?: CallCalleeDTO[];
 }
 
 export interface IceServerDTO {
@@ -262,6 +272,6 @@ export interface ServerToClientEvents {
   'call:ended': (payload: {
     callId: string;
     conversationId: string;
-    reason: 'ended' | 'declined' | 'missed';
+    reason: 'ended' | 'declined' | 'missed' | 'canceled';
   }) => void;
 }

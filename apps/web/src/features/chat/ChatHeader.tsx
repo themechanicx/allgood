@@ -30,6 +30,7 @@ export function ChatHeader({
   const isGroup = conversation.type === 'group';
   const other = isGroup ? null : getOtherMember(conversation, meId);
   const title = getConversationTitle(conversation, meId);
+  const canCall = Boolean(onStartCall) && (isGroup || !other?.user.isBot);
 
   let subtitle: string;
   if (typingLabel) {
@@ -80,7 +81,7 @@ export function ChatHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        {activeCall && onStartCall ? (
+        {activeCall && canCall && onStartCall ? (
           <Button
             type="button"
             size="sm"
@@ -89,7 +90,7 @@ export function ChatHeader({
           >
             Join call ({activeCall.participants.length}/4)
           </Button>
-        ) : onStartCall ? (
+        ) : canCall && onStartCall ? (
           <>
             <Button
               variant="ghost"

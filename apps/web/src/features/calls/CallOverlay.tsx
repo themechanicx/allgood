@@ -8,6 +8,7 @@ import {
   Minimize2,
   MonitorUp,
   PenTool,
+  Phone,
   PhoneOff,
   Video,
   VideoOff,
@@ -16,43 +17,67 @@ import { ChatAvatar } from '@/features/chat/ChatAvatar';
 import { useAuth } from '@/stores/auth';
 import { cn } from '@/lib/utils';
 import { CallCollabPanel } from './CallCollabPanel';
+import { playOutgoingRingback } from './ringtone';
 import { useCallStore } from './useCallStore';
 import { callManager } from './webrtc';
+
+function RemoteAudio({ stream }: { stream: MediaStream }) {
+  const ref = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.srcObject = stream;
+    void el.play().catch(() => undefined);
+  }, [stream]);
+
+  return <audio ref={ref} autoPlay playsInline className="sr-only" />;
+}
 
 function VideoTile({
   name,
   seed,
   avatarUrl,
   stream,
-  muted,
   mirror,
   videoEnabled,
+  isGroup,
+  compact,
 }: {
   name: string;
   seed: string;
   avatarUrl?: string | null;
   stream: MediaStream | null;
-  muted?: boolean;
   mirror?: boolean;
   videoEnabled: boolean;
+  isGroup?: boolean;
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    if (ref.current) {
-      ref.current.srcObject = stream;
+    const el = ref.current;
+    if (!el) return;
+    el.srcObject = stream;
+    if (stream) {
+      void el.play().catch(() => undefined);
     }
   }, [stream]);
 
   const showVideo = Boolean(stream && videoEnabled && stream.getVideoTracks().length > 0);
 
   return (
-    <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#141f25]">
+    <div
+      className={cn(
+        'relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#141f25]',
+        compact && 'shadow-xl ring-1 ring-white/15',
+      )}
+    >
       <video
         ref={ref}
         autoPlay
         playsInline
-        muted={muted}
+        muted
         className={cn(
           'h-full w-full object-cover',
           mirror && 'scale-x-[-1]',
@@ -60,9 +85,15 @@ function VideoTile({
         )}
       />
       {!showVideo ? (
-        <ChatAvatar name={name} seed={seed} avatarUrl={avatarUrl} size="lg" />
+        <ChatAvatar
+          name={name}
+          seed={seed}
+          avatarUrl={avatarUrl}
+          isGroup={isGroup}
+          size={compact ? 'md' : 'lg'}
+        />
       ) : null}
-      <span className="absolute bottom-2 left-2 rounded-full bg-black/55 px-2.5 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
+      <span className="absolute bottom-2 left-2 max-w-[85%] truncate rounded-full bg-black/55 px-2.5 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
         {name}
       </span>
     </div>
@@ -83,6 +114,13 @@ export function CallOverlay() {
 
   const [elapsed, setElapsed] = useState(0);
 
+  const peers = activeCall ? activeCall.participants.filter((p) => p.userId !== me?.id) : [];
+  const ringingTargets = activeCall?.ringingTargets ?? [];
+  const isGroup = activeCall?.conversationType === 'group';
+  const primaryTarget = ringingTargets[0] ?? null;
+  const isRinging = Boolean(activeCall && !activeCall.connectedAt && peers.length === 0);
+  const anyTargetOnline = ringingTargets.length === 0 || ringingTargets.some((t) => t.online);
+
   useEffect(() => {
     if (!activeCall?.connectedAt) {
       setElapsed(0);
@@ -95,36 +133,70 @@ export function CallOverlay() {
     return () => clearInterval(timer);
   }, [activeCall?.connectedAt]);
 
+  useEffect(() => {
+    if (!isRinging || !anyTargetOnline) return;
+    return playOutgoingRingback();
+  }, [isRinging, anyTargetOnline, activeCall?.callId]);
+
   if (!activeCall) return null;
 
   const timerLabel = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
-  const peers = activeCall.participants.filter((p) => p.userId !== me?.id);
+  const callTitle = isGroup
+    ? activeCall.conversationName?.trim() || 'Group call'
+    : peers[0]?.name ||
+      primaryTarget?.name ||
+      activeCall.conversationName?.trim() ||
+      (activeCall.kind === 'video' ? 'Video call' : 'Voice call');
+  const statusLabel = activeCall.connectedAt
+    ? timerLabel
+    : statusText || (anyTargetOnline ? 'Ringing…' : 'Offline');
   const totalTiles = 1 + peers.length;
+  const showSelfPip =
+    isRinging &&
+    Boolean(
+      localStream &&
+        (mediaState.videoEnabled || mediaState.screenSharing) &&
+        localStream.getVideoTracks().length > 0,
+    );
+
+  const remoteAudioNodes = Object.entries(remoteStreams).map(([peerId, stream]) => (
+    <RemoteAudio key={peerId} stream={stream} />
+  ));
 
   if (minimized) {
     return (
-      <div className="fixed top-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-[#0f171c]/95 px-4 py-2 text-xs text-white shadow-xl backdrop-blur">
-        <span className="size-2 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
-        <span className="font-medium tabular-nums">
-          {activeCall.connectedAt ? timerLabel : statusText || 'Calling…'}
-        </span>
-        <button
-          type="button"
-          onClick={() => setMinimized(false)}
-          aria-label="Expand call"
-          className="rounded-full p-1 hover:bg-white/10"
-        >
-          <Maximize2 className="size-3.5" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={() => callManager.endCall()}
-          aria-label="End call"
-          className="rounded-full bg-red-600 p-1 hover:bg-red-500"
-        >
-          <PhoneOff className="size-3.5" aria-hidden="true" />
-        </button>
-      </div>
+      <>
+        {remoteAudioNodes}
+        <div className="fixed top-3 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-[#0f171c]/95 px-4 py-2 text-xs text-white shadow-xl backdrop-blur">
+          <span
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              activeCall.connectedAt || anyTargetOnline
+                ? 'animate-pulse bg-emerald-400'
+                : 'bg-amber-400',
+            )}
+            aria-hidden="true"
+          />
+          <span className="truncate font-medium">{callTitle}</span>
+          <span className="shrink-0 text-white/70 tabular-nums">{statusLabel}</span>
+          <button
+            type="button"
+            onClick={() => setMinimized(false)}
+            aria-label="Expand call"
+            className="rounded-full p-1 hover:bg-white/10"
+          >
+            <Maximize2 className="size-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => callManager.endCall()}
+            aria-label="End call"
+            className="rounded-full bg-red-600 p-1 hover:bg-red-500"
+          >
+            <PhoneOff className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </>
     );
   }
 
@@ -134,58 +206,122 @@ export function CallOverlay() {
       aria-label="Active call"
       className="fixed inset-0 z-50 flex flex-col bg-[#0b1114] text-white"
     >
+      {remoteAudioNodes}
+
       <div className="flex h-13 shrink-0 items-center justify-between border-b border-white/10 px-4">
-        <div className="flex items-center gap-2 text-sm">
-          <span className="size-2 rounded-full bg-emerald-400" aria-hidden="true" />
-          <span className="font-semibold">
-            {activeCall.kind === 'video' ? 'Video call' : 'Voice call'}
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <span
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              activeCall.connectedAt || anyTargetOnline ? 'bg-emerald-400' : 'bg-amber-400',
+            )}
+            aria-hidden="true"
+          />
+          <span className="truncate font-semibold">{callTitle}</span>
+          <span className="hidden shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/80 sm:inline">
+            {activeCall.kind === 'video' ? 'Video' : 'Voice'}
           </span>
-          <span className="text-xs text-white/65 tabular-nums">
-            · {activeCall.connectedAt ? timerLabel : statusText || 'Calling…'}
-          </span>
+          <span className="shrink-0 text-xs text-white/65 tabular-nums">· {statusLabel}</span>
         </div>
         <button
           type="button"
           onClick={() => setMinimized(true)}
           aria-label="Minimize call"
-          className="inline-flex size-9 items-center justify-center rounded-lg text-white/80 hover:bg-white/10"
+          className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-white/80 hover:bg-white/10"
         >
           <Minimize2 className="size-4" aria-hidden="true" />
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-        <div className="flex min-h-0 flex-1 items-center justify-center p-4">
-          <div
-            className={cn(
-              'grid w-full max-w-5xl gap-3',
-              totalTiles === 1
-                ? 'max-w-xl grid-cols-1'
-                : totalTiles === 2
-                  ? 'grid-cols-1 md:grid-cols-2'
-                  : 'grid-cols-2',
-            )}
-          >
-            <VideoTile
-              name={`${me?.name ?? 'You'} (You)`}
-              seed={me?.id ?? 'me'}
-              avatarUrl={me?.avatarUrl}
-              stream={localStream}
-              muted
-              mirror={!mediaState.screenSharing}
-              videoEnabled={mediaState.videoEnabled || mediaState.screenSharing}
-            />
-            {peers.map((peer) => (
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        <div className="relative flex min-h-0 flex-1 items-center justify-center p-4">
+          {isRinging ? (
+            <div className="flex w-full max-w-md flex-col items-center text-center">
+              <div className="relative mb-5 flex items-center justify-center">
+                {anyTargetOnline ? (
+                  <span
+                    className="absolute size-28 animate-ping rounded-full bg-emerald-400/20"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <div
+                  className={cn(
+                    'relative rounded-full p-1 ring-2',
+                    anyTargetOnline ? 'ring-emerald-400/70' : 'ring-white/20',
+                  )}
+                >
+                  <ChatAvatar
+                    name={callTitle}
+                    seed={isGroup ? activeCall.conversationId : (primaryTarget?.userId ?? activeCall.callId)}
+                    avatarUrl={isGroup ? null : primaryTarget?.avatarUrl}
+                    isGroup={isGroup}
+                    size="lg"
+                  />
+                </div>
+              </div>
+
+              <h2 className="text-xl font-semibold tracking-tight text-white">{callTitle}</h2>
+              <p className="mt-1.5 flex items-center gap-1.5 text-sm text-white/75">
+                {activeCall.kind === 'video' ? (
+                  <Video className="size-4 text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <Phone className="size-4 text-emerald-400" aria-hidden="true" />
+                )}
+                {anyTargetOnline
+                  ? `Calling ${callTitle}…`
+                  : `${callTitle} appears offline`}
+              </p>
+              {!anyTargetOnline ? (
+                <p className="mt-2 max-w-xs text-xs text-white/55">
+                  They&apos;ll see the incoming call once they open Relay.
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div
+              className={cn(
+                'grid w-full max-w-5xl gap-3',
+                totalTiles === 1
+                  ? 'max-w-xl grid-cols-1'
+                  : totalTiles === 2
+                    ? 'grid-cols-1 md:grid-cols-2'
+                    : 'grid-cols-2',
+              )}
+            >
+              {peers.map((peer) => (
+                <VideoTile
+                  key={peer.userId}
+                  name={peer.name}
+                  seed={peer.userId}
+                  avatarUrl={peer.avatarUrl}
+                  stream={remoteStreams[peer.userId] ?? null}
+                  videoEnabled={peer.mediaState.videoEnabled || peer.mediaState.screenSharing}
+                />
+              ))}
               <VideoTile
-                key={peer.userId}
-                name={peer.name}
-                seed={peer.userId}
-                avatarUrl={peer.avatarUrl}
-                stream={remoteStreams[peer.userId] ?? null}
-                videoEnabled={peer.mediaState.videoEnabled || peer.mediaState.screenSharing}
+                name="You"
+                seed={me?.id ?? 'me'}
+                avatarUrl={me?.avatarUrl}
+                stream={localStream}
+                mirror={!mediaState.screenSharing}
+                videoEnabled={mediaState.videoEnabled || mediaState.screenSharing}
               />
-            ))}
-          </div>
+            </div>
+          )}
+
+          {showSelfPip ? (
+            <div className="absolute right-4 bottom-4 w-32 sm:w-44">
+              <VideoTile
+                name="You"
+                seed={me?.id ?? 'me'}
+                avatarUrl={me?.avatarUrl}
+                stream={localStream}
+                mirror={!mediaState.screenSharing}
+                videoEnabled={mediaState.videoEnabled || mediaState.screenSharing}
+                compact
+              />
+            </div>
+          ) : null}
         </div>
 
         {collabOpen ? (

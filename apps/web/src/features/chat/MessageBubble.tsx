@@ -172,7 +172,21 @@ export function MessageBubble({
 
   if (message.type === 'call' && message.callInfo) {
     const isVideo = message.callInfo.kind === 'video';
-    const isMissed = message.callInfo.status !== 'completed';
+    const kindLabel = isVideo ? 'video call' : 'voice call';
+    const callStatus = message.callInfo.status;
+    const isMissed = callStatus !== 'completed';
+    const callLabel =
+      callStatus === 'completed'
+        ? message.text
+        : callStatus === 'declined'
+          ? `Declined ${kindLabel}`
+          : callStatus === 'canceled'
+            ? isOwn
+              ? `Canceled ${kindLabel}`
+              : `Missed ${kindLabel}`
+            : isOwn
+              ? `No answer · ${kindLabel}`
+              : `Missed ${kindLabel}`;
     return (
       <div className="my-2 flex justify-center px-4">
         <div className="flex items-center gap-2.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs shadow-2xs">
@@ -181,7 +195,7 @@ export function MessageBubble({
           ) : (
             <Phone className={cn('size-3.5', isMissed ? 'text-danger' : 'text-primary')} aria-hidden="true" />
           )}
-          <span className="font-medium text-foreground">{message.text}</span>
+          <span className="font-medium text-foreground">{callLabel}</span>
           {onCallBack ? (
             <button
               type="button"

@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import type {
   ActiveCallDTO,
+  CallCalleeDTO,
   CallKind,
   CallMediaStateDTO,
   CallParticipantDTO,
+  ConversationType,
 } from '@chat/shared';
 import type { StorageService } from '../../lib/storage.js';
-import type { RealtimeEmitter } from '../../realtime/types.js';
+import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { MessageService } from '../messages/message.service.js';
 import { User } from '../users/user.model.js';
@@ -17,10 +19,13 @@ const RING_TIMEOUT_MS = 45_000;
 interface InternalCall {
   callId: string;
   conversationId: string;
+  conversationType: ConversationType;
+  conversationName: string | null;
   kind: CallKind;
   initiatorId: string;
   participants: Map<string, CallParticipantDTO>;
   invitedIds: Set<string>;
+  ringingTargets: Map<string, CallCalleeDTO>;
   everConnected: boolean;
   startedAt: Date;
   connectedAt: Date | null;
@@ -31,12 +36,14 @@ interface InternalCall {
 export interface CallServiceDeps {
   emitter: RealtimeEmitter;
   messageService: MessageService;
+  presence?: PresenceService;
   storage?: StorageService;
   onCallInvite?: (call: ActiveCallDTO, recipientIds: string[]) => void | Promise<void>;
 }
 
 export interface CallService {
   getActiveForConversation(conversationId: string): ActiveCallDTO | null;
+  getPendingIncomingForUser(userId: string): ActiveCallDTO[];
   inviteOrJoin(
     actorId: string,
     conversationId: string,
@@ -73,12 +80,16 @@ function toDTO(call: InternalCall): ActiveCallDTO {
     startedAt: call.startedAt.toISOString(),
     connectedAt: call.connectedAt ? call.connectedAt.toISOString() : null,
     maxParticipants: MAX_CALL_PARTICIPANTS,
+    conversationType: call.conversationType,
+    conversationName: call.conversationName,
+    ringingTargets: Array.from(call.ringingTargets.values()),
   };
 }
 
 export function createCallService({
   emitter,
   messageService,
+  presence,
   storage,
   onCallInvite,
 }: CallServiceDeps): CallService {
@@ -139,7 +150,7 @@ export function createCallService({
 
   async function finalizeCall(
     call: InternalCall,
-    reason: 'ended' | 'declined' | 'missed',
+    reason: 'ended' | 'declined' | 'missed' | 'canceled',
     finalParticipantIds: string[],
   ): Promise<void> {
     if (call.finalized) return;
@@ -156,7 +167,13 @@ export function createCallService({
     const durationSec = call.connectedAt
       ? Math.max(0, Math.round((Date.now() - call.connectedAt.getTime()) / 1000))
       : 0;
-    const status = call.everConnected ? 'completed' : reason === 'declined' ? 'declined' : 'missed';
+    const status = call.everConnected
+      ? 'completed'
+      : reason === 'declined'
+        ? 'declined'
+        : reason === 'canceled'
+          ? 'canceled'
+          : 'missed';
 
     emitter.toConversation(call.conversationId, 'call:ended', {
       callId: call.callId,
@@ -170,7 +187,9 @@ export function createCallService({
         ? `${label} · ${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, '0')}`
         : status === 'declined'
           ? `Declined ${label.toLowerCase()}`
-          : `Missed ${label.toLowerCase()}`;
+          : status === 'canceled'
+            ? `Canceled ${label.toLowerCase()}`
+            : `Missed ${label.toLowerCase()}`;
 
     try {
       const { message, created } = await messageService.create({
@@ -202,6 +221,16 @@ export function createCallService({
     return call && !call.finalized ? toDTO(call) : null;
   }
 
+  function getPendingIncomingForUser(userId: string): ActiveCallDTO[] {
+    const pending: ActiveCallDTO[] = [];
+    for (const call of callsById.values()) {
+      if (!call.finalized && call.invitedIds.has(userId)) {
+        pending.push(toDTO(call));
+      }
+    }
+    return pending;
+  }
+
   async function inviteOrJoin(
     actorId: string,
     conversationId: string,
@@ -215,6 +244,8 @@ export function createCallService({
     }
 
     const conv = await Conversation.findById(conversationId, {
+      type: 1,
+      name: 1,
       members: 1,
       isEphemeralRoom: 1,
       expiresAt: 1,
@@ -227,8 +258,44 @@ export function createCallService({
     const memberIds = conv.members.map((m) => m.userId.toString());
     if (!memberIds.includes(actorId)) return { ok: false, error: 'FORBIDDEN' };
 
-    const otherIds = memberIds.filter((id) => id !== actorId);
-    const participant = await loadParticipant(actorId, kind);
+    const rawOtherIds = memberIds.filter((id) => id !== actorId);
+    const otherUsers =
+      rawOtherIds.length > 0
+        ? await User.find(
+            { _id: { $in: rawOtherIds } },
+            { name: 1, avatarKey: 1, isBot: 1 },
+          ).lean()
+        : [];
+    const humanUsers = otherUsers.filter((u) => !u.isBot);
+    if (conv.type === 'direct' && humanUsers.length === 0) {
+      return { ok: false, error: 'CANNOT_CALL_BOT' };
+    }
+
+    const otherIds = humanUsers.map((u) => u._id.toString());
+    const avatarKeys = humanUsers
+      .map((u) => u.avatarKey)
+      .filter((key): key is string => Boolean(key));
+
+    const [participant, onlineMap, avatarUrlMap] = await Promise.all([
+      loadParticipant(actorId, kind),
+      presence && otherIds.length > 0
+        ? presence.isOnline(otherIds)
+        : Promise.resolve({} as Record<string, boolean>),
+      storage && avatarKeys.length > 0
+        ? storage.getDownloadUrls(avatarKeys)
+        : Promise.resolve(new Map<string, string>()),
+    ]);
+
+    const ringingTargets = new Map<string, CallCalleeDTO>();
+    for (const user of humanUsers) {
+      const uid = user._id.toString();
+      ringingTargets.set(uid, {
+        userId: uid,
+        name: user.name ?? 'User',
+        avatarUrl: user.avatarKey ? (avatarUrlMap.get(user.avatarKey) ?? null) : null,
+        online: Boolean(onlineMap[uid]),
+      });
+    }
 
     // Re-check synchronously after awaits so concurrent invites cannot orphan a call.
     const racedId = callIdByConv.get(conversationId);
@@ -242,10 +309,13 @@ export function createCallService({
     const call: InternalCall = {
       callId,
       conversationId,
+      conversationType: conv.type,
+      conversationName: conv.type === 'group' ? (conv.name ?? null) : (humanUsers[0]?.name ?? null),
       kind,
       initiatorId: actorId,
       participants: new Map([[actorId, participant]]),
       invitedIds: new Set(otherIds),
+      ringingTargets,
       everConnected: false,
       startedAt: new Date(),
       connectedAt: null,
@@ -317,6 +387,7 @@ export function createCallService({
 
     call.participants.set(actorId, participant);
     call.invitedIds.delete(actorId);
+    call.ringingTargets.delete(actorId);
     trackUser(actorId, call.callId);
 
     if (call.participants.size >= 2 && !call.everConnected) {
@@ -346,6 +417,7 @@ export function createCallService({
     if (!call.invitedIds.has(actorId)) return;
 
     call.invitedIds.delete(actorId);
+    call.ringingTargets.delete(actorId);
     if (!call.everConnected && call.invitedIds.size === 0) {
       await finalizeCall(call, 'declined', [call.initiatorId, actorId]);
     }
@@ -369,7 +441,12 @@ export function createCallService({
     }
 
     if (call.participants.size === 0 || (call.everConnected && call.participants.size <= 1)) {
-      await finalizeCall(call, call.everConnected ? 'ended' : 'missed', allIds);
+      const reason = call.everConnected
+        ? 'ended'
+        : actorId === call.initiatorId
+          ? 'canceled'
+          : 'missed';
+      await finalizeCall(call, reason, allIds);
     }
   }
 
@@ -427,6 +504,7 @@ export function createCallService({
 
   return {
     getActiveForConversation,
+    getPendingIncomingForUser,
     inviteOrJoin,
     acceptOrJoin,
     reject,

@@ -29,6 +29,17 @@ export function createCallRouter({
   );
 
   router.get(
+    '/incoming',
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const calls = callService.getPendingIncomingForUser(req.userId);
+      res.status(200).json({ calls });
+    }),
+  );
+
+  router.get(
     '/active/:conversationId',
     asyncHandler(async (req, res) => {
       if (!req.userId) {

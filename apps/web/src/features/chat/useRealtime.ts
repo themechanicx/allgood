@@ -139,6 +139,21 @@ export function useRealtime(): void {
       }
     };
 
+    const syncPendingIncomingCalls = () => {
+      void apiFetch<{ calls: ActiveCallDTO[] }>('/api/calls/incoming')
+        .then((res) => {
+          if (disposed || !Array.isArray(res.calls) || res.calls.length === 0) return;
+          const store = useCallStore.getState();
+          for (const call of res.calls) {
+            store.setConversationActiveCall(call.conversationId, call);
+          }
+          if (!store.activeCall && !store.incomingCall && res.calls[0]) {
+            store.setIncomingCall(res.calls[0]);
+          }
+        })
+        .catch(() => undefined);
+    };
+
     const onConnect = () => {
       if (!hasConnectedOnceRef.current) {
         hasConnectedOnceRef.current = true;
@@ -146,6 +161,7 @@ export function useRealtime(): void {
         if (openId) {
           flushActiveReceipts(openId);
         }
+        syncPendingIncomingCalls();
         return;
       }
       void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
@@ -158,6 +174,7 @@ export function useRealtime(): void {
       if (openId) {
         void catchUpActiveConversation(openId);
       }
+      syncPendingIncomingCalls();
     };
 
     const onDisconnect = () => {
@@ -327,8 +344,10 @@ export function useRealtime(): void {
     };
 
     const onCallIncoming = (call: ActiveCallDTO) => {
-      if (useCallStore.getState().activeCall) return;
-      useCallStore.getState().setIncomingCall(call);
+      const store = useCallStore.getState();
+      store.setConversationActiveCall(call.conversationId, call);
+      if (store.activeCall) return;
+      store.setIncomingCall(call);
     };
 
     const onCallParticipantJoined = (payload: {
@@ -337,8 +356,19 @@ export function useRealtime(): void {
       participant: CallParticipantDTO;
       participants: CallParticipantDTO[];
     }) => {
-      useCallStore.getState().updateParticipantJoined(payload.participant, payload.participants);
-      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+      const store = useCallStore.getState();
+      store.updateParticipantJoined(payload.participant, payload.participants);
+      const existing = store.activeCallsByConv[payload.conversationId];
+      if (existing && existing.callId === payload.callId) {
+        const joinedIds = new Set(payload.participants.map((p) => p.userId));
+        store.setConversationActiveCall(payload.conversationId, {
+          ...existing,
+          participants: payload.participants,
+          connectedAt: existing.connectedAt ?? new Date().toISOString(),
+          ringingTargets: existing.ringingTargets?.filter((t) => !joinedIds.has(t.userId)),
+        });
+      }
+      if (callManager.isForCurrentCall(payload.callId)) {
         void callManager.onParticipantJoined(payload.callId, payload.participant.userId);
       }
     };
@@ -348,19 +378,19 @@ export function useRealtime(): void {
       conversationId: string;
       userId: string;
     }) => {
-      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+      if (callManager.isForCurrentCall(payload.callId)) {
         callManager.onParticipantLeft(payload.userId);
       }
     };
 
     const onCallOffer = (payload: { callId: string; fromUserId: string; sdp: CallSdpInput['sdp'] }) => {
-      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+      if (callManager.isForCurrentCall(payload.callId)) {
         void callManager.onOffer(payload.callId, payload.fromUserId, payload.sdp as RTCSessionDescriptionInit);
       }
     };
 
     const onCallAnswer = (payload: { callId: string; fromUserId: string; sdp: CallSdpInput['sdp'] }) => {
-      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+      if (callManager.isForCurrentCall(payload.callId)) {
         void callManager.onAnswer(payload.fromUserId, payload.sdp as RTCSessionDescriptionInit);
       }
     };
@@ -370,7 +400,7 @@ export function useRealtime(): void {
       fromUserId: string;
       candidate: CallIceInput['candidate'];
     }) => {
-      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+      if (callManager.isForCurrentCall(payload.callId)) {
         void callManager.onIce(payload.fromUserId, payload.candidate as RTCIceCandidateInit);
       }
     };
@@ -389,7 +419,7 @@ export function useRealtime(): void {
       kind: CallCollabInput['kind'];
       payload: unknown;
     }) => {
-      if (useCallStore.getState().activeCall?.callId === payload.callId) {
+      if (callManager.isForCurrentCall(payload.callId)) {
         callManager.onRemoteCollab(payload.kind, payload.payload);
       }
     };
@@ -398,8 +428,15 @@ export function useRealtime(): void {
       toast.error('Call is full (max 4 participants)');
     };
 
-    const onCallEnded = (payload: { callId: string; reason: 'ended' | 'declined' | 'missed' }) => {
+    const onCallEnded = (payload: {
+      callId: string;
+      conversationId: string;
+      reason: 'ended' | 'declined' | 'missed' | 'canceled';
+    }) => {
       const store = useCallStore.getState();
+      if (store.activeCallsByConv[payload.conversationId]?.callId === payload.callId) {
+        store.setConversationActiveCall(payload.conversationId, null);
+      }
       if (store.incomingCall?.callId === payload.callId) {
         store.setIncomingCall(null);
       }

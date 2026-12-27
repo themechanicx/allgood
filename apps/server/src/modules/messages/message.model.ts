@@ -40,7 +40,7 @@ export interface IMessagePoll {
 export interface IMessageCallInfo {
   callId: string;
   kind: CallKind;
-  status: 'completed' | 'missed' | 'declined';
+  status: 'completed' | 'missed' | 'declined' | 'canceled';
   durationSec: number;
   participantIds: Types.ObjectId[];
 }
@@ -182,7 +182,7 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
         {
           callId: { type: String, required: true },
           kind: { type: String, enum: ['audio', 'video'], required: true },
-          status: { type: String, enum: ['completed', 'missed', 'declined'], required: true },
+          status: { type: String, enum: ['completed', 'missed', 'declined', 'canceled'], required: true },
           durationSec: { type: Number, required: true, default: 0 },
           participantIds: { type: [Schema.Types.ObjectId], default: [] },
         },

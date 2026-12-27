@@ -17,6 +17,7 @@ export interface NotePayload {
 interface CallStoreState {
   incomingCall: ActiveCallDTO | null;
   activeCall: ActiveCallDTO | null;
+  activeCallsByConv: Record<string, ActiveCallDTO>;
   localStream: MediaStream | null;
   remoteStreams: Record<string, MediaStream>;
   mediaState: CallMediaStateDTO;
@@ -28,6 +29,7 @@ interface CallStoreState {
 
   setIncomingCall: (call: ActiveCallDTO | null) => void;
   setActiveCall: (call: ActiveCallDTO | null) => void;
+  setConversationActiveCall: (conversationId: string, call: ActiveCallDTO | null) => void;
   updateParticipantJoined: (participant: CallParticipantDTO, participants: CallParticipantDTO[]) => void;
   updateParticipantLeft: (userId: string) => void;
   updateParticipantMedia: (userId: string, state: CallMediaStateDTO) => void;
@@ -53,6 +55,7 @@ const DEFAULT_MEDIA: CallMediaStateDTO = {
 export const useCallStore = create<CallStoreState>((set) => ({
   incomingCall: null,
   activeCall: null,
+  activeCallsByConv: {},
   localStream: null,
   remoteStreams: {},
   mediaState: { ...DEFAULT_MEDIA },
@@ -64,21 +67,52 @@ export const useCallStore = create<CallStoreState>((set) => ({
 
   setIncomingCall: (incomingCall) => set({ incomingCall }),
   setActiveCall: (activeCall) => set({ activeCall }),
+  setConversationActiveCall: (conversationId, call) =>
+    set((s) => {
+      const next = { ...s.activeCallsByConv };
+      if (call) {
+        next[conversationId] = call;
+      } else {
+        delete next[conversationId];
+      }
+      return { activeCallsByConv: next };
+    }),
   updateParticipantJoined: (participant, participants) =>
-    set((s) =>
-      s.activeCall
+    set((s) => {
+      const joinedIds = new Set(participants.map((p) => p.userId));
+      const convId = s.activeCall?.conversationId;
+      const existingConvCall = convId ? s.activeCallsByConv[convId] : undefined;
+      const nextByConv =
+        convId && existingConvCall
+          ? {
+              ...s.activeCallsByConv,
+              [convId]: {
+                ...existingConvCall,
+                participants,
+                connectedAt: existingConvCall.connectedAt ?? new Date().toISOString(),
+                ringingTargets: existingConvCall.ringingTargets?.filter(
+                  (t) => !joinedIds.has(t.userId),
+                ),
+              },
+            }
+          : s.activeCallsByConv;
+      return s.activeCall
         ? {
+            activeCallsByConv: nextByConv,
             activeCall: {
               ...s.activeCall,
               participants,
               connectedAt: s.activeCall.connectedAt ?? new Date().toISOString(),
+              ringingTargets: s.activeCall.ringingTargets?.filter(
+                (t) => !joinedIds.has(t.userId),
+              ),
             },
             statusText: participants.length > 1 ? 'Connected' : s.statusText,
           }
         : s.incomingCall && s.incomingCall.participants.some((p) => p.userId === participant.userId)
           ? s
-          : s,
-    ),
+          : s;
+    }),
   updateParticipantLeft: (userId) =>
     set((s) => {
       const nextStreams = { ...s.remoteStreams };

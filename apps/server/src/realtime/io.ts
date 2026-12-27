@@ -35,6 +35,7 @@ export interface CreateIODeps {
   webOrigin: string;
   logger?: Logger;
   registerHandlers?: (socket: AppSocket, ctx: SocketHandlerContext) => void;
+  onUserConnected?: (userId: string) => void | Promise<void>;
   onUserOffline?: (userId: string) => void | Promise<void>;
 }
 
@@ -166,6 +167,12 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
     void (async () => {
       try {
         await userRoomJoin;
+
+        if (!disconnected && socket.connected && deps.onUserConnected) {
+          await Promise.resolve(deps.onUserConnected(userId)).catch((err: unknown) => {
+            deps.logger?.error({ err, userId }, 'onUserConnected hook failed');
+          });
+        }
 
         const convs = await Conversation.find({
           'members.userId': userId,
