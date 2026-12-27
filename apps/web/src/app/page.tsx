@@ -46,7 +46,7 @@ export default function HomePage() {
               Sign in
             </Link>
             <a
-              href="https://github.com"
+              href="https://github.com/themechanicx/relay"
               target="_blank"
               rel="noopener noreferrer"
               aria-label="GitHub"
