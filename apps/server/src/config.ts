@@ -13,6 +13,18 @@ function parseBooleanEnv(defaultValue: boolean) {
   }, z.boolean());
 }
 
+function parseTrustProxyEnv(defaultValue: number) {
+  return z.preprocess((val) => {
+    if (val === undefined || val === '') return defaultValue;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!/^\d+$/.test(trimmed)) return val;
+      return Number.parseInt(trimmed, 10);
+    }
+    return val;
+  }, z.number().int().nonnegative('TRUST_PROXY must be a non-negative integer hop count'));
+}
+
 const optionalNonEmptyString = z.preprocess(
   (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
   z.string().trim().min(1).optional(),
@@ -36,6 +48,7 @@ const configSchema = z
       .trim()
       .url('WEB_ORIGIN must be a valid URL'),
     DEMO_BOT_ENABLED: parseBooleanEnv(true),
+    TRUST_PROXY: parseTrustProxyEnv(0),
   })
   .superRefine((val, ctx) => {
     if (val.USE_IN_MEMORY_DB && val.NODE_ENV === 'production') {

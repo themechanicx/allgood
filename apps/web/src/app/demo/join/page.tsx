@@ -7,9 +7,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, Link2Off, Loader2 } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/button';
-import { useTypingStore } from '@/features/chat/useTypingStore';
 import { ApiError } from '@/lib/api';
-import { disconnectSocket } from '@/lib/socket';
+import { resetClientSessionState } from '@/lib/resetSession';
 import {
   getDemoErrorMessage,
   joinDemo,
@@ -23,15 +22,31 @@ type JoinState =
   | { kind: 'expired' }
   | { kind: 'error'; message: string };
 
+const MAX_CACHED_JOIN_REQUESTS = 50;
 // Deduplicate single-use token consumption across React StrictMode remounts.
 const joinRequests = new Map<string, Promise<JoinDemoResponse>>();
+
+function isExpiredDemoError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 410 || err.code === 'DEMO_LINK_EXPIRED');
+}
 
 function getOrStartJoin(token: string, isSameBrowserTab: boolean): Promise<JoinDemoResponse> {
   const existing = joinRequests.get(token);
   if (existing) {
     return existing;
   }
-  const promise = joinDemo(token, isSameBrowserTab);
+  if (joinRequests.size >= MAX_CACHED_JOIN_REQUESTS) {
+    const oldestKey = joinRequests.keys().next().value;
+    if (oldestKey !== undefined) {
+      joinRequests.delete(oldestKey);
+    }
+  }
+  const promise = joinDemo(token, isSameBrowserTab).catch((err: unknown) => {
+    if (!isExpiredDemoError(err)) {
+      joinRequests.delete(token);
+    }
+    throw err;
+  });
   joinRequests.set(token, promise);
   return promise;
 }
@@ -80,15 +95,13 @@ function JoinDemoContent() {
     void getOrStartJoin(token, isSameBrowserTab)
       .then(() => {
         if (active) {
-          disconnectSocket();
-          useTypingStore.getState().clearAll();
-          queryClient.clear();
+          resetClientSessionState(queryClient);
           router.replace('/chat');
         }
       })
       .catch((err: unknown) => {
         if (!active) return;
-        if (err instanceof ApiError && (err.status === 410 || err.code === 'DEMO_LINK_EXPIRED')) {
+        if (isExpiredDemoError(err)) {
           setJoinState({ kind: 'expired' });
         } else {
           setJoinState({ kind: 'error', message: getDemoErrorMessage(err) });
@@ -107,9 +120,7 @@ function JoinDemoContent() {
 
     try {
       await startFreshDemo();
-      disconnectSocket();
-      useTypingStore.getState().clearAll();
-      queryClient.clear();
+      resetClientSessionState(queryClient);
       router.replace('/chat');
     } catch (err) {
       setFreshError(getDemoErrorMessage(err));
@@ -139,8 +150,18 @@ function JoinDemoContent() {
       <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
         <div className="mb-5 flex items-center justify-between">
           <BrandMark size="sm" />
-          <span className="inline-flex size-9 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <Link2Off className="size-4" aria-hidden="true" />
+          <span
+            className={
+              joinState.kind === 'error'
+                ? 'inline-flex size-9 items-center justify-center rounded-full bg-danger-bg text-danger'
+                : 'inline-flex size-9 items-center justify-center rounded-full bg-muted text-muted-foreground'
+            }
+          >
+            {joinState.kind === 'error' ? (
+              <AlertCircle className="size-4" aria-hidden="true" />
+            ) : (
+              <Link2Off className="size-4" aria-hidden="true" />
+            )}
           </span>
         </div>
 

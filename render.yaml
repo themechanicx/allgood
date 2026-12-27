@@ -20,8 +20,9 @@ services:
         value: 'false'
       - key: DEMO_BOT_ENABLED
         value: 'true'
-      - key: PORT
-        value: '4000'
+      # Express `trust proxy` hop count — verify live once deployed (1 for direct Render, 2 behind Vercel rewrite).
+      - key: TRUST_PROXY
+        value: '1'
       # Secrets & deployment-specific URLs — set in Render Dashboard (never commit values).
       - key: MONGO_URL
         sync: false

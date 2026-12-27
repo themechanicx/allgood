@@ -136,6 +136,11 @@ export function useRealtime(): void {
       }
       void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
       const openId = activeConvIdRef.current;
+      void queryClient.invalidateQueries({
+        queryKey: ['messages'],
+        refetchType: 'none',
+        predicate: (query) => query.queryKey[1] !== openId,
+      });
       if (openId) {
         void catchUpActiveConversation(openId);
       }

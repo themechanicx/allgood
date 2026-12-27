@@ -64,9 +64,10 @@ export default function HomePage() {
           <h1 className="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">
             Real-time messaging, built for clarity.
           </h1>
-          <p className="mt-4 max-w-xl text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
+          <p className="mt-4 max-w-xl text-balance text-base leading-relaxed text-muted-foreground sm:text-lg">
             Fast 1-to-1 and group chat with live presence, typing indicators, and read receipts —
-            try it instantly in two tabs, no sign-up required.
+            try it instantly in two tabs,{' '}
+            <span className="whitespace-nowrap">no sign&#8209;up required.</span>
           </p>
 
           <HeroDemoActions />

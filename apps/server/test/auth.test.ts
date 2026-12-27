@@ -309,6 +309,61 @@ describe('auth routes', () => {
     });
   });
 
+  it('separates rate-limit buckets by X-Forwarded-For when trustProxy=1 and ignores it when trustProxy=0', async () => {
+    const { redis } = makeApp();
+
+    const trustedApp = createApp({
+      redis,
+      jwtAccessSecret: TEST_JWT_ACCESS_SECRET,
+      jwtRefreshSecret: TEST_JWT_REFRESH_SECRET,
+      isProd: false,
+      trustProxy: 1,
+    });
+
+    for (let i = 0; i < 10; i++) {
+      const res = await request(trustedApp)
+        .post('/api/auth/login')
+        .set('X-Forwarded-For', '203.0.113.10')
+        .send({ email: 'xff@example.com', password: 'wrong-password' });
+      expect(res.status).toBe(401);
+    }
+
+    const blocked = await request(trustedApp)
+      .post('/api/auth/login')
+      .set('X-Forwarded-For', '203.0.113.10')
+      .send({ email: 'xff@example.com', password: 'wrong-password' });
+    expect(blocked.status).toBe(429);
+
+    const separateClient = await request(trustedApp)
+      .post('/api/auth/login')
+      .set('X-Forwarded-For', '203.0.113.20')
+      .send({ email: 'xff@example.com', password: 'wrong-password' });
+    expect(separateClient.status).toBe(401);
+
+    const { redis: untrustedRedis } = makeApp();
+    const untrustedApp = createApp({
+      redis: untrustedRedis,
+      jwtAccessSecret: TEST_JWT_ACCESS_SECRET,
+      jwtRefreshSecret: TEST_JWT_REFRESH_SECRET,
+      isProd: false,
+      trustProxy: 0,
+    });
+
+    for (let i = 0; i < 10; i++) {
+      const res = await request(untrustedApp)
+        .post('/api/auth/login')
+        .set('X-Forwarded-For', `198.51.100.${i + 1}`)
+        .send({ email: 'spoof@example.com', password: 'wrong-password' });
+      expect(res.status).toBe(401);
+    }
+
+    const spoofBlocked = await request(untrustedApp)
+      .post('/api/auth/login')
+      .set('X-Forwarded-For', '198.51.100.250')
+      .send({ email: 'spoof@example.com', password: 'wrong-password' });
+    expect(spoofBlocked.status).toBe(429);
+  });
+
   it('redacts authorization, cookie, and set-cookie headers in logs even with a raw custom pino logger', async () => {
     const { redis } = makeApp();
     const rawLogLines: string[] = [];

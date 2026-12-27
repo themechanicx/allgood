@@ -151,6 +151,7 @@ describe('startup listen and cleanup', () => {
           JWT_REFRESH_SECRET: 'refresh-secret-at-least-16',
           WEB_ORIGIN: 'http://localhost:3000',
           DEMO_BOT_ENABLED: true,
+          TRUST_PROXY: 0,
         },
         createInMemoryResources: async () => ({
           mongoUrl: 'mongodb://127.0.0.1:27017/test',
@@ -252,6 +253,7 @@ describe('loadConfig', () => {
     expect(cfg.PORT).toBe(4000);
     expect(cfg.USE_IN_MEMORY_DB).toBe(true);
     expect(cfg.DEMO_BOT_ENABLED).toBe(true);
+    expect(cfg.TRUST_PROXY).toBe(0);
   });
 
   it('parses full production config cleanly', () => {
@@ -263,11 +265,33 @@ describe('loadConfig', () => {
       MONGO_URL: 'mongodb://mongo:27017/relay',
       REDIS_URL: 'redis://redis:6379',
       DEMO_BOT_ENABLED: 'false',
+      TRUST_PROXY: '2',
     });
 
     expect(cfg.NODE_ENV).toBe('production');
     expect(cfg.PORT).toBe(8080);
     expect(cfg.USE_IN_MEMORY_DB).toBe(false);
     expect(cfg.DEMO_BOT_ENABLED).toBe(false);
+    expect(cfg.TRUST_PROXY).toBe(2);
+  });
+
+  it('rejects blind true, negative, or non-integer TRUST_PROXY values', () => {
+    for (const invalid of ['true', 'false', '-1', '1.5', 'abc']) {
+      expect(() =>
+        loadConfig({
+          ...baseEnv,
+          USE_IN_MEMORY_DB: 'true',
+          TRUST_PROXY: invalid,
+        }),
+      ).toThrow(/TRUST_PROXY/i);
+    }
+
+    expect(
+      loadConfig({
+        ...baseEnv,
+        USE_IN_MEMORY_DB: 'true',
+        TRUST_PROXY: '1',
+      }).TRUST_PROXY,
+    ).toBe(1);
   });
 });

@@ -3,9 +3,11 @@
 import { useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { registerSchema, type PublicUser } from '@chat/shared';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { ApiError, apiFetch } from '@/lib/api';
+import { resetClientSessionState } from '@/lib/resetSession';
 import { useAuth } from '@/stores/auth';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/button';
@@ -32,6 +34,7 @@ function validateField(field: keyof FieldErrors, value: string): string | undefi
 
 export default function SignupPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const setSession = useAuth((s) => s.setSession);
 
   const nameRef = useRef<HTMLInputElement>(null);
@@ -103,6 +106,7 @@ export default function SignupPage() {
         method: 'POST',
         body: JSON.stringify(parsed.data),
       });
+      resetClientSessionState(queryClient);
       setSession({ user: result.user, accessToken: result.accessToken });
       router.replace('/chat');
     } catch (err) {

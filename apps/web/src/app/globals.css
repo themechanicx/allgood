@@ -29,6 +29,7 @@
   --bubble-in-border: #d6dedb;
 
   --tick-read: #a5f3fc;
+  --tick-read-on-surface: #0369a1;
   --danger: #b42318;
   --danger-bg: #fef3f2;
   --danger-border: #f5c2be;
@@ -103,6 +104,7 @@ html.dark {
   --bubble-in-border: #2c3d46;
 
   --tick-read: #7dd3fc;
+  --tick-read-on-surface: #38bdf8;
   --danger: #fda29b;
   --danger-bg: #2b1414;
   --danger-border: #7a271a;
@@ -136,6 +138,7 @@ html.dark {
   --color-bubble-in-foreground: var(--bubble-in-fg);
   --color-bubble-in-border: var(--bubble-in-border);
   --color-tick-read: var(--tick-read);
+  --color-tick-read-on-surface: var(--tick-read-on-surface);
   --color-danger: var(--danger);
   --color-danger-bg: var(--danger-bg);
   --color-danger-border: var(--danger-border);

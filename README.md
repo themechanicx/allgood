@@ -81,9 +81,9 @@ flowchart LR
 - **Rotating refresh tokens with reuse detection:**
   Refresh tokens are stored hashed in MongoDB with TTL expiry and rotated on every refresh. Presenting an already-rotated token signals possible theft and revokes the user's active refresh tokens.
 - **Atomic single-use demo invite links & 24h cleanup:**
-  Demo friend join tokens are consumed via an atomic Redis Lua script (`GET` + `DEL`) so concurrent requests can never redeem the same link twice (returning HTTP 410 `"already used or expired"` on reuse). Demo records carry `expiresAt` with a MongoDB TTL index plus an hourly backup cleanup job.
+  Demo friend join tokens are consumed via an atomic Redis Lua script (`GET` + `DEL`) so concurrent requests can never redeem the same link twice (returning HTTP 410 `"already used or expired"` on reuse). Demo records carry `expiresAt`: an hourly `runCleanup(now)` job is the primary 24-hour cleanup (deleting conversations, messages, refresh tokens, and users), while a MongoDB TTL index (`expireAfterSeconds: 86400`, a +24h buffer) acts as a backup safety net.
 - **Multi-tab presence counting:**
-  Redis tracks per-user socket connection counts alongside the online user set. Closing one tab decrements the count without falsely marking the user offline; `lastSeen` is written to MongoDB only when the final socket disconnects.
+  Redis tracks per-user socket connection counts in a single `presence:counts` hash (`HINCRBY`, `HDEL` at zero via Lua, and `HMGET` — no separate online user set). Closing one tab decrements the count without falsely marking the user offline; `lastSeen` is written to MongoDB only when the final socket disconnects.
 
 ---
 

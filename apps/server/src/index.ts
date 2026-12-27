@@ -1,8 +1,8 @@
 import 'dotenv/config';
-import pino from 'pino';
 import { startServer } from './bootstrap.js';
+import { createLogger } from './lib/logger.js';
 
-const logger = pino({ level: 'info' });
+const logger = createLogger({ level: 'info' });
 
 startServer({ logger }).catch((err) => {
   logger.fatal({ err }, 'Failed to start server');

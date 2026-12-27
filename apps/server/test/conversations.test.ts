@@ -615,6 +615,37 @@ describe('conversations, groups, and user search routes', () => {
     expect(capped.body).toHaveLength(20);
   });
 
+  it('blocks demo users from searching real users and skips presence lookup when empty', async () => {
+    const presence = makePresenceMock();
+    const isOnlineSpy = vi.spyOn(presence, 'isOnline');
+    const { app } = makeApp({ presence });
+
+    await registerUser(app, 'alice.real@example.com', 'Alice Real');
+    const demoCaller = await createSpecialUser(app, {
+      email: 'caller@demo.local',
+      name: 'You (demo)',
+      isDemo: true,
+      demoPairId: 'pair-search-block',
+    });
+
+    const demoRes = await request(app)
+      .get('/api/users/search?q=a')
+      .set('Authorization', `Bearer ${demoCaller.token}`);
+    expect(demoRes.status).toBe(200);
+    expect(demoRes.body).toEqual([]);
+    expect(isOnlineSpy).not.toHaveBeenCalled();
+
+    // Real user with no matching users also skips presence lookup and handles >100 char queries safely
+    const realCaller = await registerUser(app, 'searcher@example.com', 'Searcher');
+    const longQuery = 'a'.repeat(150);
+    const longRes = await request(app)
+      .get(`/api/users/search?q=${longQuery}`)
+      .set('Authorization', `Bearer ${realCaller.token}`);
+    expect(longRes.status).toBe(200);
+    expect(longRes.body).toEqual([]);
+    expect(isOnlineSpy).not.toHaveBeenCalled();
+  });
+
   it('demo user cannot open chat outside pair (403 on direct, group create, addMembers; real <-> demo 403; bot 403)', async () => {
     const { app } = makeApp();
 

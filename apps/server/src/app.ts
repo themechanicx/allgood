@@ -39,12 +39,18 @@ export interface AppDeps {
   jwtAccessSecret: string;
   jwtRefreshSecret: string;
   isProd?: boolean;
+  trustProxy?: number;
 }
 
 export function createApp(deps: AppDeps): express.Express {
   const app = express();
   const webOrigin = deps.webOrigin ?? 'http://localhost:3000';
   const isProd = deps.isProd ?? process.env.NODE_ENV === 'production';
+  const trustProxy = deps.trustProxy ?? 0;
+  if (!Number.isInteger(trustProxy) || trustProxy < 0) {
+    throw new Error('trustProxy must be a non-negative integer hop count');
+  }
+  app.set('trust proxy', trustProxy === 0 ? false : trustProxy);
   const emitter = deps.emitter ?? createNoopEmitter();
   const presence = deps.presence ?? createNoopPresence();
 

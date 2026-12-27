@@ -90,7 +90,7 @@ export function NewGroupDialog({ open, onOpenChange }: NewGroupDialogProps) {
 
         {isDemo ? (
           <p className="rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-            Demo accounts only see their Demo Friend and cannot search real users.
+            Demo accounts cannot search real users. Your Demo Friend is already in your chat list.
           </p>
         ) : null}
 

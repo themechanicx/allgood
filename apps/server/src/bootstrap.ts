@@ -186,6 +186,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       jwtAccessSecret: config.JWT_ACCESS_SECRET,
       jwtRefreshSecret: config.JWT_REFRESH_SECRET,
       isProd,
+      trustProxy: config.TRUST_PROXY,
     });
 
     httpServer = http.createServer(app);

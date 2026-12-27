@@ -64,13 +64,13 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
    | `JWT_REFRESH_SECRET` | Second (different) random hex string from Step 3 |
    | `WEB_ORIGIN` | Temporary placeholder `http://localhost:3000` (updated in Step 6) |
 
-   `NODE_ENV=production`, `USE_IN_MEMORY_DB=false`, `DEMO_BOT_ENABLED=true`, and `PORT=4000` are already set by `render.yaml` (Render overrides `PORT` dynamically at runtime).
+   `NODE_ENV=production`, `USE_IN_MEMORY_DB=false`, `DEMO_BOT_ENABLED=true`, and `TRUST_PROXY=1` are already set by `render.yaml` (Render assigns `PORT` dynamically at runtime; local dev defaults to `4000` in `apps/server/src/config.ts`).
 5. Deploy and copy your Render service URL, e.g. `https://relay-server-xxxx.onrender.com` (**no trailing slash**).
 6. Verify health: open `https://relay-server-xxxx.onrender.com/api/health` and confirm `{"ok":true}`.
 
-> **Cold starts on Render Free:** Free web services spin down after 15 minutes of inactivity and take ~50 seconds to wake up on the first request. Relay's frontend displays a friendly "Waking server…" state while it boots. If you want zero cold starts later, upgrading the backend to **Railway (~$5/mo)** or Render Starter removes sleep with no code changes.
+> **Cold starts on Render Free:** Free web services spin down after 15 minutes of inactivity and take ~50 seconds to wake up on the first request. Relay's frontend displays `"Waking up the server (free hosting, ~30–50 s)…"` while it boots. If you want zero cold starts later, upgrading the backend to **Railway (~$5/mo)** or Render Starter removes sleep with no code changes.
 
-> **Reverse proxy rate-limit note (`trust proxy`):** Express currently reads `req.ip` without `app.set('trust proxy', ...)` configured. Behind Render/Cloudflare load balancers, verify `req.ip` reflects the real visitor IP and set the exact proxy hop count (e.g., `app.set('trust proxy', 1)`) before tuning strict per-IP rate limits in production.
+> **Reverse proxy rate-limit note (`TRUST_PROXY`):** Express parses `TRUST_PROXY` as a non-negative integer hop count (default `0` locally, mapped to `false`; blind `true` is rejected) and passes it to `app.set('trust proxy', ...)`. `render.yaml` sets `TRUST_PROXY=1` — once deployed, verify `req.ip` reflects the real visitor IP and confirm the exact hop count (`1` for direct Render traffic, or `2` if proxied through the Vercel `/api/*` rewrite) before tuning strict per-IP rate limits.
 
 ---
 

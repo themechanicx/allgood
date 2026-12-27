@@ -13,7 +13,7 @@ interface StatusTicksProps {
 export function StatusTicks({ status, variant = 'bubble' }: StatusTicksProps) {
   const isBubble = variant === 'bubble';
   const mutedClass = isBubble ? 'text-bubble-out-foreground/90' : 'text-muted-foreground';
-  const readClass = isBubble ? 'text-tick-read' : 'text-sky-600 dark:text-sky-400';
+  const readClass = isBubble ? 'text-tick-read' : 'text-tick-read-on-surface';
 
   switch (status) {
     case 'pending':

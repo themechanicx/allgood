@@ -26,8 +26,13 @@ export function createUserRouter({ requireAuth, presence }: UserRouterDeps): Rou
         throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       }
       const actorOid = parseObjectId(req.userId, 'user ID');
+      const actor = await User.findById(actorOid, { isDemo: 1 }).lean();
+      if (!actor || actor.isDemo) {
+        res.status(200).json([]);
+        return;
+      }
 
-      const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
       if (!rawQ) {
         res.status(200).json([]);
         return;
@@ -44,6 +49,11 @@ export function createUserRouter({ requireAuth, presence }: UserRouterDeps): Rou
       })
         .limit(SEARCH_LIMIT)
         .exec();
+
+      if (users.length === 0) {
+        res.status(200).json([]);
+        return;
+      }
 
       const onlineMap = await presence.isOnline(users.map((u) => u._id.toString()));
       const result = users.map((u) => ({
