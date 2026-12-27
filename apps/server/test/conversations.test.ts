@@ -310,8 +310,13 @@ describe('conversations, groups, and user search routes', () => {
     expect(renameRes.status).toBe(200);
     expect(renameRes.body.name).toBe('Platform Core');
     expect(renameRes.body.lastMessage?.text).toBe('Alice renamed the group to "Platform Core"');
-    expect(emitterSpy.toConversation).toHaveBeenCalledWith(
-      groupId,
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(
+      alice.id,
+      'conversation:updated',
+      expect.objectContaining({ id: groupId, name: 'Platform Core' }),
+    );
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(
+      bob.id,
       'conversation:updated',
       expect.objectContaining({ id: groupId, name: 'Platform Core' }),
     );
@@ -348,6 +353,7 @@ describe('conversations, groups, and user search routes', () => {
     );
 
     // Admin promote
+    emitterSpy.toUser.mockClear();
     emitterSpy.toConversation.mockClear();
     const promoteRes = await request(app)
       .post(`/api/conversations/${groupId}/admins/${bob.id}`)
@@ -356,8 +362,13 @@ describe('conversations, groups, and user search routes', () => {
     expect(
       (promoteRes.body as ConversationDTO).members.find((m) => m.user.id === bob.id)?.role,
     ).toBe('admin');
-    expect(emitterSpy.toConversation).toHaveBeenCalledWith(
-      groupId,
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(
+      alice.id,
+      'conversation:updated',
+      expect.objectContaining({ id: groupId }),
+    );
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(
+      bob.id,
       'conversation:updated',
       expect.objectContaining({ id: groupId }),
     );
@@ -737,5 +748,200 @@ describe('conversations, groups, and user search routes', () => {
       expect(promote.status).toBe(400);
       expect(promote.body.error.code).toBe('INVALID_ID');
     }
+  });
+
+  it('does not evict or emit conversation:removed when removeMember persistence fails', async () => {
+    const emitterSpy = makeEmitterSpy();
+    const { app } = makeApp({ emitter: emitterSpy.emitter });
+    const alice = await registerUser(app, 'alice@example.com', 'Alice');
+    const bob = await registerUser(app, 'bob@example.com', 'Bob');
+
+    const groupRes = await request(app)
+      .post('/api/conversations/group')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ name: 'Persist Test', memberIds: [bob.id] });
+    expect(groupRes.status).toBe(201);
+    const groupId = groupRes.body.id as string;
+
+    emitterSpy.leaveConversation.mockClear();
+    emitterSpy.toUser.mockClear();
+
+    const saveSpy = vi
+      .spyOn(Conversation.prototype, 'save')
+      .mockRejectedValueOnce(new Error('DB write failed'));
+    try {
+      const failRemove = await request(app)
+        .delete(`/api/conversations/${groupId}/members/${bob.id}`)
+        .set('Authorization', `Bearer ${alice.token}`);
+      expect(failRemove.status).toBe(500);
+      expect(emitterSpy.leaveConversation).not.toHaveBeenCalled();
+      expect(emitterSpy.toUser).not.toHaveBeenCalledWith(
+        bob.id,
+        'conversation:removed',
+        expect.anything(),
+      );
+    } finally {
+      saveSpy.mockRestore();
+    }
+
+    // Empty group delete failure must also not evict or emit conversation:removed
+    const okRemoveBob = await request(app)
+      .delete(`/api/conversations/${groupId}/members/${bob.id}`)
+      .set('Authorization', `Bearer ${alice.token}`);
+    expect(okRemoveBob.status).toBe(200);
+
+    emitterSpy.leaveConversation.mockClear();
+    emitterSpy.toUser.mockClear();
+
+    const deleteSpy = vi
+      .spyOn(Conversation, 'deleteOne')
+      .mockRejectedValueOnce(new Error('DB delete failed'));
+    try {
+      const failDelete = await request(app)
+        .delete(`/api/conversations/${groupId}/members/${alice.id}`)
+        .set('Authorization', `Bearer ${alice.token}`);
+      expect(failDelete.status).toBe(500);
+      expect(emitterSpy.leaveConversation).not.toHaveBeenCalled();
+      expect(emitterSpy.toUser).not.toHaveBeenCalledWith(
+        alice.id,
+        'conversation:removed',
+        expect.anything(),
+      );
+    } finally {
+      deleteSpy.mockRestore();
+    }
+  });
+
+  it('excludes system messages from unreadCount and emits per-recipient unreadCount on conversation:updated', async () => {
+    const emitterSpy = makeEmitterSpy();
+    const { app } = makeApp({ emitter: emitterSpy.emitter });
+    const alice = await registerUser(app, 'alice@example.com', 'Alice');
+    const bob = await registerUser(app, 'bob@example.com', 'Bob');
+
+    const groupRes = await request(app)
+      .post('/api/conversations/group')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ name: 'Unread Group', memberIds: [bob.id] });
+    expect(groupRes.status).toBe(201);
+    const group = groupRes.body as ConversationDTO;
+    // System message from createGroup must NOT count as unread
+    expect(group.unreadCount).toBe(0);
+
+    // Add 2 text messages from Alice (Bob has NOT read them; Alice sent them)
+    await Message.create([
+      {
+        conversationId: group.id,
+        senderId: alice.id,
+        type: 'text',
+        text: 'msg 1',
+        clientId: crypto.randomUUID(),
+      },
+      {
+        conversationId: group.id,
+        senderId: alice.id,
+        type: 'text',
+        text: 'msg 2',
+        clientId: crypto.randomUUID(),
+      },
+    ]);
+
+    emitterSpy.toUser.mockClear();
+    emitterSpy.toConversation.mockClear();
+
+    const renameRes = await request(app)
+      .patch(`/api/conversations/${group.id}`)
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ name: 'Renamed Unread Group' });
+    expect(renameRes.status).toBe(200);
+    expect(renameRes.body.unreadCount).toBe(0);
+
+    // Per-recipient DTOs emitted with distinct unreadCount (system rename msg excluded!)
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(
+      alice.id,
+      'conversation:updated',
+      expect.objectContaining({ id: group.id, name: 'Renamed Unread Group', unreadCount: 0 }),
+    );
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(
+      bob.id,
+      'conversation:updated',
+      expect.objectContaining({ id: group.id, name: 'Renamed Unread Group', unreadCount: 2 }),
+    );
+
+    const bobListRes = await request(app)
+      .get('/api/conversations')
+      .set('Authorization', `Bearer ${bob.token}`);
+    expect(bobListRes.status).toBe(200);
+    expect((bobListRes.body as ConversationDTO[])[0]?.unreadCount).toBe(2);
+  });
+
+  it('normalizes uppercase 24-hex ObjectIds across direct, removeMember, and promoteAdmin', async () => {
+    const emitterSpy = makeEmitterSpy();
+    const { app } = makeApp({ emitter: emitterSpy.emitter });
+    const alice = await registerUser(app, 'alice@example.com', 'Alice');
+    const bob = await registerUser(app, 'bob@example.com', 'Bob');
+    const aliceUpper = alice.id.toUpperCase();
+    const bobUpper = bob.id.toUpperCase();
+
+    // Self-chat with uppercase hex must still be rejected with 400
+    const selfUpper = await request(app)
+      .post('/api/conversations/direct')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ userId: aliceUpper });
+    expect(selfUpper.status).toBe(400);
+
+    // Direct chat created with uppercase hex emits to lowercase room & produces normalized directKey
+    const firstDirect = await request(app)
+      .post('/api/conversations/direct')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ userId: bobUpper });
+    expect(firstDirect.status).toBe(201);
+    expect(emitterSpy.joinConversation).toHaveBeenCalledWith(
+      [alice.id, bob.id],
+      firstDirect.body.id,
+    );
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(
+      bob.id,
+      'conversation:new',
+      expect.objectContaining({ id: firstDirect.body.id }),
+    );
+
+    const expectedDirectKey = [alice.id, bob.id].sort().join(':');
+    const storedDirect = await Conversation.findById(firstDirect.body.id).lean();
+    expect(storedDirect?.directKey).toBe(expectedDirectKey);
+
+    // Repeat with lowercase hex returns the exact same conversation (no duplicate)
+    const secondDirect = await request(app)
+      .post('/api/conversations/direct')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ userId: bob.id });
+    expect(secondDirect.status).toBe(200);
+    expect(secondDirect.body.id).toBe(firstDirect.body.id);
+
+    // promoteAdmin & removeMember match member cleanly with uppercase hex IDs
+    const groupRes = await request(app)
+      .post('/api/conversations/group')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ name: 'Hex Group', memberIds: [bobUpper] });
+    expect(groupRes.status).toBe(201);
+    const groupId = groupRes.body.id as string;
+
+    const promoteUpper = await request(app)
+      .post(`/api/conversations/${groupId.toUpperCase()}/admins/${bobUpper}`)
+      .set('Authorization', `Bearer ${alice.token}`);
+    expect(promoteUpper.status).toBe(200);
+    expect(
+      (promoteUpper.body as ConversationDTO).members.find((m) => m.user.id === bob.id)?.role,
+    ).toBe('admin');
+
+    emitterSpy.leaveConversation.mockClear();
+    emitterSpy.toUser.mockClear();
+    const removeUpper = await request(app)
+      .delete(`/api/conversations/${groupId.toUpperCase()}/members/${bobUpper}`)
+      .set('Authorization', `Bearer ${alice.token}`);
+    expect(removeUpper.status).toBe(200);
+    expect(emitterSpy.leaveConversation).toHaveBeenCalledWith(bob.id, groupId);
+    expect(emitterSpy.toUser).toHaveBeenCalledWith(bob.id, 'conversation:removed', {
+      conversationId: groupId,
+    });
   });
 });

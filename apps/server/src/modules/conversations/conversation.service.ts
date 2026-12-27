@@ -113,12 +113,14 @@ export function createConversationService({
     conv: ConversationDocument,
     viewerUserId: string,
   ): Promise<number> {
-    const member = conv.members.find((m) => m.userId.toString() === viewerUserId);
+    const viewerOid = parseObjectId(viewerUserId, 'user ID');
+    const viewerHex = viewerOid.toString();
+    const member = conv.members.find((m) => m.userId.toString() === viewerHex);
     if (!member) return 0;
 
-    const viewerOid = parseObjectId(viewerUserId, 'user ID');
     const filter: Record<string, unknown> = {
       conversationId: conv._id,
+      type: 'text',
       senderId: { $ne: viewerOid },
     };
     if (member.lastReadMessageId) {
@@ -189,8 +191,37 @@ export function createConversationService({
     return convs.map((conv, index) => buildDTO(conv, usersMap, onlineMap, unreadCounts[index] ?? 0));
   }
 
+  async function toDTOsPerRecipient(
+    conv: ConversationDocument,
+    recipientIds: string[],
+  ): Promise<Map<string, ConversationDTO>> {
+    const uniqueMemberIds = Array.from(new Set(conv.members.map((m) => m.userId.toString())));
+    const uniqueRecipients = Array.from(new Set(recipientIds));
+    const [users, onlineMap, unreadEntries] = await Promise.all([
+      User.find({ _id: { $in: uniqueMemberIds } }).exec(),
+      presence.isOnline(uniqueMemberIds),
+      Promise.all(
+        uniqueRecipients.map(
+          async (uid): Promise<[string, number]> => [uid, await computeUnreadCount(conv, uid)],
+        ),
+      ),
+    ]);
+
+    const usersMap = new Map<string, UserDocument>();
+    for (const user of users) {
+      usersMap.set(user._id.toString(), user);
+    }
+
+    const dtoByRecipient = new Map<string, ConversationDTO>();
+    for (const [uid, unreadCount] of unreadEntries) {
+      dtoByRecipient.set(uid, buildDTO(conv, usersMap, onlineMap, unreadCount));
+    }
+    return dtoByRecipient;
+  }
+
   async function toDTO(conv: ConversationDocument, viewerUserId: string): Promise<ConversationDTO> {
-    const [dto] = await toDTOsForUser([conv], viewerUserId);
+    const viewerHex = parseObjectId(viewerUserId, 'user ID').toString();
+    const [dto] = await toDTOsForUser([conv], viewerHex);
     return dto!;
   }
 
@@ -199,11 +230,12 @@ export function createConversationService({
     const convs = await Conversation.find({ 'members.userId': userOid })
       .sort({ updatedAt: -1 })
       .exec();
-    return toDTOsForUser(convs, userId);
+    return toDTOsForUser(convs, userOid.toString());
   }
 
   async function getPeerUserIds(userId: string): Promise<string[]> {
     const userOid = parseObjectId(userId, 'user ID');
+    const userHex = userOid.toString();
     const convs = await Conversation.find({ 'members.userId': userOid })
       .select({ 'members.userId': 1 })
       .lean();
@@ -212,7 +244,7 @@ export function createConversationService({
     for (const conv of convs) {
       for (const member of conv.members) {
         const memberId = member.userId.toString();
-        if (memberId !== userId) {
+        if (memberId !== userHex) {
           peers.add(memberId);
         }
       }
@@ -223,8 +255,10 @@ export function createConversationService({
   async function createDirect(actorId: string, targetUserId: string): Promise<CreateDirectResult> {
     const actorOid = parseObjectId(actorId, 'user ID');
     const targetOid = parseObjectId(targetUserId, 'user ID');
+    const actorHex = actorOid.toString();
+    const targetHex = targetOid.toString();
 
-    if (actorId === targetUserId) {
+    if (actorHex === targetHex) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot start a direct conversation with yourself');
     }
 
@@ -245,12 +279,12 @@ export function createConversationService({
       throw new HttpError(403, 'FORBIDDEN', 'Cannot start a conversation with this user');
     }
 
-    const [first, second] = [actorId, targetUserId].sort();
+    const [first, second] = [actorHex, targetHex].sort();
     const directKey = `${first}:${second}`;
 
     const existing = await Conversation.findOne({ directKey }).exec();
     if (existing) {
-      return { conversation: await toDTO(existing, actorId), created: false };
+      return { conversation: await toDTO(existing, actorHex), created: false };
     }
 
     const now = new Date();
@@ -268,20 +302,20 @@ export function createConversationService({
       if (isDuplicateKeyError(err)) {
         const concurrent = await Conversation.findOne({ directKey }).exec();
         if (concurrent) {
-          return { conversation: await toDTO(concurrent, actorId), created: false };
+          return { conversation: await toDTO(concurrent, actorHex), created: false };
         }
       }
       throw err;
     }
 
     const convId = created._id.toString();
-    await emitter.joinConversation([actorId, targetUserId], convId);
+    await emitter.joinConversation([actorHex, targetHex], convId);
 
-    const dto = await toDTO(created, actorId);
-    emitter.toUser(actorId, 'conversation:new', dto);
-    emitter.toUser(targetUserId, 'conversation:new', dto);
+    const dtoByUser = await toDTOsPerRecipient(created, [actorHex, targetHex]);
+    emitter.toUser(actorHex, 'conversation:new', dtoByUser.get(actorHex)!);
+    emitter.toUser(targetHex, 'conversation:new', dtoByUser.get(targetHex)!);
 
-    return { conversation: dto, created: true };
+    return { conversation: dtoByUser.get(actorHex)!, created: true };
   }
 
   async function createGroup(
@@ -289,8 +323,9 @@ export function createConversationService({
     input: { name: string; memberIds: string[] },
   ): Promise<ConversationDTO> {
     const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
     const validatedIds = input.memberIds.map((id) => parseObjectId(id, 'member user ID').toString());
-    const uniqueMemberIds = Array.from(new Set(validatedIds)).filter((id) => id !== actorId);
+    const uniqueMemberIds = Array.from(new Set(validatedIds)).filter((id) => id !== actorHex);
 
     if (uniqueMemberIds.length === 0) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Group must include at least one other member');
@@ -338,22 +373,22 @@ export function createConversationService({
     await messageService.addSystemMessage(convId, `${actor.name} created group "${input.name}"`);
 
     const updatedConv = (await Conversation.findById(conv._id).exec()) ?? conv;
-    const allMemberIds = [actorId, ...uniqueMemberIds];
+    const allMemberIds = [actorHex, ...uniqueMemberIds];
     await emitter.joinConversation(allMemberIds, convId);
 
-    const dto = await toDTO(updatedConv, actorId);
+    const dtoByUser = await toDTOsPerRecipient(updatedConv, allMemberIds);
     for (const memberId of allMemberIds) {
-      emitter.toUser(memberId, 'conversation:new', dto);
+      emitter.toUser(memberId, 'conversation:new', dtoByUser.get(memberId)!);
     }
 
-    return dto;
+    return dtoByUser.get(actorHex)!;
   }
 
-  function requireGroupAdmin(conv: ConversationDocument, actorId: string, action: string): void {
+  function requireGroupAdmin(conv: ConversationDocument, actorHex: string, action: string): void {
     if (conv.type !== 'group') {
       throw new HttpError(400, 'BAD_REQUEST', `Only group conversations support ${action}`);
     }
-    const actorMember = conv.members.find((m) => m.userId.toString() === actorId);
+    const actorMember = conv.members.find((m) => m.userId.toString() === actorHex);
     if (!actorMember || actorMember.role !== 'admin') {
       throw new HttpError(403, 'FORBIDDEN', `Only group admins can ${action}`);
     }
@@ -364,27 +399,34 @@ export function createConversationService({
     conversationId: string,
     name: string,
   ): Promise<ConversationDTO> {
-    const conv = await assertMember(conversationId, actorId);
-    requireGroupAdmin(conv, actorId, 'rename the group');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+    const convId = parseObjectId(conversationId, 'conversation ID').toString();
 
-    const actor = await User.findById(actorId).exec();
+    const conv = await assertMember(convId, actorHex);
+    requireGroupAdmin(conv, actorHex, 'rename the group');
+
+    const actor = await User.findById(actorOid).exec();
     const actorName = actor?.name ?? 'Someone';
 
     conv.name = name;
     await conv.save();
 
     const sysMsg = await messageService.addSystemMessage(
-      conversationId,
+      convId,
       `${actorName} renamed the group to "${name}"`,
     );
 
     const updatedConv = (await Conversation.findById(conv._id).exec()) ?? conv;
-    const dto = await toDTO(updatedConv, actorId);
+    const memberIds = updatedConv.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(updatedConv, memberIds);
 
-    emitter.toConversation(conversationId, 'message:new', sysMsg);
-    emitter.toConversation(conversationId, 'conversation:updated', dto);
+    emitter.toConversation(convId, 'message:new', sysMsg);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
+    }
 
-    return dto;
+    return dtoByUser.get(actorHex)!;
   }
 
   async function addMembers(
@@ -393,14 +435,17 @@ export function createConversationService({
     userIds: string[],
   ): Promise<ConversationDTO> {
     const validatedIds = userIds.map((id) => parseObjectId(id, 'user ID').toString());
-    const conv = await assertMember(conversationId, actorId);
-    requireGroupAdmin(conv, actorId, 'add members');
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const convId = parseObjectId(conversationId, 'conversation ID').toString();
+
+    const conv = await assertMember(convId, actorHex);
+    requireGroupAdmin(conv, actorHex, 'add members');
 
     const existingIds = new Set(conv.members.map((m) => m.userId.toString()));
     const toAddIds = Array.from(new Set(validatedIds)).filter((id) => !existingIds.has(id));
 
     if (toAddIds.length === 0) {
-      return toDTO(conv, actorId);
+      return toDTO(conv, actorHex);
     }
 
     const toAddOids = toAddIds.map((id) => parseObjectId(id, 'user ID'));
@@ -427,7 +472,7 @@ export function createConversationService({
     }
 
     const existingUsersMap = new Map(existingUsers.map((u) => [u._id.toString(), u]));
-    const actorName = existingUsersMap.get(actorId)?.name ?? 'Someone';
+    const actorName = existingUsersMap.get(actorHex)?.name ?? 'Someone';
     const addedNames = candidates.map((u) => u.name).join(', ');
     const now = new Date();
 
@@ -437,23 +482,24 @@ export function createConversationService({
     await conv.save();
 
     const sysMsg = await messageService.addSystemMessage(
-      conversationId,
+      convId,
       `${actorName} added ${addedNames}`,
     );
 
     const updatedConv = (await Conversation.findById(conv._id).exec()) ?? conv;
-    await emitter.joinConversation(toAddIds, conversationId);
+    await emitter.joinConversation(toAddIds, convId);
 
-    const dto = await toDTO(updatedConv, actorId);
+    const allMemberIds = updatedConv.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(updatedConv, allMemberIds);
     for (const addedId of toAddIds) {
-      emitter.toUser(addedId, 'conversation:new', dto);
+      emitter.toUser(addedId, 'conversation:new', dtoByUser.get(addedId)!);
     }
     for (const existingId of existingIds) {
-      emitter.toUser(existingId, 'conversation:updated', dto);
+      emitter.toUser(existingId, 'conversation:updated', dtoByUser.get(existingId)!);
     }
-    emitter.toConversation(conversationId, 'message:new', sysMsg);
+    emitter.toConversation(convId, 'message:new', sysMsg);
 
-    return dto;
+    return dtoByUser.get(actorHex)!;
   }
 
   async function removeMember(
@@ -461,41 +507,45 @@ export function createConversationService({
     conversationId: string,
     targetUserId: string,
   ): Promise<ConversationDTO | null> {
-    parseObjectId(targetUserId, 'user ID');
-    const conv = await assertMember(conversationId, actorId);
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const targetOid = parseObjectId(targetUserId, 'user ID');
+    const actorHex = actorOid.toString();
+    const targetHex = targetOid.toString();
+    const convId = parseObjectId(conversationId, 'conversation ID').toString();
+
+    const conv = await assertMember(convId, actorHex);
 
     if (conv.type !== 'group') {
       throw new HttpError(400, 'BAD_REQUEST', 'Only group conversations support removing members');
     }
 
-    const isSelf = actorId === targetUserId;
-    const actorMember = conv.members.find((m) => m.userId.toString() === actorId);
+    const isSelf = actorHex === targetHex;
+    const actorMember = conv.members.find((m) => m.userId.toString() === actorHex);
     if (!isSelf && (!actorMember || actorMember.role !== 'admin')) {
       throw new HttpError(403, 'FORBIDDEN', 'Only group admins can remove members');
     }
 
-    const targetIndex = conv.members.findIndex((m) => m.userId.toString() === targetUserId);
+    const targetIndex = conv.members.findIndex((m) => m.userId.toString() === targetHex);
     if (targetIndex === -1) {
       throw new HttpError(404, 'NOT_FOUND', 'Member not found in conversation');
     }
 
     const [actorDoc, targetDoc] = await Promise.all([
-      User.findById(actorId).exec(),
-      isSelf ? Promise.resolve(null) : User.findById(targetUserId).exec(),
+      User.findById(actorOid).exec(),
+      isSelf ? Promise.resolve(null) : User.findById(targetOid).exec(),
     ]);
     const actorName = actorDoc?.name ?? 'Someone';
     const targetName = isSelf ? actorName : (targetDoc?.name ?? 'Someone');
 
     conv.members.splice(targetIndex, 1);
 
-    await emitter.leaveConversation(targetUserId, conversationId);
-    emitter.toUser(targetUserId, 'conversation:removed', { conversationId });
-
     if (conv.members.length === 0) {
       await Promise.all([
         Message.deleteMany({ conversationId: conv._id }).exec(),
         Conversation.deleteOne({ _id: conv._id }).exec(),
       ]);
+      await emitter.leaveConversation(targetHex, convId);
+      emitter.toUser(targetHex, 'conversation:removed', { conversationId: convId });
       return null;
     }
 
@@ -517,25 +567,32 @@ export function createConversationService({
 
     await conv.save();
 
+    await emitter.leaveConversation(targetHex, convId);
+    emitter.toUser(targetHex, 'conversation:removed', { conversationId: convId });
+
     const leaveText = isSelf
       ? `${actorName} left the group`
       : `${actorName} removed ${targetName}`;
-    const leaveMsg = await messageService.addSystemMessage(conversationId, leaveText);
-    emitter.toConversation(conversationId, 'message:new', leaveMsg);
+    const leaveMsg = await messageService.addSystemMessage(convId, leaveText);
+    emitter.toConversation(convId, 'message:new', leaveMsg);
 
     if (promotedName !== null) {
       const promoteMsg = await messageService.addSystemMessage(
-        conversationId,
+        convId,
         `${promotedName} is now an admin`,
       );
-      emitter.toConversation(conversationId, 'message:new', promoteMsg);
+      emitter.toConversation(convId, 'message:new', promoteMsg);
     }
 
     const updatedConv = (await Conversation.findById(conv._id).exec()) ?? conv;
-    const dto = await toDTO(updatedConv, actorId);
-    emitter.toConversation(conversationId, 'conversation:updated', dto);
+    const remainingIds = updatedConv.members.map((m) => m.userId.toString());
+    const recipients = remainingIds.includes(actorHex) ? remainingIds : [...remainingIds, actorHex];
+    const dtoByUser = await toDTOsPerRecipient(updatedConv, recipients);
+    for (const memberId of remainingIds) {
+      emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
+    }
 
-    return dto;
+    return dtoByUser.get(actorHex)!;
   }
 
   async function promoteAdmin(
@@ -543,41 +600,49 @@ export function createConversationService({
     conversationId: string,
     targetUserId: string,
   ): Promise<ConversationDTO> {
-    parseObjectId(targetUserId, 'user ID');
-    const conv = await assertMember(conversationId, actorId);
-    requireGroupAdmin(conv, actorId, 'promote admins');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const targetOid = parseObjectId(targetUserId, 'user ID');
+    const actorHex = actorOid.toString();
+    const targetHex = targetOid.toString();
+    const convId = parseObjectId(conversationId, 'conversation ID').toString();
 
-    const targetMember = conv.members.find((m) => m.userId.toString() === targetUserId);
+    const conv = await assertMember(convId, actorHex);
+    requireGroupAdmin(conv, actorHex, 'promote admins');
+
+    const targetMember = conv.members.find((m) => m.userId.toString() === targetHex);
     if (!targetMember) {
       throw new HttpError(404, 'NOT_FOUND', 'Member not found in conversation');
     }
 
     if (targetMember.role === 'admin') {
-      return toDTO(conv, actorId);
+      return toDTO(conv, actorHex);
     }
 
     targetMember.role = 'admin';
     await conv.save();
 
     const [actorDoc, targetDoc] = await Promise.all([
-      User.findById(actorId).exec(),
-      User.findById(targetUserId).exec(),
+      User.findById(actorOid).exec(),
+      User.findById(targetOid).exec(),
     ]);
     const actorName = actorDoc?.name ?? 'Someone';
     const targetName = targetDoc?.name ?? 'Someone';
 
     const sysMsg = await messageService.addSystemMessage(
-      conversationId,
+      convId,
       `${actorName} made ${targetName} an admin`,
     );
 
     const updatedConv = (await Conversation.findById(conv._id).exec()) ?? conv;
-    const dto = await toDTO(updatedConv, actorId);
+    const memberIds = updatedConv.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(updatedConv, memberIds);
 
-    emitter.toConversation(conversationId, 'message:new', sysMsg);
-    emitter.toConversation(conversationId, 'conversation:updated', dto);
+    emitter.toConversation(convId, 'message:new', sysMsg);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
+    }
 
-    return dto;
+    return dtoByUser.get(actorHex)!;
   }
 
   return {
