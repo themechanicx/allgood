@@ -201,13 +201,12 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
 
     const messageService = createMessageService({ storage, emitter });
 
-    let callServiceRef: CallService | undefined;
     const conversationService = createConversationService({
       messageService,
       emitter,
       presence,
       storage,
-      onMemberRemoved: (convId, userId) => callServiceRef?.leaveByConversation(convId, userId),
+      onMemberRemoved: (convId, userId) => callService?.leaveByConversation(convId, userId),
     });
 
     callService = createCallService({
@@ -229,7 +228,6 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         }
       },
     });
-    callServiceRef = callService;
 
     bot = createDemoBot({
       emitter,
