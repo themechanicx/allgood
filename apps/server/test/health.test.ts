@@ -1,7 +1,11 @@
+import http from 'node:http';
 import express from 'express';
+import pino from 'pino';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { createApp } from '../src/app.js';
+import { listenHttpServer, startServer } from '../src/bootstrap.js';
 import { loadConfig } from '../src/config.js';
 import { errorHandler, HttpError } from '../src/lib/errors.js';
 import { validate } from '../src/lib/validate.js';
@@ -27,6 +31,98 @@ describe('health and server bootstrap', () => {
         message: 'Route not found',
       },
     });
+  });
+
+  it('returns 413 PAYLOAD_TOO_LARGE when JSON body exceeds 100kb and logs request via pinoHttp before express.json', async () => {
+    const { redis } = makeApp();
+    const logLines: string[] = [];
+    const logger = pino(
+      { level: 'info' },
+      {
+        write(chunk: string) {
+          logLines.push(chunk);
+        },
+      },
+    );
+
+    const app = createApp({ redis, logger });
+    const oversized = JSON.stringify({ data: 'x'.repeat(110 * 1024) });
+
+    const res = await request(app)
+      .post('/api/health')
+      .set('Content-Type', 'application/json')
+      .send(oversized);
+
+    expect(res.status).toBe(413);
+    expect(res.body).toEqual({
+      error: {
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request body too large',
+      },
+    });
+
+    const parsedLogs = logLines.map(
+      (line) => JSON.parse(line) as { res?: { statusCode?: number } },
+    );
+    expect(parsedLogs.some((entry) => entry.res?.statusCode === 413)).toBe(true);
+  });
+});
+
+describe('startup listen and cleanup', () => {
+  it('listenHttpServer rejects on EADDRINUSE instead of throwing an uncaught EventEmitter error', async () => {
+    const occupied = http.createServer();
+    await new Promise<void>((resolve) => {
+      occupied.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = occupied.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const second = http.createServer();
+    try {
+      await expect(listenHttpServer(second, port, '127.0.0.1')).rejects.toThrow(/EADDRINUSE/);
+    } finally {
+      await new Promise<void>((resolve) => {
+        occupied.close(() => resolve());
+      });
+    }
+  });
+
+  it('startServer cleans up in-memory mongo, redis, and db if startup fails after allocation', async () => {
+    const stopMongo = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const disconnectRedis = vi.fn().mockResolvedValue(undefined);
+    const disconnectDb = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const connectDb = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValue(new Error('mongo connect boom'));
+
+    const fakeRedis = { status: 'ready', quit: vi.fn(), disconnect: vi.fn() };
+
+    await expect(
+      startServer({
+        logger: pino({ level: 'silent' }),
+        config: {
+          NODE_ENV: 'development',
+          PORT: 0,
+          USE_IN_MEMORY_DB: true,
+          JWT_ACCESS_SECRET: 'access-secret-at-least-16',
+          JWT_REFRESH_SECRET: 'refresh-secret-at-least-16',
+          WEB_ORIGIN: 'http://localhost:3000',
+          DEMO_BOT_ENABLED: true,
+        },
+        createInMemoryResources: async () => ({
+          mongoUrl: 'mongodb://127.0.0.1:27017/test',
+          redis: fakeRedis as never,
+          stopInMemoryMongo: stopMongo,
+        }),
+        connectDb: connectDb as never,
+        disconnectDb,
+        disconnectRedis: disconnectRedis as never,
+      }),
+    ).rejects.toThrow('mongo connect boom');
+
+    expect(disconnectRedis).toHaveBeenCalledWith(fakeRedis);
+    expect(disconnectDb).toHaveBeenCalledTimes(1);
+    expect(stopMongo).toHaveBeenCalledTimes(1);
   });
 });
 

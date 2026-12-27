@@ -26,11 +26,20 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
-  if (
-    err instanceof SyntaxError &&
-    'status' in err &&
-    (err as { status?: number }).status === 400
-  ) {
+  const errRecord =
+    typeof err === 'object' && err !== null ? (err as { status?: unknown; type?: unknown }) : null;
+
+  if (errRecord?.status === 413 || errRecord?.type === 'entity.too.large') {
+    res.status(413).json({
+      error: {
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request body too large',
+      },
+    });
+    return;
+  }
+
+  if (err instanceof SyntaxError && errRecord?.status === 400) {
     res.status(400).json({
       error: {
         code: 'INVALID_JSON',
