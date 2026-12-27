@@ -50,7 +50,6 @@ export function MediaLightbox({ open, onOpenChange, url, name, mime }: MediaLigh
                 className="h-full w-full max-w-5xl rounded-lg border border-white/10 bg-white"
               />
             ) : (
-              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={url}
                 alt={name}

@@ -285,7 +285,6 @@ export function MessageBubble({
                     onClick={() => setLightboxOpen(true)}
                     className="block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={message.attachment.url}
                       alt={message.attachment.name}
