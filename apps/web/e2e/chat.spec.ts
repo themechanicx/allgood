@@ -85,6 +85,10 @@ test.describe.serial('Relay Phase 1 E2E', () => {
     const composerA = pageA.getByRole('textbox', { name: 'Message' });
     await expect(composerA).toBeEnabled();
 
+    // Wait for both sockets to connect and join the conversation room (mutually visible as Online).
+    await expect(pageA.locator('main header p', { hasText: /^Online$/ })).toBeVisible();
+    await expect(pageB.locator('main header p', { hasText: /^Online$/ })).toBeVisible();
+
     // Context A sends a message; Context B receives it live and triggers Read receipt.
     const msgText = 'hello from A';
     await composerA.fill(msgText);

@@ -8,8 +8,9 @@ services:
     region: oregon # Change to frankfurt/singapore/ohio if closer to your users.
     # rootDir MUST stay at the repo root (`.`) rather than `apps/server` so Render
     # can resolve the pnpm workspace lockfile (`pnpm-lock.yaml`) and `packages/shared`.
+    # `--prod=false` is required because NODE_ENV=production is set below and `tsc` is in devDependencies.
     rootDir: .
-    buildCommand: pnpm install --frozen-lockfile && pnpm -F @chat/shared build && pnpm -F server build
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm -F @chat/shared build && pnpm -F server build
     startCommand: node apps/server/dist/index.js
     healthCheckPath: /api/health
     envVars:
