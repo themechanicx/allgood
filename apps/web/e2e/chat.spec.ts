@@ -156,7 +156,9 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await host.getByLabel('Room name').fill('Study Sync');
       await host.getByRole('button', { name: 'Create & Copy Link' }).click();
       await expect(host).toHaveURL(/\/chat\/[a-f0-9]+/i);
-      const roomText = await host.locator('main').innerText();
+      const bannerText = host.locator('main').getByText(/Instant Room\s+[a-z0-9]{4}-[a-z0-9]{4}/i);
+      await expect(bannerText).toBeVisible();
+      const roomText = await bannerText.innerText();
       const match = /Instant Room\s+([a-z0-9]{4}-[a-z0-9]{4})/i.exec(roomText);
       expect(match?.[1]).toBeTruthy();
 
