@@ -2,6 +2,7 @@
 
 import type { PublicUser } from '@chat/shared';
 import { create } from 'zustand';
+import { requestRefreshToken } from '@/lib/refresh';
 
 export const DEMO_TAB_SESSION_KEY = 'relay:demo-tab-session';
 export const DEMO_FRIEND_URL_KEY = 'relay:demo-friend-url';
@@ -26,10 +27,13 @@ export interface AuthState {
   status: AuthStatus;
   tabScopedDemo: boolean;
   friendLoginUrl: string | null;
+  sessionVersion: number;
   setSession: (input: SetSessionInput) => void;
   setAccessToken: (token: string) => void;
+  setAccessTokenIfVersion: (expectedVersion: number, token: string) => boolean;
   setFriendLoginUrl: (url: string | null) => void;
   clear: () => void;
+  clearIfVersion: (expectedVersion: number) => boolean;
   bootstrap: () => Promise<void>;
 }
 
@@ -108,7 +112,6 @@ function readDemoTabSession(): StoredDemoTabSession | null {
   return null;
 }
 
-let sessionVersion = 0;
 let bootstrapPromise: Promise<void> | null = null;
 
 export const useAuth = create<AuthState>((set, get) => ({
@@ -117,9 +120,11 @@ export const useAuth = create<AuthState>((set, get) => ({
   status: 'loading',
   tabScopedDemo: false,
   friendLoginUrl: null,
+  sessionVersion: 0,
 
   setSession({ user, accessToken, tabScopedDemo = false, friendLoginUrl }) {
-    sessionVersion += 1;
+    const prev = get();
+    const nextVersion = prev.sessionVersion + 1;
 
     let nextFriendLoginUrl: string | null;
     if (friendLoginUrl !== undefined) {
@@ -127,7 +132,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     } else if (tabScopedDemo || !user.isDemo) {
       nextFriendLoginUrl = null;
     } else {
-      nextFriendLoginUrl = get().friendLoginUrl;
+      nextFriendLoginUrl = prev.friendLoginUrl;
     }
 
     if (tabScopedDemo) {
@@ -149,6 +154,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       status: 'authenticated',
       tabScopedDemo,
       friendLoginUrl: nextFriendLoginUrl,
+      sessionVersion: nextVersion,
     });
   },
 
@@ -163,6 +169,21 @@ export const useAuth = create<AuthState>((set, get) => ({
     set({ accessToken: token });
   },
 
+  setAccessTokenIfVersion(expectedVersion, token) {
+    const state = get();
+    if (state.sessionVersion !== expectedVersion) {
+      return false;
+    }
+    if (state.tabScopedDemo && state.user) {
+      writeStorage(
+        DEMO_TAB_SESSION_KEY,
+        JSON.stringify({ user: state.user, accessToken: token }),
+      );
+    }
+    set({ accessToken: token });
+    return true;
+  },
+
   setFriendLoginUrl(url) {
     if (url) {
       writeStorage(DEMO_FRIEND_URL_KEY, url);
@@ -173,16 +194,33 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   clear() {
-    sessionVersion += 1;
     removeStorage(DEMO_TAB_SESSION_KEY);
     removeStorage(DEMO_FRIEND_URL_KEY);
-    set({
+    set((state) => ({
       user: null,
       accessToken: null,
       status: 'unauthenticated',
       tabScopedDemo: false,
       friendLoginUrl: null,
-    });
+      sessionVersion: state.sessionVersion + 1,
+    }));
+  },
+
+  clearIfVersion(expectedVersion) {
+    if (get().sessionVersion !== expectedVersion) {
+      return false;
+    }
+    removeStorage(DEMO_TAB_SESSION_KEY);
+    removeStorage(DEMO_FRIEND_URL_KEY);
+    set((state) => ({
+      user: null,
+      accessToken: null,
+      status: 'unauthenticated',
+      tabScopedDemo: false,
+      friendLoginUrl: null,
+      sessionVersion: state.sessionVersion + 1,
+    }));
+    return true;
   },
 
   async bootstrap() {
@@ -194,7 +232,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       return bootstrapPromise;
     }
 
-    const versionAtStart = sessionVersion;
+    const versionAtStart = current.sessionVersion;
     const run = async (): Promise<void> => {
       const demoTab = readDemoTabSession();
       if (demoTab) {
@@ -206,11 +244,14 @@ export const useAuth = create<AuthState>((set, get) => ({
               Authorization: `Bearer ${demoTab.accessToken}`,
             },
           });
-          if (sessionVersion !== versionAtStart) {
+          if (get().sessionVersion !== versionAtStart) {
             return;
           }
           if (meRes.ok) {
             const data = (await meRes.json()) as { user: PublicUser };
+            if (get().sessionVersion !== versionAtStart) {
+              return;
+            }
             writeStorage(
               DEMO_TAB_SESSION_KEY,
               JSON.stringify({ user: data.user, accessToken: demoTab.accessToken }),
@@ -227,7 +268,7 @@ export const useAuth = create<AuthState>((set, get) => ({
         } catch {
           // Do not fall back to /api/auth/refresh — that would hijack Tab A's cookie.
         }
-        if (sessionVersion !== versionAtStart) {
+        if (get().sessionVersion !== versionAtStart) {
           return;
         }
         removeStorage(DEMO_TAB_SESSION_KEY);
@@ -242,37 +283,8 @@ export const useAuth = create<AuthState>((set, get) => ({
       }
 
       try {
-        const refreshRes = await fetch('/api/auth/refresh', {
-          method: 'POST',
-          credentials: 'include',
-        });
-        if (sessionVersion !== versionAtStart) {
-          return;
-        }
-        if (!refreshRes.ok) {
-          removeStorage(DEMO_FRIEND_URL_KEY);
-          set({
-            user: null,
-            accessToken: null,
-            status: 'unauthenticated',
-            tabScopedDemo: false,
-            friendLoginUrl: null,
-          });
-          return;
-        }
-
-        const refreshData = (await refreshRes.json()) as { accessToken?: unknown };
-        const accessToken =
-          typeof refreshData.accessToken === 'string' ? refreshData.accessToken : '';
-        if (!accessToken) {
-          removeStorage(DEMO_FRIEND_URL_KEY);
-          set({
-            user: null,
-            accessToken: null,
-            status: 'unauthenticated',
-            tabScopedDemo: false,
-            friendLoginUrl: null,
-          });
+        const accessToken = await requestRefreshToken();
+        if (get().sessionVersion !== versionAtStart) {
           return;
         }
 
@@ -283,7 +295,7 @@ export const useAuth = create<AuthState>((set, get) => ({
             Authorization: `Bearer ${accessToken}`,
           },
         });
-        if (sessionVersion !== versionAtStart) {
+        if (get().sessionVersion !== versionAtStart) {
           return;
         }
         if (!meRes.ok) {
@@ -299,6 +311,9 @@ export const useAuth = create<AuthState>((set, get) => ({
         }
 
         const meData = (await meRes.json()) as { user: PublicUser };
+        if (get().sessionVersion !== versionAtStart) {
+          return;
+        }
         let friendLoginUrl: string | null = null;
         if (meData.user.isDemo) {
           friendLoginUrl = readStorage(DEMO_FRIEND_URL_KEY);
@@ -314,9 +329,10 @@ export const useAuth = create<AuthState>((set, get) => ({
           friendLoginUrl,
         });
       } catch {
-        if (sessionVersion !== versionAtStart) {
+        if (get().sessionVersion !== versionAtStart) {
           return;
         }
+        removeStorage(DEMO_FRIEND_URL_KEY);
         set({
           user: null,
           accessToken: null,

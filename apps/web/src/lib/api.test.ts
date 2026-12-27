@@ -174,4 +174,192 @@ describe('apiFetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(redirectMock).not.toHaveBeenCalled();
   });
+
+  it('triggers ZERO /api/auth/refresh calls for concurrent 401s on a tabScopedDemo session', async () => {
+    useAuth.getState().setSession({
+      user: { ...mockUser, isDemo: true },
+      accessToken: 'demo-tab-token',
+      tabScopedDemo: true,
+    });
+
+    let resolveFirst!: (res: Response) => void;
+    let resolveSecond!: (res: Response) => void;
+    const firstRes = new Promise<Response>((r) => {
+      resolveFirst = r;
+    });
+    const secondRes = new Promise<Response>((r) => {
+      resolveSecond = r;
+    });
+
+    fetchMock.mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/a') return firstRes;
+      if (url === '/api/b') return secondRes;
+      return Promise.resolve(jsonResponse({ error: { code: 'SHOULD_NOT_REFRESH' } }, 500));
+    });
+
+    const p1 = apiFetch('/api/a').catch((e: unknown) => e);
+    const p2 = apiFetch('/api/b').catch((e: unknown) => e);
+
+    resolveFirst(jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Expired A' } }, 401));
+    await p1;
+    // Second 401 arrives AFTER the first already cleared tabScopedDemo=false!
+    resolveSecond(jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Expired B' } }, 401));
+    const [err1, err2] = await Promise.all([p1, p2]);
+
+    expect(err1).toBeInstanceOf(ApiError);
+    expect(err2).toBeInstanceOf(ApiError);
+    expect((err1 as ApiError).status).toBe(401);
+    expect((err2 as ApiError).status).toBe(401);
+
+    const refreshCalls = fetchMock.mock.calls.filter(([url]) => url === '/api/auth/refresh');
+    expect(refreshCalls).toHaveLength(0);
+    expect(useAuth.getState().user).toBeNull();
+    expect(useAuth.getState().accessToken).toBeNull();
+    expect(useAuth.getState().tabScopedDemo).toBe(false);
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    expect(redirectMock).toHaveBeenCalledWith('/login');
+  });
+
+  it('shares ONE /api/auth/refresh call when useAuth.bootstrap() and apiFetch() run concurrently', async () => {
+    useAuth.getState().clear();
+    // Simulate unauthenticated boot state with an expired/missing token
+    useAuth.setState({ status: 'loading', accessToken: 'old-token', user: null });
+
+    let resolveRefresh!: (res: Response) => void;
+    const refreshPromise = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    fetchMock.mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/refresh') {
+        return refreshPromise;
+      }
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse({ user: mockUser }, 200));
+      }
+      if (url === '/api/conversations') {
+        const auth = getAuthHeader(init);
+        if (auth === 'Bearer shared-fresh-token') {
+          return Promise.resolve(jsonResponse({ items: [] }, 200));
+        }
+        return Promise.resolve(
+          jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Expired' } }, 401),
+        );
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    const bootPromise = useAuth.getState().bootstrap();
+    const fetchPromise = apiFetch<{ items: unknown[] }>('/api/conversations');
+
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveRefresh(jsonResponse({ accessToken: 'shared-fresh-token' }, 200));
+
+    const [, data] = await Promise.all([bootPromise, fetchPromise]);
+    expect(data).toEqual({ items: [] });
+
+    const refreshCalls = fetchMock.mock.calls.filter(([url]) => url === '/api/auth/refresh');
+    expect(refreshCalls).toHaveLength(1);
+    expect(useAuth.getState().status).toBe('authenticated');
+    expect(useAuth.getState().accessToken).toBe('shared-fresh-token');
+    expect(useAuth.getState().user).toEqual(mockUser);
+  });
+
+  it('does not overwrite session or sessionStorage when clear() or setSession(otherUser) runs during refresh', async () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => {
+        store.clear();
+      },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      get length() {
+        return store.size;
+      },
+    } satisfies Storage;
+    vi.stubGlobal('window', { sessionStorage: fakeStorage, location: { pathname: '/chat' } });
+
+    const otherUser: PublicUser = {
+      id: 'u-2',
+      name: 'Bob Demo',
+      email: 'bob@demo.local',
+      avatarUrl: null,
+      lastSeen: null,
+      isDemo: true,
+    };
+
+    let resolveRefresh!: (res: Response) => void;
+    const refreshPromise = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    fetchMock.mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/refresh') return refreshPromise;
+      return Promise.resolve(
+        jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Expired' } }, 401),
+      );
+    });
+
+    const staleCall = apiFetch('/api/conversations').catch((e: unknown) => e);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // User switches into a tab-scoped demo session while refresh is still in flight
+    useAuth.getState().setSession({
+      user: otherUser,
+      accessToken: 'bob-demo-token',
+      tabScopedDemo: true,
+    });
+
+    resolveRefresh(jsonResponse({ accessToken: 'alice-stale-token' }, 200));
+    const err = await staleCall;
+
+    expect(err).toBeInstanceOf(ApiError);
+    expect(useAuth.getState().user).toEqual(otherUser);
+    expect(useAuth.getState().accessToken).toBe('bob-demo-token');
+    expect(useAuth.getState().tabScopedDemo).toBe(true);
+    expect(redirectMock).not.toHaveBeenCalled();
+
+    const persisted = JSON.parse(store.get('relay:demo-tab-session') ?? '{}') as {
+      accessToken?: string;
+      user?: PublicUser;
+    };
+    expect(persisted.accessToken).toBe('bob-demo-token');
+    expect(persisted.user).toEqual(otherUser);
+
+    // Also verify clear() mid-flight keeps state cleared
+    useAuth.getState().setSession({ user: mockUser, accessToken: 'alice-2' });
+    let resolveRefresh2!: (res: Response) => void;
+    const refreshPromise2 = new Promise<Response>((resolve) => {
+      resolveRefresh2 = resolve;
+    });
+    fetchMock.mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/refresh') return refreshPromise2;
+      return Promise.resolve(
+        jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Expired' } }, 401),
+      );
+    });
+
+    const staleCall2 = apiFetch('/api/messages').catch((e: unknown) => e);
+    await Promise.resolve();
+    await Promise.resolve();
+    useAuth.getState().clear();
+    resolveRefresh2(jsonResponse({ accessToken: 'alice-stale-token-2' }, 200));
+    await staleCall2;
+
+    expect(useAuth.getState().user).toBeNull();
+    expect(useAuth.getState().accessToken).toBeNull();
+    expect(useAuth.getState().status).toBe('unauthenticated');
+  });
 });

@@ -10,7 +10,7 @@
   --surface-subtle: #edf1f0;
   --surface-hover: #e5ebe9;
   --border: #d0d8d5;
-  --border-strong: #9aa7a2;
+  --border-strong: #7c8c87;
 
   --fg: #11181c;
   --fg-muted: #4b5960;
@@ -28,7 +28,7 @@
   --bubble-in-fg: #11181c;
   --bubble-in-border: #d6dedb;
 
-  --tick-read: #0284c7;
+  --tick-read: #a5f3fc;
   --danger: #b42318;
   --danger-bg: #fef3f2;
   --danger-border: #f5c2be;
@@ -44,7 +44,7 @@
     --surface-subtle: #182329;
     --surface-hover: #1f2d35;
     --border: #2a3942;
-    --border-strong: #465a66;
+    --border-strong: #5b7381;
 
     --fg: #eef3f5;
     --fg-muted: #a9b8bf;
@@ -62,7 +62,7 @@
     --bubble-in-fg: #eef3f5;
     --bubble-in-border: #2c3d46;
 
-    --tick-read: #38bdf8;
+    --tick-read: #7dd3fc;
     --danger: #fda29b;
     --danger-bg: #2b1414;
     --danger-border: #7a271a;
@@ -84,7 +84,7 @@ html.dark {
   --surface-subtle: #182329;
   --surface-hover: #1f2d35;
   --border: #2a3942;
-  --border-strong: #465a66;
+  --border-strong: #5b7381;
 
   --fg: #eef3f5;
   --fg-muted: #a9b8bf;
@@ -102,7 +102,7 @@ html.dark {
   --bubble-in-fg: #eef3f5;
   --bubble-in-border: #2c3d46;
 
-  --tick-read: #38bdf8;
+  --tick-read: #7dd3fc;
   --danger: #fda29b;
   --danger-bg: #2b1414;
   --danger-border: #7a271a;

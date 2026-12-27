@@ -8,8 +8,6 @@ import { useAuth } from '@/stores/auth';
 export type ChatSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 let socketInstance: ChatSocket | null = null;
-let refreshingForSocket = false;
-let retriedUnauthorized = false;
 
 function resolveSocketUrl(): string {
   const configured = process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
@@ -27,6 +25,10 @@ export function getSocket(): ChatSocket {
     return socketInstance;
   }
 
+  const socketIsTabScopedDemo = useAuth.getState().tabScopedDemo;
+  let refreshing = false;
+  let retriedUnauthorized = false;
+
   const socket: ChatSocket = io(resolveSocketUrl(), {
     withCredentials: true,
     autoConnect: true,
@@ -40,47 +42,62 @@ export function getSocket(): ChatSocket {
   });
 
   socket.on('connect', () => {
+    if (socketInstance !== socket) {
+      return;
+    }
     retriedUnauthorized = false;
   });
 
   socket.on('connect_error', (err) => {
-    if (err.message !== 'UNAUTHORIZED') {
+    if (socketInstance !== socket || err.message !== 'UNAUTHORIZED') {
       return;
     }
 
-    if (useAuth.getState().tabScopedDemo) {
+    const versionAtError = useAuth.getState().sessionVersion;
+
+    if (socketIsTabScopedDemo || useAuth.getState().tabScopedDemo) {
       socket.disconnect();
-      useAuth.getState().clear();
-      redirectToLogin();
+      if (useAuth.getState().clearIfVersion(versionAtError)) {
+        redirectToLogin();
+      }
       return;
     }
 
-    if (refreshingForSocket) {
+    if (refreshing) {
       return;
     }
 
     if (retriedUnauthorized) {
       socket.disconnect();
-      useAuth.getState().clear();
-      redirectToLogin();
+      if (useAuth.getState().clearIfVersion(versionAtError)) {
+        redirectToLogin();
+      }
       return;
     }
 
-    refreshingForSocket = true;
-    void refreshAccessToken()
+    refreshing = true;
+    void refreshAccessToken(versionAtError)
       .then(() => {
-        retriedUnauthorized = true;
-        if (socketInstance === socket) {
-          socket.connect();
+        if (socketInstance !== socket) {
+          return;
         }
+        retriedUnauthorized = true;
+        socket.connect();
       })
       .catch(() => {
+        if (socketInstance !== socket) {
+          return;
+        }
         socket.disconnect();
-        useAuth.getState().clear();
-        redirectToLogin();
+        if (useAuth.getState().clearIfVersion(versionAtError)) {
+          redirectToLogin();
+        }
       })
       .finally(() => {
-        refreshingForSocket = false;
+        if (socketInstance !== socket) {
+          return;
+        }
+        refreshing = false;
       });
   });
 
@@ -92,9 +109,8 @@ export function disconnectSocket(): void {
   if (!socketInstance) {
     return;
   }
-  socketInstance.removeAllListeners();
-  socketInstance.disconnect();
+  const active = socketInstance;
   socketInstance = null;
-  refreshingForSocket = false;
-  retriedUnauthorized = false;
+  active.removeAllListeners();
+  active.disconnect();
 }
