@@ -12,7 +12,7 @@ interface StatusTicksProps {
 
 export function StatusTicks({ status, variant = 'bubble' }: StatusTicksProps) {
   const isBubble = variant === 'bubble';
-  const mutedClass = isBubble ? 'text-bubble-out-foreground/80' : 'text-muted-foreground';
+  const mutedClass = isBubble ? 'text-bubble-out-foreground/90' : 'text-muted-foreground';
   const readClass = isBubble ? 'text-tick-read' : 'text-sky-600 dark:text-sky-400';
 
   switch (status) {
@@ -119,7 +119,7 @@ export function MessageBubble({
           <span
             className={cn(
               'ml-2 inline-flex translate-y-[2px] items-center gap-1 align-bottom text-[0.6875rem] leading-none tabular-nums select-none',
-              isOwn ? 'text-bubble-out-foreground/80' : 'text-muted-foreground',
+              isOwn ? 'text-bubble-out-foreground/90' : 'text-muted-foreground',
             )}
           >
             <time dateTime={message.createdAt}>{timeLabel}</time>

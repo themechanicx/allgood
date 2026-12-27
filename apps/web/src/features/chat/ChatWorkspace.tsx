@@ -11,12 +11,10 @@ import { Composer } from './Composer';
 import { formatTypingText } from './format';
 import { GroupInfoSheet } from './GroupInfoSheet';
 import { MessageList } from './MessageList';
-import { compareObjectIds } from './ticks';
+import { flushDeliveredReceipts, isDocumentActive, shouldEmitReadReceipt } from './receipts';
 import { useConversations } from './useConversations';
 import { useMessages } from './useMessages';
 import { selectTypingUsers, useTypingStore } from './useTypingStore';
-
-const DELIVERED_BATCH_SIZE = 100;
 
 interface ChatWorkspaceProps {
   conversationId: string;
@@ -54,46 +52,18 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     setGroupInfoOpen(false);
   }, [conversationId]);
 
-  // Acknowledge delivery for incoming messages loaded via HTTP history.
+  // Acknowledge delivery for incoming messages loaded via HTTP history (deduped across renders).
   useEffect(() => {
     if (!meId || messages.length === 0) return;
-    const socket = getSocket();
-    if (!socket.connected) return;
-
-    const undelivered = messages
-      .filter(
-        (msg) =>
-          !msg.pending &&
-          !msg.failed &&
-          msg.type === 'text' &&
-          msg.senderId !== null &&
-          msg.senderId !== meId &&
-          !msg.deliveredTo.includes(meId),
-      )
-      .map((msg) => msg.id);
-
-    for (let i = 0; i < undelivered.length; i += DELIVERED_BATCH_SIZE) {
-      const batch = undelivered.slice(i, i + DELIVERED_BATCH_SIZE);
-      if (batch.length > 0) {
-        socket.emit('message:delivered', { conversationId, messageIds: batch });
-      }
-    }
+    flushDeliveredReceipts(getSocket(), conversationId, messages, meId);
   }, [conversationId, meId, messages]);
 
   // Emit message:read when viewing this conversation with a focused visible window.
   useEffect(() => {
     if (!meId || !conversation || !latestConfirmedId) return;
-    if (typeof document === 'undefined') return;
-    if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+    if (!isDocumentActive()) return;
+    if (!shouldEmitReadReceipt(conversation, meId, latestConfirmedId)) return;
 
-    const meMember = conversation.members.find((m) => m.user.id === meId);
-    const shouldRead =
-      !meMember ||
-      meMember.lastReadMessageId === null ||
-      compareObjectIds(meMember.lastReadMessageId, latestConfirmedId) < 0 ||
-      conversation.unreadCount > 0;
-
-    if (!shouldRead) return;
     const socket = getSocket();
     if (!socket.connected) return;
     socket.emit('message:read', { conversationId, messageId: latestConfirmedId });
@@ -151,7 +121,11 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         onRetryMessage={retryMessage}
       />
 
-      <Composer conversationId={conversationId} onSend={sendMessage} />
+      <Composer
+        conversationId={conversationId}
+        disabled={isLoadingMessages || isMessagesError}
+        onSend={sendMessage}
+      />
 
       {conversation.type === 'group' ? (
         <GroupInfoSheet

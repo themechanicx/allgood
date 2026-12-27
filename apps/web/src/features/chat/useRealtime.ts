@@ -13,6 +13,7 @@ import {
   applyNewMessageToConversations,
   applyPresenceToConversations,
   applyReadToConversations,
+  flattenMessages,
   getLatestConfirmedMessageId,
   markMessagesDeliveredInPages,
   mergeAfterMessagesInPages,
@@ -22,33 +23,16 @@ import {
   type MessagesInfiniteData,
   type MessagesPage,
 } from './messageCache';
-import { compareObjectIds } from './ticks';
+import {
+  flushDeliveredReceipts,
+  isDocumentActive,
+  receiptTracker,
+  shouldEmitReadReceipt,
+} from './receipts';
 import { CONVERSATIONS_QUERY_KEY, getMessagesQueryKey } from './useConversations';
 import { useTypingStore } from './useTypingStore';
 
 const MAX_CATCH_UP_PAGES = 20;
-const DELIVERED_BATCH_SIZE = 100;
-
-function isDocumentActive(): boolean {
-  return (
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible' &&
-    document.hasFocus()
-  );
-}
-
-function emitDeliveredBatches(
-  socket: ReturnType<typeof getSocket>,
-  conversationId: string,
-  messageIds: string[],
-) {
-  for (let i = 0; i < messageIds.length; i += DELIVERED_BATCH_SIZE) {
-    const batch = messageIds.slice(i, i + DELIVERED_BATCH_SIZE);
-    if (batch.length > 0) {
-      socket.emit('message:delivered', { conversationId, messageIds: batch });
-    }
-  }
-}
 
 export function useRealtime(): void {
   const queryClient = useQueryClient();
@@ -76,22 +60,24 @@ export function useRealtime(): void {
     let disposed = false;
 
     const markOpenConversationRead = (convId: string) => {
-      if (!isDocumentActive()) return;
+      if (!socket.connected || !isDocumentActive()) return;
       const msgData = queryClient.getQueryData<MessagesInfiniteData>(getMessagesQueryKey(convId));
       const latestId = getLatestConfirmedMessageId(msgData);
       if (!latestId) return;
 
       const convs = queryClient.getQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY);
       const conv = convs?.find((c) => c.id === convId);
-      const meMember = conv?.members.find((m) => m.user.id === userId);
-      if (
-        !meMember ||
-        meMember.lastReadMessageId === null ||
-        compareObjectIds(meMember.lastReadMessageId, latestId) < 0 ||
-        (conv && conv.unreadCount > 0)
-      ) {
+      if (shouldEmitReadReceipt(conv, userId, latestId)) {
         socket.emit('message:read', { conversationId: convId, messageId: latestId });
       }
+    };
+
+    const flushActiveReceipts = (convId: string) => {
+      const msgData = queryClient.getQueryData<MessagesInfiniteData>(getMessagesQueryKey(convId));
+      if (msgData) {
+        flushDeliveredReceipts(socket, convId, flattenMessages(msgData), userId);
+      }
+      markOpenConversationRead(convId);
     };
 
     const catchUpActiveConversation = async (convId: string) => {
@@ -124,37 +110,28 @@ export function useRealtime(): void {
         return;
       }
 
-      if (disposed || collected.length === 0) return;
+      if (disposed) return;
 
-      queryClient.setQueryData<MessagesInfiniteData>(key, (prev) =>
-        mergeAfterMessagesInPages(prev, collected),
-      );
-
-      const undelivered = collected
-        .filter(
-          (msg) =>
-            msg.type === 'text' &&
-            msg.senderId !== null &&
-            msg.senderId !== userId &&
-            !msg.deliveredTo.includes(userId),
-        )
-        .map((msg) => msg.id);
-
-      if (undelivered.length > 0) {
-        emitDeliveredBatches(socket, convId, undelivered);
+      if (collected.length > 0) {
+        queryClient.setQueryData<MessagesInfiniteData>(key, (prev) =>
+          mergeAfterMessagesInPages(prev, collected),
+        );
       }
 
-      if (activeConvIdRef.current === convId && isDocumentActive()) {
-        const newest = collected[collected.length - 1];
-        if (newest) {
-          socket.emit('message:read', { conversationId: convId, messageId: newest.id });
-        }
+      if (activeConvIdRef.current === convId) {
+        flushActiveReceipts(convId);
+      } else if (collected.length > 0) {
+        flushDeliveredReceipts(socket, convId, collected, userId);
       }
     };
 
     const onConnect = () => {
       if (!hasConnectedOnceRef.current) {
         hasConnectedOnceRef.current = true;
+        const openId = activeConvIdRef.current;
+        if (openId) {
+          flushActiveReceipts(openId);
+        }
         return;
       }
       void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
@@ -162,6 +139,10 @@ export function useRealtime(): void {
       if (openId) {
         void catchUpActiveConversation(openId);
       }
+    };
+
+    const onDisconnect = () => {
+      receiptTracker.clear();
     };
 
     const onMessageNew = (msg: MessageDTO) => {
@@ -176,11 +157,14 @@ export function useRealtime(): void {
       const isViewingAndFocused =
         activeConvIdRef.current === msg.conversationId && isDocumentActive();
 
-      if (isIncomingText) {
-        socket.emit('message:delivered', {
-          conversationId: msg.conversationId,
-          messageIds: [msg.id],
-        });
+      if (isIncomingText && socket.connected) {
+        if (!receiptTracker.hasEmitted(msg.conversationId, msg.id)) {
+          receiptTracker.markEmitted(msg.conversationId, [msg.id]);
+          socket.emit('message:delivered', {
+            conversationId: msg.conversationId,
+            messageIds: [msg.id],
+          });
+        }
         if (isViewingAndFocused) {
           socket.emit('message:read', {
             conversationId: msg.conversationId,
@@ -294,6 +278,7 @@ export function useRealtime(): void {
     };
 
     socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
     socket.on('message:new', onMessageNew);
     socket.on('message:delivered', onMessageDelivered);
     socket.on('message:read', onMessageRead);
@@ -309,6 +294,7 @@ export function useRealtime(): void {
     return () => {
       disposed = true;
       socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
       socket.off('message:new', onMessageNew);
       socket.off('message:delivered', onMessageDelivered);
       socket.off('message:read', onMessageRead);
@@ -321,6 +307,7 @@ export function useRealtime(): void {
       window.removeEventListener('focus', onFocusOrVisibility);
       document.removeEventListener('visibilitychange', onFocusOrVisibility);
       useTypingStore.getState().clearAll();
+      receiptTracker.clear();
       hasConnectedOnceRef.current = false;
       disconnectSocket();
     };

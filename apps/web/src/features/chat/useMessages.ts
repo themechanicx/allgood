@@ -82,7 +82,7 @@ export function useMessages(conversationId: string) {
 
       const markConfirmed = (confirmed: MessageDTO) => {
         queryClient.setQueryData<MessagesInfiniteData>(queryKey, (prev) =>
-          upsertMessageInPages(prev, confirmed, { seedIfMissing: true }).data,
+          upsertMessageInPages(prev, confirmed).data,
         );
         queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) => {
           const result = applyNewMessageToConversations(prev, confirmed, {
@@ -120,6 +120,8 @@ export function useMessages(conversationId: string) {
     (rawText: string): boolean => {
       const text = rawText.trim();
       if (!text || !meId) return false;
+      // Guard against sending before the initial history page has populated cache.
+      if (!queryClient.getQueryData<MessagesInfiniteData>(queryKey)) return false;
 
       const clientId = crypto.randomUUID();
       const optimistic: LocalMessage = {
@@ -136,7 +138,7 @@ export function useMessages(conversationId: string) {
       };
 
       queryClient.setQueryData<MessagesInfiniteData>(queryKey, (prev) =>
-        upsertMessageInPages(prev, optimistic, { seedIfMissing: true }).data,
+        upsertMessageInPages(prev, optimistic).data,
       );
 
       emitMessage(clientId, text);
