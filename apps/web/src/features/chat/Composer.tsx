@@ -321,7 +321,9 @@ export function Composer({
         ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm')
           ? 'audio/webm'
-          : '';
+          : MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : '';
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (ev) => {
@@ -335,8 +337,20 @@ export function Composer({
         setRecordSec(Math.floor((Date.now() - recordStartRef.current) / 1000));
       }, 500);
       recorder.start();
-    } catch {
-      toast.error('Microphone access denied');
+    } catch (err) {
+      const name =
+        typeof err === 'object' && err !== null && 'name' in err
+          ? String((err as { name?: unknown }).name ?? '')
+          : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        toast.error('Microphone blocked — allow mic permission in browser settings (lock icon in address bar)');
+      } else if (name === 'NotFoundError') {
+        toast.error('No microphone detected on this device');
+      } else if (name === 'NotReadableError') {
+        toast.error('Microphone is busy in another app');
+      } else {
+        toast.error('Could not access microphone');
+      }
     }
   };
 

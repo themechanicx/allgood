@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMembersSchema,
+  combineCountryAndPhone,
   createDirectSchema,
   createGroupSchema,
   demoJoinSchema,
   loginSchema,
   messageDeliveredSchema,
+  normalizePhone,
+  pushSubscriptionSchema,
   readSchema,
   registerSchema,
   renameGroupSchema,
@@ -212,6 +215,44 @@ describe('@chat/shared schemas', () => {
         setCookie: true,
       });
       expect(demoJoinSchema.safeParse({ token: '' }).success).toBe(false);
+    });
+  });
+
+  describe('pushSubscriptionSchema', () => {
+    const validKeys = { p256dh: 'test-p256dh-key', auth: 'test-auth-key' };
+
+    it('accepts major browser push service endpoints including fcm.googleapis.com', () => {
+      for (const endpoint of [
+        'https://fcm.googleapis.com/fcm/send/abc123',
+        'https://web.push.apple.com/xyz789',
+        'https://updates.push.services.mozilla.com/wpush/v2/abc',
+        'https://wns2-pn1p.notify.windows.com/abc',
+      ]) {
+        expect(pushSubscriptionSchema.safeParse({ endpoint, keys: validKeys }).success).toBe(true);
+      }
+    });
+
+    it('rejects non-HTTPS, localhost, and private IPv4/IPv6 endpoints', () => {
+      for (const endpoint of [
+        'http://fcm.googleapis.com/fcm/send/abc123',
+        'https://localhost/push',
+        'https://127.0.0.1/push',
+        'https://[fc00::1]/push',
+        'https://[fe80::1]/push',
+        'https://[::1]/push',
+      ]) {
+        expect(pushSubscriptionSchema.safeParse({ endpoint, keys: validKeys }).success).toBe(false);
+      }
+    });
+  });
+
+  describe('normalizePhone and combineCountryAndPhone', () => {
+    it('strips trunk 0 for UAE/India and preserves explicit international numbers', () => {
+      expect(combineCountryAndPhone('+971', '050 123 4567')).toBe('+971501234567');
+      expect(combineCountryAndPhone('+91', '09876543210')).toBe('+919876543210');
+      expect(combineCountryAndPhone('+91', '+971501234567')).toBe('+971501234567');
+      expect(normalizePhone('09876543210')).toBe('+919876543210');
+      expect(normalizePhone(combineCountryAndPhone('+971', '050 123 4567'))).toBe('+971501234567');
     });
   });
 });

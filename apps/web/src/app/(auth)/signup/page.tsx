@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { normalizePhone, registerSchema, type PublicUser } from '@chat/shared';
+import { combineCountryAndPhone, normalizePhone, registerSchema, type PublicUser } from '@chat/shared';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Mail, Phone } from 'lucide-react';
 import { ApiError, apiFetch } from '@/lib/api';
 import { resetClientSessionState } from '@/lib/resetSession';
@@ -62,7 +62,7 @@ function SignupFormInner() {
 
     let payload: { name: string; phone?: string; email?: string; password: string };
     if (mode === 'phone') {
-      const combined = phone.trim().startsWith('+') ? phone.trim() : `${countryCode}${phone.replace(/\D/g, '')}`;
+      const combined = combineCountryAndPhone(countryCode, phone);
       const norm = normalizePhone(combined);
       if (!norm) {
         setFormError('Enter a valid phone number.');

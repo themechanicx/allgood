@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { loginSchema, normalizePhone, type PublicUser } from '@chat/shared';
+import { combineCountryAndPhone, loginSchema, normalizePhone, type PublicUser } from '@chat/shared';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Mail, Phone } from 'lucide-react';
 import { ApiError, apiFetch } from '@/lib/api';
 import { resetClientSessionState } from '@/lib/resetSession';
@@ -37,7 +37,7 @@ export default function LoginPage() {
     setFormError(null);
 
     if (mode === 'phone') {
-      const combined = phone.trim().startsWith('+') ? phone.trim() : `${countryCode}${phone.replace(/\D/g, '')}`;
+      const combined = combineCountryAndPhone(countryCode, phone);
       const norm = normalizePhone(combined);
       if (!norm) {
         setFormError('Enter a valid phone number.');

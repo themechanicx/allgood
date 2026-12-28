@@ -16,6 +16,9 @@ export function normalizePhone(raw: string): string | null {
     const rest = cleaned.slice(1);
     return /^[1-9]\d{7,14}$/.test(rest) ? `+${rest}` : null;
   }
+  if (/^0[1-9]\d{9}$/.test(cleaned)) {
+    return `+91${cleaned.slice(1)}`;
+  }
   if (/^[1-9]\d{9}$/.test(cleaned)) {
     return `+91${cleaned}`;
   }
@@ -23,6 +26,15 @@ export function normalizePhone(raw: string): string | null {
     return `+${cleaned}`;
   }
   return null;
+}
+
+export function combineCountryAndPhone(countryCode: string, rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (trimmed.startsWith('+') || trimmed.startsWith('00')) {
+    return trimmed;
+  }
+  const digits = trimmed.replace(/\D/g, '').replace(/^0+/, '');
+  return digits ? `${countryCode}${digits}` : '';
 }
 
 export const phoneSchema = z
@@ -88,7 +100,7 @@ export const loginSchema = z
   });
 
 export const googleAuthSchema = z.object({
-  idToken: z.string().trim().min(20).max(4096),
+  idToken: z.string().trim().min(20).max(8192),
 });
 
 export const phoneLookupSchema = z.object({
@@ -743,16 +755,20 @@ export const pushSubscriptionSchema = z.object({
         const parsed = new URL(u);
         if (parsed.protocol !== 'https:') return false;
         const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        const isIpv6 = h.includes(':');
         if (
           !h ||
           h === 'localhost' ||
           h.endsWith('.local') ||
           h.endsWith('.internal') ||
-          h === '::1' ||
-          h === '::' ||
-          h.startsWith('fc') ||
-          h.startsWith('fd') ||
-          /^fe[89ab]/.test(h) ||
+          (isIpv6 &&
+            (h === '::1' ||
+              h === '::' ||
+              h.startsWith('::ffff:') ||
+              h.startsWith('fc') ||
+              h.startsWith('fd') ||
+              /^fe[89ab]/.test(h) ||
+              h.startsWith('ff'))) ||
           h.startsWith('0.') ||
           h.startsWith('127.') ||
           h.startsWith('10.') ||

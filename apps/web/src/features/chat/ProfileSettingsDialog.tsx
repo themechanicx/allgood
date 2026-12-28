@@ -115,13 +115,16 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
     setSaving(true);
     try {
       const cleanUsername = username.trim().toLowerCase().replace(/^@/, '');
+      const rawLink = websiteLink.trim();
+      const normalizedLink =
+        rawLink && !/^https?:\/\//i.test(rawLink) ? `https://${rawLink}` : rawLink;
       const updated = await apiFetch<PublicUser>('/api/users/me', {
         method: 'PATCH',
         body: JSON.stringify({
           name: trimmed,
           username: cleanUsername || null,
           phone: phone.trim() || null,
-          websiteLink: websiteLink.trim() || null,
+          websiteLink: normalizedLink || null,
           bio: bio.trim() || null,
         }),
       });
@@ -424,7 +427,7 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
                     : pushStatus === 'unconfigured'
                       ? 'Add VAPID keys on the server to activate push.'
                       : pushStatus === 'denied'
-                        ? 'Blocked in browser permissions.'
+                        ? 'Blocked in browser — tap the lock icon in your address bar → Permissions → Allow Notifications, then reload.'
                         : pushStatus === 'unsupported'
                           ? 'Not supported in this browser.'
                           : 'Get notified when Relay is in the background.'}

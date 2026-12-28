@@ -8,7 +8,7 @@ import type {
   PhoneInviteDTO,
   PublicUser,
 } from '@chat/shared';
-import { normalizePhone } from '@chat/shared';
+import { combineCountryAndPhone, normalizePhone } from '@chat/shared';
 import {
   Check,
   Copy,
@@ -131,9 +131,7 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
     setPhoneResult(null);
     setCopiedInvite(false);
 
-    const combined = phoneInput.trim().startsWith('+')
-      ? phoneInput.trim()
-      : `${countryCode}${phoneInput.replace(/\D/g, '')}`;
+    const combined = combineCountryAndPhone(countryCode, phoneInput);
     const normalized = normalizePhone(combined);
     if (!normalized) {
       setPhoneError('Enter a valid phone number (e.g. 9876543210 or +919876543210).');

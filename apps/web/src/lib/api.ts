@@ -13,6 +13,7 @@ const SKIP_REFRESH_PATHS = new Set([
   '/api/auth/refresh',
   '/api/auth/login',
   '/api/auth/register',
+  '/api/auth/google',
   '/api/auth/logout',
 ]);
 

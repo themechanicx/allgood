@@ -26,6 +26,7 @@ interface CallStoreState {
   strokes: StrokePayload[];
   note: NotePayload;
   statusText: string;
+  mediaError: 'denied' | 'gesture_required' | 'unavailable' | null;
 
   setIncomingCall: (call: ActiveCallDTO | null) => void;
   setActiveCall: (call: ActiveCallDTO | null) => void;
@@ -43,6 +44,7 @@ interface CallStoreState {
   clearStrokes: () => void;
   setNote: (note: NotePayload) => void;
   setStatusText: (text: string) => void;
+  setMediaError: (err: 'denied' | 'gesture_required' | 'unavailable' | null) => void;
   resetCall: () => void;
 }
 
@@ -64,6 +66,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
   strokes: [],
   note: { text: '// Shared call notes\n', language: 'ts' },
   statusText: '',
+  mediaError: null,
 
   setIncomingCall: (incomingCall) => set({ incomingCall }),
   setActiveCall: (activeCall) => set({ activeCall }),
@@ -154,6 +157,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
   clearStrokes: () => set({ strokes: [] }),
   setNote: (note) => set({ note }),
   setStatusText: (statusText) => set({ statusText }),
+  setMediaError: (mediaError) => set({ mediaError }),
   resetCall: () =>
     set({
       activeCall: null,
@@ -166,6 +170,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
       strokes: [],
       note: { text: '// Shared call notes\n', language: 'ts' },
       statusText: '',
+      mediaError: null,
     }),
 }));
 

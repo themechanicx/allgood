@@ -168,6 +168,7 @@ export function CallOverlay() {
   const minimized = useCallStore((s) => s.minimized);
   const collabOpen = useCallStore((s) => s.collabOpen);
   const statusText = useCallStore((s) => s.statusText);
+  const mediaError = useCallStore((s) => s.mediaError);
   const setMinimized = useCallStore((s) => s.setMinimized);
   const setCollabOpen = useCallStore((s) => s.setCollabOpen);
 
@@ -447,6 +448,24 @@ export function CallOverlay() {
             <Volume2 className="size-4" aria-hidden="true" />
             Tap to enable call audio
           </button>
+        </div>
+      ) : null}
+
+      {mediaError || !localStream || localStream.getAudioTracks().length === 0 ? (
+        <div className="flex shrink-0 flex-col items-center gap-1 px-4 pt-3 text-center">
+          <button
+            type="button"
+            onClick={() => void callManager.requestMediaAccess(activeCall.kind)}
+            className="inline-flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1.5 text-xs font-semibold text-[#111b21] shadow-lg transition-colors hover:bg-amber-400"
+          >
+            <Mic className="size-4" aria-hidden="true" />
+            {activeCall.kind === 'video' ? 'Enable Mic & Camera' : 'Enable Microphone'}
+          </button>
+          {mediaError === 'denied' ? (
+            <p className="max-w-xs text-[11px] text-amber-200/90">
+              Blocked in browser settings — tap the lock icon in the address bar → Permissions → Allow, then tap retry.
+            </p>
+          ) : null}
         </div>
       ) : null}
 

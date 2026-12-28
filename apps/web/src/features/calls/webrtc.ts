@@ -43,32 +43,211 @@ class RelayCallManager {
     }
   }
 
-  private async acquireLocalMedia(kind: CallKind): Promise<MediaStream | null> {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      return null;
+  private async classifyMediaError(
+    lastErr: unknown,
+    kind: CallKind,
+  ): Promise<'denied' | 'gesture_required' | 'unavailable'> {
+    const errName =
+      typeof lastErr === 'object' && lastErr !== null && 'name' in lastErr
+        ? String((lastErr as { name?: unknown }).name ?? '')
+        : '';
+    const isPermErr =
+      errName === 'NotAllowedError' ||
+      errName === 'PermissionDeniedError' ||
+      errName === 'SecurityError';
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      try {
+        const permName = (kind === 'video' ? 'camera' : 'microphone') as PermissionName;
+        const micPerm = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+        if (micPerm.state === 'denied') return 'denied';
+        if (permName === 'camera') {
+          const camPerm = await navigator.permissions.query({ name: permName });
+          if (camPerm.state === 'denied' && micPerm.state !== 'granted') return 'denied';
+        }
+      } catch {
+        // Ignore unsupported Permissions API query (e.g. Safari/Firefox).
+      }
     }
-    try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: AUDIO_CONSTRAINTS,
-        video:
-          kind === 'video'
-            ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
-            : false,
-      });
-    } catch {
-      if (kind === 'video') {
-        // Fallback to audio-only when camera is unavailable.
-        try {
-          return await navigator.mediaDevices.getUserMedia({
-            audio: AUDIO_CONSTRAINTS,
-            video: false,
-          });
-        } catch {
-          return null;
+    return isPermErr ? 'gesture_required' : 'unavailable';
+  }
+
+  private async acquireLocalMedia(kind: CallKind): Promise<{
+    stream: MediaStream | null;
+    error: 'denied' | 'gesture_required' | 'unavailable' | null;
+    hadVideoFallback?: boolean;
+  }> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return { stream: null, error: 'unavailable' };
+    }
+    const isPermErr = (err: unknown) => {
+      const name =
+        typeof err === 'object' && err !== null && 'name' in err
+          ? String((err as { name?: unknown }).name ?? '')
+          : '';
+      return name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError';
+    };
+
+    let lastErr: unknown = null;
+    if (kind === 'video') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: AUDIO_CONSTRAINTS,
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        });
+        return { stream, error: null };
+      } catch (err) {
+        lastErr = err;
+        if (!isPermErr(err)) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+            return { stream, error: null };
+          } catch (err2) {
+            lastErr = err2;
+          }
         }
       }
-      return null;
+      // Fallback to audio-only when camera is unavailable or blocked.
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: AUDIO_CONSTRAINTS,
+          video: false,
+        });
+        return { stream, error: null, hadVideoFallback: true };
+      } catch (err3) {
+        lastErr = err3;
+        if (!isPermErr(err3)) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            return { stream, error: null, hadVideoFallback: true };
+          } catch (err4) {
+            lastErr = err4;
+          }
+        }
+      }
+      return { stream: null, error: await this.classifyMediaError(lastErr, 'video') };
     }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: AUDIO_CONSTRAINTS,
+        video: false,
+      });
+      return { stream, error: null };
+    } catch (err) {
+      lastErr = err;
+      if (!isPermErr(err)) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          return { stream, error: null };
+        } catch (err2) {
+          lastErr = err2;
+        }
+      }
+    }
+    return { stream: null, error: await this.classifyMediaError(lastErr, 'audio') };
+  }
+
+  private notifyMediaError(error: 'denied' | 'gesture_required' | 'unavailable'): void {
+    if (error === 'denied') {
+      toast.warning(
+        'Mic/camera is blocked in browser site settings — tap the lock icon in your address bar → Permissions → Allow, then tap Enable Mic & Camera.',
+      );
+    } else if (error === 'gesture_required') {
+      toast.warning('Tap "Enable Mic & Camera" to allow browser access for this call.');
+    } else {
+      toast.warning('No working microphone found — check if another app is using it.');
+    }
+  }
+
+  private async renegotiateAllPeers(callId: string): Promise<void> {
+    for (const [peerId, pc] of this.pcs.entries()) {
+      if (pc.signalingState !== 'stable') continue;
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        getSocket().emit('call:offer', {
+          callId,
+          toUserId: peerId,
+          sdp: { type: offer.type, sdp: offer.sdp },
+        });
+      } catch {
+        // Ignore transient renegotiation errors if call ends.
+      }
+    }
+  }
+
+  async requestMediaAccess(kind?: CallKind): Promise<boolean> {
+    const store = useCallStore.getState();
+    const call = store.activeCall;
+    const targetKind: CallKind = kind ?? call?.kind ?? 'audio';
+    const mediaResult = await this.acquireLocalMedia(targetKind);
+    if (!mediaResult.stream) {
+      store.setMediaError(mediaResult.error);
+      if (mediaResult.error) this.notifyMediaError(mediaResult.error);
+      return false;
+    }
+
+    const acquired = mediaResult.stream;
+    const prevStream = store.localStream;
+    const nextTracks: MediaStreamTrack[] = [];
+    const newAudio = acquired.getAudioTracks()[0] ?? null;
+    const newVideo = acquired.getVideoTracks()[0] ?? null;
+
+    if (prevStream) {
+      for (const t of prevStream.getTracks()) {
+        if ((t.kind === 'audio' && newAudio) || (t.kind === 'video' && newVideo)) {
+          t.stop();
+        } else {
+          nextTracks.push(t);
+        }
+      }
+    }
+    if (newAudio) {
+      newAudio.enabled = true;
+      nextTracks.push(newAudio);
+    }
+    if (newVideo) {
+      newVideo.enabled = true;
+      this.cameraTrack = newVideo;
+      nextTracks.push(newVideo);
+    }
+
+    const combined = new MediaStream(nextTracks);
+    store.setLocalStream(combined);
+    store.setMediaError(null);
+    const nextMedia = {
+      ...store.mediaState,
+      audioEnabled: combined.getAudioTracks().length > 0 ? (newAudio ? true : store.mediaState.audioEnabled) : false,
+      videoEnabled: combined.getVideoTracks().length > 0 ? (newVideo ? true : store.mediaState.videoEnabled) : false,
+    };
+    store.setMediaState(nextMedia);
+
+    let needsRenegotiation = false;
+    for (const pc of this.pcs.values()) {
+      for (const track of [newAudio, newVideo]) {
+        if (!track) continue;
+        const sender = pc.getSenders().find((s) => s.track?.kind === track.kind);
+        if (sender) {
+          await sender.replaceTrack(track).catch(() => undefined);
+        } else {
+          pc.addTrack(track, combined);
+          needsRenegotiation = true;
+        }
+      }
+    }
+    if (call) {
+      getSocket().emit('call:media-state', {
+        callId: call.callId,
+        ...nextMedia,
+      });
+      if (needsRenegotiation) {
+        await this.renegotiateAllPeers(call.callId);
+      }
+    }
+    toast.success(
+      newVideo ? 'Microphone & camera enabled' : 'Microphone enabled',
+    );
+    return true;
   }
 
   private handleCollabPayload(kind: 'stroke' | 'clear' | 'note', payload: unknown): void {
@@ -238,9 +417,11 @@ class RelayCallManager {
     stopAllRingtones();
     primeCallAudio();
     const myAttempt = ++this.attemptId;
-    await this.fetchIceServers();
-    if (this.attemptId !== myAttempt) return;
-    const localStream = await this.acquireLocalMedia(kind);
+    // Call getUserMedia synchronously inside the user tap gesture (parallel with ICE fetch).
+    const mediaPromise = this.acquireLocalMedia(kind);
+    const icePromise = this.fetchIceServers();
+    const [mediaResult] = await Promise.all([mediaPromise, icePromise]);
+    const localStream = mediaResult.stream;
     if (this.attemptId !== myAttempt) {
       localStream?.getTracks().forEach((t) => t.stop());
       return;
@@ -251,7 +432,13 @@ class RelayCallManager {
     if (!this.cameraTrack) initialMedia.videoEnabled = false;
     if (!localStream || localStream.getAudioTracks().length === 0) {
       initialMedia.audioEnabled = false;
-      toast.warning('Microphone unavailable — allow mic permission so they can hear you');
+      store.setMediaError(mediaResult.error ?? 'unavailable');
+      this.notifyMediaError(mediaResult.error ?? 'unavailable');
+    } else {
+      store.setMediaError(null);
+      if (mediaResult.hadVideoFallback) {
+        toast.info('Camera unavailable — continuing with voice only');
+      }
     }
     store.setLocalStream(localStream);
     store.setMediaState(initialMedia);
@@ -306,9 +493,11 @@ class RelayCallManager {
     this.joiningCallId = call.callId;
 
     const myAttempt = ++this.attemptId;
-    await this.fetchIceServers();
-    if (this.attemptId !== myAttempt) return;
-    const localStream = await this.acquireLocalMedia(call.kind);
+    // Call getUserMedia synchronously inside the user tap gesture (parallel with ICE fetch).
+    const mediaPromise = this.acquireLocalMedia(call.kind);
+    const icePromise = this.fetchIceServers();
+    const [mediaResult] = await Promise.all([mediaPromise, icePromise]);
+    const localStream = mediaResult.stream;
     if (this.attemptId !== myAttempt) {
       localStream?.getTracks().forEach((t) => t.stop());
       return;
@@ -319,7 +508,13 @@ class RelayCallManager {
     if (!this.cameraTrack) initialMedia.videoEnabled = false;
     if (!localStream || localStream.getAudioTracks().length === 0) {
       initialMedia.audioEnabled = false;
-      toast.warning('Microphone unavailable — allow mic permission so they can hear you');
+      store.setMediaError(mediaResult.error ?? 'unavailable');
+      this.notifyMediaError(mediaResult.error ?? 'unavailable');
+    } else {
+      store.setMediaError(null);
+      if (mediaResult.hadVideoFallback) {
+        toast.info('Camera unavailable — continuing with voice only');
+      }
     }
     store.setLocalStream(localStream);
     store.setMediaState(initialMedia);
@@ -446,6 +641,10 @@ class RelayCallManager {
   toggleAudio(): void {
     const store = useCallStore.getState();
     const next = !store.mediaState.audioEnabled;
+    if (next && (!store.localStream || store.localStream.getAudioTracks().length === 0)) {
+      void this.requestMediaAccess('audio');
+      return;
+    }
     store.localStream?.getAudioTracks().forEach((t) => {
       t.enabled = next;
     });
@@ -462,6 +661,10 @@ class RelayCallManager {
   toggleVideo(): void {
     const store = useCallStore.getState();
     const next = !store.mediaState.videoEnabled;
+    if (next && (!store.localStream || store.localStream.getVideoTracks().length === 0)) {
+      void this.requestMediaAccess('video');
+      return;
+    }
     store.localStream?.getVideoTracks().forEach((t) => {
       t.enabled = next;
     });
