@@ -148,6 +148,73 @@ export interface CallHistoryItemDTO {
   createdAt: string;
 }
 
+export interface BackupCountsDTO {
+  conversations: number;
+  messages: number;
+  contacts: number;
+  pendingInvites: number;
+  starredMessages: number;
+}
+
+export interface BackupStatusDTO {
+  cloudSynced: boolean;
+  isDemo: boolean;
+  autoBackup: 'off' | 'daily' | 'weekly';
+  lastBackupAt: string | null;
+  sizeBytes: number;
+  counts: BackupCountsDTO;
+}
+
+export interface BackupExportDTO {
+  version: 1;
+  exportedAt: string;
+  profile: {
+    id: string;
+    name: string;
+    email: string;
+    phone: string | null;
+    username: string | null;
+    bio: string | null;
+    websiteLink: string | null;
+    privacy: PrivacySettingsDTO;
+  };
+  contacts: Array<{
+    userId: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+    username: string | null;
+  }>;
+  pendingInvites: Array<{
+    phone: string;
+    displayName: string | null;
+    status: 'pending' | 'accepted';
+  }>;
+  starredMessageIds: string[];
+  conversations: Array<{
+    conversationId: string;
+    type: ConversationType;
+    name: string | null;
+    memberIds: string[];
+    updatedAt: string;
+    messages: Array<{
+      id: string;
+      senderId: string | null;
+      type: MessageType;
+      text: string;
+      createdAt: string;
+    }>;
+  }>;
+}
+
+export interface RestoreBackupResultDTO {
+  ok: true;
+  restoredContacts: number;
+  restoredInvites: number;
+  restoredStarred: number;
+  profileUpdated: boolean;
+}
+
 export type MessageType =
   | 'text'
   | 'image'

@@ -97,6 +97,10 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 | Phone contact search, system phone contacts import (`navigator.contacts.select` + `.vcf` fallback) & non-user pending invite auto-connect | `VERIFIED` | `POST /api/contacts/by-phone`, `POST /api/contacts/lookup-phones`, `GET /api/contacts/invites` + Playwright E2E (Case 1 + Case 2) |
 | Google Sign-In endpoint (`GET /api/auth/providers`, `POST /api/auth/google`) | `VERIFIED` | Verifies `oauth2.googleapis.com/tokeninfo` (tested w/ mock); honestly returns `503 GOOGLE_AUTH_NOT_CONFIGURED` until `GOOGLE_CLIENT_ID` is set on Render |
 | Call history API & panel (`GET /api/calls/history`) | `VERIFIED` | Hydrates latest 50 call records with direction, duration & 1-click callback + integration test |
+| Mobile/PWA Back navigation guard & deep-link safe return to `/chat` | `VERIFIED` | `ChatHeader.tsx` smart back + `ChatShell.tsx` `popstate` guard & double-back exit toast + Playwright E2E |
+| Auto-saved contacts on DM, sign-out offline cache reset & Saved Contacts section | `VERIFIED` | `conversation.service.ts` `$addToSet` both peers + `clearOfflineCache()` + `NewChatDialog.tsx` + `backup-persistence.test.ts` & E2E |
+| Cloud & encrypted local Chat Backup / Restore (`AES-256-GCM` PBKDF2 optional passphrase) | `VERIFIED` | `userBackup.model.ts`, `/api/users/me/backup/*`, `BackupDialog.tsx` + `backup-persistence.test.ts` & E2E |
+| Upgraded Status / Stories composer & viewer (media preview, fonts, 6s auto-advance, pause, cross-group advance) | `VERIFIED` | `StoriesBar.tsx`, `UpdatesPanel.tsx`, `CreateStoryDialog.tsx`, `StoryViewerModal.tsx` + Playwright E2E |
 
 ---
 

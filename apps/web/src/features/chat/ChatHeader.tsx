@@ -1,7 +1,8 @@
 'use client';
 
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type { ActiveCallDTO, CallKind, ConversationDTO } from '@chat/shared';
+import { useNavStore } from '@/stores/nav';
 import {
   ArrowLeft,
   Flag,
@@ -56,6 +57,7 @@ export function ChatHeader({
   onOpenStore,
   onOpenGroupInfo,
 }: ChatHeaderProps) {
+  const router = useRouter();
   const isGroup = conversation.type === 'group';
   const other = isGroup ? null : getOtherMember(conversation, meId);
   const title = getConversationTitle(conversation, meId);
@@ -76,10 +78,23 @@ export function ChatHeader({
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-2 sm:px-4">
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-        <Button asChild variant="ghost" size="icon" className="size-11 shrink-0 md:hidden">
-          <Link href="/chat" aria-label="Back to conversations">
-            <ArrowLeft className="size-5" aria-hidden="true" />
-          </Link>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Back to conversations"
+          onClick={() => {
+            const nav = useNavStore.getState();
+            nav.setActiveSection('chats');
+            if (nav.visitedChatList) {
+              router.back();
+            } else {
+              router.replace('/chat');
+            }
+          }}
+          className="size-11 shrink-0 md:hidden"
+        >
+          <ArrowLeft className="size-5" aria-hidden="true" />
         </Button>
 
         <ChatAvatar

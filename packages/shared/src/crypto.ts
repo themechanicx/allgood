@@ -265,3 +265,17 @@ export async function importEncryptedKeyBackup(
   );
   return JSON.parse(new TextDecoder().decode(pt)) as JsonWebKey;
 }
+
+export async function exportEncryptedJsonBackup(
+  data: unknown,
+  passphrase: string,
+): Promise<EncryptedKeyBackup> {
+  return exportEncryptedKeyBackup(data as JsonWebKey, passphrase);
+}
+
+export async function importEncryptedJsonBackup<T = unknown>(
+  backup: EncryptedKeyBackup,
+  passphrase: string,
+): Promise<T> {
+  return (await importEncryptedKeyBackup(backup, passphrase)) as unknown as T;
+}

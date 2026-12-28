@@ -493,6 +493,14 @@ export function createConversationService({
     const [first, second] = [actorHex, targetHex].sort();
     const directKey = isSecretChat ? `secret:${first}:${second}` : `${first}:${second}`;
 
+    // Auto-save real peers to both users' permanent MongoDB contacts list so they persist across sign-out/sign-in.
+    if (!actor.isDemo && !actor.isGuest && !target.isDemo && !target.isBot && !target.isGuest) {
+      await Promise.all([
+        User.updateOne({ _id: actorOid }, { $addToSet: { contactUserIds: targetOid } }),
+        User.updateOne({ _id: targetOid }, { $addToSet: { contactUserIds: actorOid } }),
+      ]).catch(() => undefined);
+    }
+
     const existing = await Conversation.findOne({ directKey }).exec();
     if (existing) {
       return { conversation: await toDTO(existing, actorHex), created: false };

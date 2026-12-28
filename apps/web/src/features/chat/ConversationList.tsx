@@ -9,6 +9,7 @@ import {
   Bot,
   Building2,
   Check,
+  CloudUpload,
   LayoutGrid,
   Lock,
   LogOut,
@@ -48,12 +49,14 @@ import { CreateCommunityDialog } from '@/features/communities/CreateCommunityDia
 import { AppsPanel } from '@/features/platform/AppsPanel';
 import { PlatformHubDialog } from '@/features/platform/PlatformHubDialog';
 import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
+import { BackupDialog } from '@/features/settings/BackupDialog';
 import { ProfilePanel } from '@/features/settings/ProfilePanel';
 import { SavedMessagesPanel } from '@/features/settings/SavedMessagesPanel';
 import { SettingsPanel } from '@/features/settings/SettingsPanel';
 import { StoriesBar } from '@/features/stories/StoriesBar';
 import { UpdatesPanel } from '@/features/updates/UpdatesPanel';
 import { apiFetch } from '@/lib/api';
+import { clearOfflineCache } from '@/lib/offlineDb';
 import { disconnectSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
@@ -281,6 +284,7 @@ export function ConversationList() {
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newCommunityOpen, setNewCommunityOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
   const [starredOpen, setStarredOpen] = useState(false);
   const [platformOpen, setPlatformOpen] = useState(false);
 
@@ -322,7 +326,9 @@ export function ConversationList() {
     }
     disconnectSocket();
     useTypingStore.getState().clearAll();
+    setActiveSection('chats');
     queryClient.clear();
+    void clearOfflineCache();
     clearAuth();
     router.replace('/login');
   };
@@ -441,6 +447,10 @@ export function ConversationList() {
               <DropdownMenuItem onSelect={() => setProfileOpen(true)}>
                 <UserCog className="size-4" aria-hidden="true" />
                 Profile &amp; settings
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setBackupOpen(true)}>
+                <CloudUpload className="size-4" aria-hidden="true" />
+                Chat Backup
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setStarredOpen(true)}>
                 <Star className="size-4" aria-hidden="true" />
@@ -615,6 +625,7 @@ export function ConversationList() {
         ) : activeSection === 'settings' ? (
           <SettingsPanel
             onOpenProfileDialog={() => setProfileOpen(true)}
+            onOpenBackupDialog={() => setBackupOpen(true)}
             onSignOut={() => void handleSignOut()}
           />
         ) : activeSection === 'profile' ? (
@@ -807,6 +818,7 @@ export function ConversationList() {
         }}
       />
       <ProfileSettingsDialog open={profileOpen} onOpenChange={setProfileOpen} />
+      <BackupDialog open={backupOpen} onOpenChange={setBackupOpen} />
       <StarredMessagesDialog open={starredOpen} onOpenChange={setStarredOpen} />
       <PlatformHubDialog open={platformOpen} onOpenChange={setPlatformOpen} />
     </div>

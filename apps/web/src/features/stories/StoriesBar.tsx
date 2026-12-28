@@ -15,7 +15,7 @@ export function StoriesBar() {
   const user = useAuth((s) => s.user);
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
-  const [activeGroup, setActiveGroup] = useState<StoryGroupDTO | null>(null);
+  const [activeAuthorId, setActiveAuthorId] = useState<string | null>(null);
 
   const { data: groups = [] } = useQuery<StoryGroupDTO[]>({
     queryKey: ['stories'],
@@ -29,34 +29,42 @@ export function StoriesBar() {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['stories'] });
   const myGroup = groups.find((g) => g.author.id === user.id) ?? null;
   const otherGroups = groups.filter((g) => g.author.id !== user.id);
+  const orderedGroups = myGroup ? [myGroup, ...otherGroups] : otherGroups;
+  const activeGroup = activeAuthorId
+    ? (orderedGroups.find((g) => g.author.id === activeAuthorId) ?? null)
+    : null;
 
   return (
-    <div className="shrink-0 border-b border-border/60 px-3 py-2">
-      <div className="relay-scroll flex items-center gap-2.5 overflow-x-auto pb-0.5">
+    <div className="shrink-0 border-b border-border/60 px-3 py-2.5">
+      <div className="relay-scroll flex items-center gap-3 overflow-x-auto pb-0.5">
         <div className="flex shrink-0 flex-col items-center gap-1">
           <div className="relative">
             <button
               type="button"
-              onClick={() => (myGroup ? setActiveGroup(myGroup) : setCreateOpen(true))}
+              onClick={() => (myGroup ? setActiveAuthorId(myGroup.author.id) : setCreateOpen(true))}
               aria-label={myGroup ? 'My story' : 'Your story'}
               className={cn(
-                'block rounded-full p-0.5 focus-visible:outline-2 focus-visible:outline-ring',
-                myGroup ? 'bg-gradient-to-tr from-emerald-500 to-teal-400' : 'bg-border',
+                'block rounded-full p-[2.5px] transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-ring',
+                myGroup
+                  ? 'bg-gradient-to-tr from-[#075E54] via-[#179c67] to-[#25D366]'
+                  : 'bg-border/90',
               )}
             >
-              <ChatAvatar name={user.name} seed={user.id} avatarUrl={user.avatarUrl} size="sm" />
+              <span className="block rounded-full bg-card p-[2px]">
+                <ChatAvatar name={user.name} seed={user.id} avatarUrl={user.avatarUrl} size="md" />
+              </span>
             </button>
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
               aria-label="Add story"
-              className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-card focus-visible:outline-2 focus-visible:outline-ring"
+              className="absolute right-0 bottom-0 flex size-5 items-center justify-center rounded-full bg-[#25D366] text-[#04241a] shadow-xs ring-2 ring-card hover:bg-[#1ebc5a] focus-visible:outline-2 focus-visible:outline-ring"
             >
-              <Plus className="size-2.5" aria-hidden="true" />
+              <Plus className="size-3 stroke-[2.75]" aria-hidden="true" />
             </button>
           </div>
-          <span className="max-w-12 truncate text-[10px] text-muted-foreground">
-            {myGroup ? 'My story' : 'Add'}
+          <span className="max-w-14 truncate text-[11px] font-medium text-muted-foreground">
+            {myGroup ? `My story (${myGroup.stories.length})` : 'My Status'}
           </span>
         </div>
 
@@ -64,25 +72,27 @@ export function StoriesBar() {
           <button
             key={g.author.id}
             type="button"
-            onClick={() => setActiveGroup(g)}
-            className="flex shrink-0 flex-col items-center gap-1 focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() => setActiveAuthorId(g.author.id)}
+            className="flex shrink-0 flex-col items-center gap-1 transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-ring"
           >
             <span
               className={cn(
-                'rounded-full p-0.5',
+                'rounded-full p-[2.5px]',
                 g.hasUnviewed
-                  ? 'bg-gradient-to-tr from-emerald-500 via-teal-400 to-sky-500'
-                  : 'bg-border',
+                  ? 'bg-gradient-to-tr from-[#075E54] via-[#179c67] to-[#25D366]'
+                  : 'bg-muted-foreground/35',
               )}
             >
-              <ChatAvatar
-                name={g.author.name}
-                seed={g.author.id}
-                avatarUrl={g.author.avatarUrl}
-                size="sm"
-              />
+              <span className="block rounded-full bg-card p-[2px]">
+                <ChatAvatar
+                  name={g.author.name}
+                  seed={g.author.id}
+                  avatarUrl={g.author.avatarUrl}
+                  size="md"
+                />
+              </span>
             </span>
-            <span className="max-w-12 truncate text-[10px] text-foreground">
+            <span className="max-w-14 truncate text-[11px] font-medium text-foreground">
               {g.author.name.split(/\s+/)[0]}
             </span>
           </button>
@@ -92,8 +102,10 @@ export function StoriesBar() {
       <CreateStoryDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={refresh} />
       <StoryViewerModal
         group={activeGroup}
+        allGroups={orderedGroups}
         meId={user.id}
-        onClose={() => setActiveGroup(null)}
+        onSelectGroup={(id) => setActiveAuthorId(id)}
+        onClose={() => setActiveAuthorId(null)}
         onMutated={refresh}
       />
     </div>

@@ -15,10 +15,14 @@ export type NavSection =
 
 interface NavState {
   activeSection: NavSection;
+  visitedChatList: boolean;
   setActiveSection: (section: NavSection) => void;
+  markVisitedChatList: () => void;
 }
 
 export const useNavStore = create<NavState>((set) => ({
   activeSection: 'chats',
+  visitedChatList: false,
   setActiveSection: (activeSection) => set({ activeSection }),
+  markVisitedChatList: () => set({ visitedChatList: true }),
 }));

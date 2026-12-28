@@ -1,7 +1,15 @@
 import {
   closeFriendsSchema,
+  cloudBackupInputSchema,
   normalizePhone,
+  restoreBackupSchema,
   updateProfileSchema,
+  type BackupCountsDTO,
+  type BackupExportDTO,
+  type BackupStatusDTO,
+  type CloudBackupInput,
+  type RestoreBackupInput,
+  type RestoreBackupResultDTO,
   type UpdateProfileInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
@@ -9,10 +17,14 @@ import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
+import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
+import { Message } from '../messages/message.model.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
 import { AuditLog } from '../safety/auditLog.model.js';
+import { PhoneInvite } from './phoneInvite.model.js';
 import { User } from './user.model.js';
+import { UserBackup } from './userBackup.model.js';
 
 export interface UserRouterDeps {
   requireAuth: RequestHandler;
@@ -342,6 +354,352 @@ export function createUserRouter({
         .limit(50)
         .exec();
       res.status(200).json(logs.map((l) => l.toDTO()));
+    }),
+  );
+
+  async function buildUserBackupPayload(userId: string): Promise<{
+    isDemo: boolean;
+    counts: BackupCountsDTO;
+    payload: BackupExportDTO;
+    snapshotJson: string;
+    sizeBytes: number;
+  }> {
+    const actorOid = parseObjectId(userId, 'user ID');
+    const actor = await User.findById(actorOid).exec();
+    if (!actor) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+
+    const contactIds = actor.contactUserIds ?? [];
+    const [contactUsers, invites, convs] = await Promise.all([
+      contactIds.length > 0 ? User.find({ _id: { $in: contactIds } }).exec() : Promise.resolve([]),
+      PhoneInvite.find({ inviterId: actorOid }).sort({ updatedAt: -1 }).limit(500).lean(),
+      Conversation.find({ 'members.userId': actorOid }).sort({ updatedAt: -1 }).limit(200).lean(),
+    ]);
+
+    const convIds = convs.map((c) => c._id);
+    const totalMessages =
+      convIds.length > 0 ? await Message.countDocuments({ conversationId: { $in: convIds } }) : 0;
+
+    const convExports: BackupExportDTO['conversations'] = [];
+    for (const c of convs) {
+      const msgs = await Message.find({ conversationId: c._id })
+        .sort({ createdAt: -1 })
+        .limit(500)
+        .select({ senderId: 1, type: 1, text: 1, createdAt: 1 })
+        .lean();
+      msgs.reverse();
+      convExports.push({
+        conversationId: c._id.toString(),
+        type: c.type,
+        name: c.name ?? null,
+        memberIds: c.members.map((m) => m.userId.toString()),
+        updatedAt: c.updatedAt.toISOString(),
+        messages: msgs.map((m) => ({
+          id: m._id.toString(),
+          senderId: m.senderId ? m.senderId.toString() : null,
+          type: m.type,
+          text: m.text ?? '',
+          createdAt: m.createdAt.toISOString(),
+        })),
+      });
+    }
+
+    const publicActor = actor.toPublic(null);
+    const payload: BackupExportDTO = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      profile: {
+        id: publicActor.id,
+        name: publicActor.name,
+        email: publicActor.email,
+        phone: actor.phone ?? null,
+        username: actor.username ?? null,
+        bio: actor.bio ?? null,
+        websiteLink: actor.websiteLink ?? null,
+        privacy: {
+          showLastSeen: actor.privacy?.showLastSeen ?? 'everyone',
+          sendReadReceipts: actor.privacy?.sendReadReceipts ?? true,
+        },
+      },
+      contacts: contactUsers.map((u) => {
+        const pub = u.toPublic(null);
+        return {
+          userId: pub.id,
+          name: pub.name,
+          phone: u.phone ?? null,
+          email: pub.email || null,
+          username: u.username ?? null,
+        };
+      }),
+      pendingInvites: invites.map((i) => ({
+        phone: i.phone,
+        displayName: i.displayName ?? null,
+        status: i.status,
+      })),
+      starredMessageIds: (actor.starredMessageIds ?? []).map((id) => id.toString()),
+      conversations: convExports,
+    };
+
+    const snapshotJson = JSON.stringify(payload);
+    const sizeBytes = Buffer.byteLength(snapshotJson, 'utf8');
+    const counts: BackupCountsDTO = {
+      conversations: convs.length,
+      messages: totalMessages,
+      contacts: contactUsers.length,
+      pendingInvites: invites.filter((i) => i.status === 'pending').length,
+      starredMessages: (actor.starredMessageIds ?? []).length,
+    };
+    return { isDemo: actor.isDemo, counts, payload, snapshotJson, sizeBytes };
+  }
+
+  router.get(
+    '/me/backup/status',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const actor = await User.findById(actorOid, {
+        isDemo: 1,
+        contactUserIds: 1,
+        starredMessageIds: 1,
+      }).lean();
+      if (!actor) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+
+      const [convs, pendingInvites, existingBackup] = await Promise.all([
+        Conversation.find({ 'members.userId': actorOid }).select({ _id: 1 }).lean(),
+        PhoneInvite.countDocuments({ inviterId: actorOid, status: 'pending' }),
+        UserBackup.findOne({ userId: actorOid })
+          .select({ lastBackupAt: 1, autoBackup: 1, sizeBytes: 1 })
+          .lean(),
+      ]);
+      const convIds = convs.map((c) => c._id);
+      const totalMessages =
+        convIds.length > 0 ? await Message.countDocuments({ conversationId: { $in: convIds } }) : 0;
+
+      const status: BackupStatusDTO = {
+        cloudSynced: !actor.isDemo,
+        isDemo: actor.isDemo,
+        autoBackup: existingBackup?.autoBackup ?? 'daily',
+        lastBackupAt: existingBackup?.lastBackupAt ? existingBackup.lastBackupAt.toISOString() : null,
+        sizeBytes: existingBackup?.sizeBytes ?? 0,
+        counts: {
+          conversations: convs.length,
+          messages: totalMessages,
+          contacts: (actor.contactUserIds ?? []).length,
+          pendingInvites,
+          starredMessages: (actor.starredMessageIds ?? []).length,
+        },
+      };
+      res.status(200).json(status);
+    }),
+  );
+
+  router.post(
+    '/me/backup/cloud',
+    requireAuth,
+    validate(cloudBackupInputSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const input = req.body as CloudBackupInput;
+      const built = await buildUserBackupPayload(req.userId);
+      const now = new Date();
+      // Guard against MongoDB's 16 MB doc limit by trimming oldest message history in the stored snapshot if huge.
+      let safeSnapshot = built.snapshotJson;
+      let safeBytes = built.sizeBytes;
+      if (safeBytes > 4 * 1024 * 1024) {
+        const trimmedPayload: BackupExportDTO = {
+          ...built.payload,
+          conversations: built.payload.conversations.map((c) => ({
+            ...c,
+            messages: c.messages.slice(-100),
+          })),
+        };
+        safeSnapshot = JSON.stringify(trimmedPayload);
+        safeBytes = Buffer.byteLength(safeSnapshot, 'utf8');
+      }
+
+      const updateSet: Record<string, unknown> = {
+        lastBackupAt: now,
+        counts: built.counts,
+        sizeBytes: safeBytes,
+        snapshotJson: safeSnapshot,
+      };
+      if (input.autoBackup) {
+        updateSet.autoBackup = input.autoBackup;
+      }
+
+      const saved = await UserBackup.findOneAndUpdate(
+        { userId: actorOid },
+        {
+          $set: updateSet,
+          ...(input.autoBackup ? {} : { $setOnInsert: { autoBackup: 'daily' } }),
+        },
+        { upsert: true, new: true },
+      )
+        .select({ lastBackupAt: 1, autoBackup: 1, sizeBytes: 1 })
+        .lean();
+
+      const status: BackupStatusDTO = {
+        cloudSynced: !built.isDemo,
+        isDemo: built.isDemo,
+        autoBackup: saved.autoBackup,
+        lastBackupAt: saved.lastBackupAt.toISOString(),
+        sizeBytes: saved.sizeBytes,
+        counts: built.counts,
+      };
+      res.status(200).json(status);
+    }),
+  );
+
+  router.get(
+    '/me/backup/export',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const built = await buildUserBackupPayload(req.userId);
+      res.setHeader('Content-Disposition', 'attachment; filename="relay-backup.json"');
+      res.status(200).json(built.payload);
+    }),
+  );
+
+  router.post(
+    '/me/backup/restore',
+    requireAuth,
+    validate(restoreBackupSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const actorHex = actorOid.toString();
+      const input = req.body as RestoreBackupInput;
+
+      const actor = await User.findById(actorOid).exec();
+      if (!actor) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+
+      let profileUpdated = false;
+      if (input.profile) {
+        if (input.profile.bio !== undefined) {
+          actor.bio = input.profile.bio === null || input.profile.bio === '' ? undefined : input.profile.bio;
+          profileUpdated = true;
+        }
+        if (input.profile.websiteLink !== undefined) {
+          actor.websiteLink =
+            input.profile.websiteLink === null || input.profile.websiteLink === ''
+              ? undefined
+              : input.profile.websiteLink;
+          profileUpdated = true;
+        }
+        if (input.profile.privacy) {
+          actor.privacy = {
+            showLastSeen: input.profile.privacy.showLastSeen ?? actor.privacy?.showLastSeen ?? 'everyone',
+            sendReadReceipts:
+              input.profile.privacy.sendReadReceipts ?? actor.privacy?.sendReadReceipts ?? true,
+          };
+          profileUpdated = true;
+        }
+      }
+
+      const contactIdSet = new Set((actor.contactUserIds ?? []).map((id) => id.toString()));
+      let restoredContacts = 0;
+
+      for (const c of input.contacts) {
+        let target = null;
+        if (/^[a-fA-F0-9]{24}$/.test(c.userId)) {
+          target = await User.findOne({
+            _id: parseObjectId(c.userId, 'contact ID'),
+            isDemo: false,
+            isGuest: { $ne: true },
+          })
+            .select({ _id: 1 })
+            .lean();
+        }
+        if (!target && c.phone) {
+          const norm = normalizePhone(c.phone);
+          if (norm) {
+            target = await User.findOne({ phone: norm, isDemo: false, isGuest: { $ne: true } })
+              .select({ _id: 1 })
+              .lean();
+          }
+        }
+        if (target && target._id.toString() !== actorHex && !contactIdSet.has(target._id.toString())) {
+          contactIdSet.add(target._id.toString());
+          actor.contactUserIds.push(target._id);
+          restoredContacts += 1;
+        }
+      }
+
+      let restoredInvites = 0;
+      for (const inv of input.pendingInvites) {
+        const norm = normalizePhone(inv.phone);
+        if (!norm) continue;
+        const alreadyRegistered = await User.findOne({
+          phone: norm,
+          isDemo: false,
+          isGuest: { $ne: true },
+        })
+          .select({ _id: 1 })
+          .lean();
+        if (alreadyRegistered) {
+          const tid = alreadyRegistered._id.toString();
+          if (tid !== actorHex && !contactIdSet.has(tid)) {
+            contactIdSet.add(tid);
+            actor.contactUserIds.push(alreadyRegistered._id);
+            restoredContacts += 1;
+          }
+          continue;
+        }
+        const upserted = await PhoneInvite.updateOne(
+          { inviterId: actorOid, phone: norm },
+          {
+            $setOnInsert: {
+              inviterId: actorOid,
+              phone: norm,
+              status: 'pending',
+              ...(inv.displayName ? { displayName: inv.displayName } : {}),
+            },
+          },
+          { upsert: true },
+        );
+        if (upserted.upsertedCount > 0) {
+          restoredInvites += 1;
+        }
+      }
+
+      let restoredStarred = 0;
+      const validStarHex = input.starredMessageIds.filter((id) => /^[a-fA-F0-9]{24}$/.test(id));
+      if (validStarHex.length > 0) {
+        const convs = await Conversation.find({ 'members.userId': actorOid }).select({ _id: 1 }).lean();
+        const convIds = convs.map((c) => c._id);
+        if (convIds.length > 0) {
+          const matchingMsgs = await Message.find({
+            _id: { $in: validStarHex.map((id) => parseObjectId(id, 'message ID')) },
+            conversationId: { $in: convIds },
+          })
+            .select({ _id: 1 })
+            .lean();
+          const starredSet = new Set((actor.starredMessageIds ?? []).map((id) => id.toString()));
+          for (const m of matchingMsgs) {
+            const hex = m._id.toString();
+            if (!starredSet.has(hex)) {
+              starredSet.add(hex);
+              actor.starredMessageIds.push(m._id);
+              restoredStarred += 1;
+            }
+          }
+        }
+      }
+
+      if (profileUpdated || restoredContacts > 0 || restoredStarred > 0) {
+        await actor.save();
+      }
+
+      const result: RestoreBackupResultDTO = {
+        ok: true,
+        restoredContacts,
+        restoredInvites,
+        restoredStarred,
+        profileUpdated,
+      };
+      res.status(200).json(result);
     }),
   );
 

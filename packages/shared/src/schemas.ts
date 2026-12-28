@@ -105,6 +105,62 @@ export const privacySettingsSchema = z.object({
   sendReadReceipts: z.boolean().optional(),
 });
 
+export const autoBackupModeSchema = z.enum(['off', 'daily', 'weekly']);
+
+export const cloudBackupInputSchema = z.object({
+  autoBackup: autoBackupModeSchema.optional(),
+});
+
+export const backupContactSchema = z.object({
+  userId: z.string().trim().min(1),
+  name: z.string().trim().min(1).max(80),
+  phone: z.string().trim().max(32).nullable().optional(),
+  email: z.string().trim().max(160).nullable().optional(),
+  username: z.string().trim().max(40).nullable().optional(),
+});
+
+export const backupInviteSchema = z.object({
+  phone: z.string().trim().min(4).max(32),
+  displayName: z.string().trim().max(60).nullable().optional(),
+  status: z.enum(['pending', 'accepted']).default('pending'),
+});
+
+export const backupConversationSchema = z.object({
+  conversationId: z.string().trim().min(1),
+  type: z.enum(['direct', 'group']),
+  name: z.string().nullable().optional(),
+  memberIds: z.array(z.string()).max(60),
+  updatedAt: z.string(),
+  messages: z
+    .array(
+      z.object({
+        id: z.string(),
+        senderId: z.string().nullable(),
+        type: z.string(),
+        text: z.string(),
+        createdAt: z.string(),
+      }),
+    )
+    .max(500),
+});
+
+export const restoreBackupSchema = z.object({
+  version: z.literal(1),
+  exportedAt: z.string(),
+  profile: z
+    .object({
+      name: z.string().trim().min(1).max(50).optional(),
+      bio: z.string().trim().max(160).nullable().optional(),
+      websiteLink: z.string().trim().max(240).nullable().optional(),
+      privacy: privacySettingsSchema.optional(),
+    })
+    .optional(),
+  contacts: z.array(backupContactSchema).max(500).default([]),
+  pendingInvites: z.array(backupInviteSchema).max(500).default([]),
+  starredMessageIds: z.array(z.string().trim().min(1)).max(500).default([]),
+  conversations: z.array(backupConversationSchema).max(200).optional(),
+});
+
 export const locationInputSchema = z.object({
   latitude: z.number().finite().min(-90).max(90),
   longitude: z.number().finite().min(-180).max(180),
@@ -647,6 +703,9 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
 export type PhoneLookupInput = z.infer<typeof phoneLookupSchema>;
 export type AddContactByPhoneInput = z.infer<typeof addContactByPhoneSchema>;
+export type AutoBackupMode = z.infer<typeof autoBackupModeSchema>;
+export type CloudBackupInput = z.infer<typeof cloudBackupInputSchema>;
+export type RestoreBackupInput = z.infer<typeof restoreBackupSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type CreateDirectInput = z.infer<typeof createDirectSchema>;
 export type CreateGroupInput = z.infer<typeof createGroupSchema>;

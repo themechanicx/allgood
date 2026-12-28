@@ -81,6 +81,7 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
   const [importingContacts, setImportingContacts] = useState(false);
   const [importResult, setImportResult] = useState<LookupPhonesResultDTO | null>(null);
   const [pendingInvites, setPendingInvites] = useState<PhoneInviteDTO[]>([]);
+  const [savedContacts, setSavedContacts] = useState<PublicUser[]>([]);
   const vcfInputRef = useRef<HTMLInputElement | null>(null);
 
   // Name / email / username search state
@@ -104,6 +105,9 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
       apiFetch<PhoneInviteDTO[]>('/api/contacts/invites')
         .then(setPendingInvites)
         .catch(() => setPendingInvites([]));
+      apiFetch<PublicUser[]>('/api/contacts')
+        .then(setSavedContacts)
+        .catch(() => setSavedContacts([]));
     }
   }, [open, isDemo]);
 
@@ -507,6 +511,46 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
                 </div>
               ) : null}
             </div>
+
+            {/* Saved Contacts from previous chats & phone additions */}
+            {savedContacts.length > 0 ? (
+              <div className="space-y-1.5 border-t border-border/70 pt-3">
+                <p className="text-[11px] font-semibold text-muted-foreground uppercase">
+                  Saved contacts ({savedContacts.length})
+                </p>
+                <ul className="space-y-1">
+                  {savedContacts.slice(0, 12).map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        disabled={Boolean(pendingUserId)}
+                        onClick={() => void handleSelectUser(c)}
+                        className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border/60 bg-card px-2.5 py-2 text-left transition-colors hover:bg-accent/60"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <ChatAvatar
+                            name={c.name}
+                            seed={c.id}
+                            avatarUrl={c.avatarUrl}
+                            online={Boolean(c.online)}
+                            size="sm"
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate text-xs font-semibold text-foreground">
+                              {c.name}
+                            </span>
+                            <span className="block truncate text-[11px] text-muted-foreground tabular-nums">
+                              {c.phone || c.email}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-xs font-semibold text-primary">Chat</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {/* Pending invites list */}
             {pendingInvites.length > 0 ? (

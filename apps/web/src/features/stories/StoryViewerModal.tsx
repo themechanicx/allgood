@@ -1,9 +1,19 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import type { StoryGroupDTO, StoryViewerDTO } from '@chat/shared';
-import { ChevronLeft, ChevronRight, Eye, Flag, Send, Trash2, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Flag,
+  Pause,
+  Play,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,32 +22,78 @@ import { cn } from '@/lib/utils';
 import { ChatAvatar } from '../chat/ChatAvatar';
 
 const QUICK_REACTIONS = ['❤️', '🔥', '👏', '😂', '😮'];
+const STORY_DURATION_MS = 6000;
+const TICK_MS = 100;
 
 interface StoryViewerModalProps {
   group: StoryGroupDTO | null;
+  allGroups?: StoryGroupDTO[];
   meId: string;
+  onSelectGroup?: (authorId: string) => void;
   onClose: () => void;
   onMutated: () => void;
 }
 
-export function StoryViewerModal({ group, meId, onClose, onMutated }: StoryViewerModalProps) {
+export function StoryViewerModal({
+  group,
+  allGroups = [],
+  meId,
+  onSelectGroup,
+  onClose,
+  onMutated,
+}: StoryViewerModalProps) {
   const router = useRouter();
   const [idx, setIdx] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [paused, setPaused] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [viewers, setViewers] = useState<StoryViewerDTO[] | null>(null);
+  const [floatingEmoji, setFloatingEmoji] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const story = group?.stories[idx] ?? null;
   const isOwn = story?.author.id === meId;
+  const isPaused = paused || Boolean(replyText) || Boolean(viewers);
+
+  const goNext = useCallback(() => {
+    if (!group) return;
+    if (idx < group.stories.length - 1) {
+      setIdx((i) => i + 1);
+      setProgress(0);
+      return;
+    }
+    const groupIdx = allGroups.findIndex((g) => g.author.id === group.author.id);
+    if (groupIdx >= 0 && groupIdx < allGroups.length - 1 && onSelectGroup) {
+      onSelectGroup(allGroups[groupIdx + 1]!.author.id);
+      return;
+    }
+    onClose();
+  }, [group, idx, allGroups, onSelectGroup, onClose]);
+
+  const goPrev = useCallback(() => {
+    if (!group) return;
+    if (idx > 0) {
+      setIdx((i) => i - 1);
+      setProgress(0);
+      return;
+    }
+    const groupIdx = allGroups.findIndex((g) => g.author.id === group.author.id);
+    if (groupIdx > 0 && onSelectGroup) {
+      onSelectGroup(allGroups[groupIdx - 1]!.author.id);
+    }
+  }, [group, idx, allGroups, onSelectGroup]);
 
   useEffect(() => {
     setIdx(0);
+    setProgress(0);
     setViewers(null);
     setReplyText('');
+    setPaused(false);
   }, [group?.author.id]);
 
   useEffect(() => {
     if (!story) return;
+    setProgress(0);
     setViewers(null);
     if (!isOwn) {
       void apiFetch(`/api/stories/${encodeURIComponent(story.id)}/view`, { method: 'POST' }).catch(
@@ -46,9 +102,43 @@ export function StoryViewerModal({ group, meId, onClose, onMutated }: StoryViewe
     }
   }, [story?.id, isOwn]);
 
+  // Auto-advance timer (6s per slide; pauses on hold, reply typing, viewers drawer, or Pause button)
+  useEffect(() => {
+    if (!group || !story || isPaused || story.kind === 'video') return;
+    const timer = setInterval(() => {
+      setProgress((prev) => {
+        const next = prev + (TICK_MS / STORY_DURATION_MS) * 100;
+        if (next >= 100) {
+          setTimeout(goNext, 0);
+          return 100;
+        }
+        return next;
+      });
+    }, TICK_MS);
+    return () => clearInterval(timer);
+  }, [group, story, isPaused, goNext]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    if (!group) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowRight') goNext();
+      else if (e.key === 'ArrowLeft') goPrev();
+      else if (e.key === ' ' && document.activeElement?.tagName !== 'INPUT') {
+        e.preventDefault();
+        setPaused((p) => !p);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [group, onClose, goNext, goPrev]);
+
   if (!group || !story) return null;
 
   const handleReact = async (emoji: string) => {
+    setFloatingEmoji(emoji);
+    setTimeout(() => setFloatingEmoji((cur) => (cur === emoji ? null : cur)), 900);
     try {
       await apiFetch(`/api/stories/${encodeURIComponent(story.id)}/react`, {
         method: 'POST',
@@ -130,18 +220,24 @@ export function StoryViewerModal({ group, meId, onClose, onMutated }: StoryViewe
       role="dialog"
       aria-modal="true"
       aria-label={`${group.author.name}'s story`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-2 backdrop-blur-sm sm:p-4"
     >
-      <div className="relative flex h-[min(640px,92dvh)] w-full max-w-sm flex-col overflow-hidden rounded-2xl bg-neutral-950 text-white shadow-2xl">
-        <div className="flex gap-1 px-3 pt-2.5">
+      <div className="relative flex h-[min(680px,94dvh)] w-full max-w-sm flex-col overflow-hidden rounded-3xl bg-neutral-950 text-white shadow-2xl">
+        {/* Animated progress bars */}
+        <div className="z-20 flex gap-1 px-3 pt-3">
           {group.stories.map((s, i) => (
             <div key={s.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
-              <div className={cn('h-full bg-white', i <= idx ? 'w-full' : 'w-0')} />
+              <div
+                className="h-full rounded-full bg-white transition-[width] duration-100 ease-linear"
+                style={{
+                  width: i < idx ? '100%' : i === idx ? `${Math.min(100, progress)}%` : '0%',
+                }}
+              />
             </div>
           ))}
         </div>
 
-        <header className="flex items-center justify-between px-3 py-2.5">
+        <header className="z-20 flex items-center justify-between px-3 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <ChatAvatar
               name={group.author.name}
@@ -151,88 +247,171 @@ export function StoryViewerModal({ group, meId, onClose, onMutated }: StoryViewe
             />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">{group.author.name}</p>
-              <p className="text-[11px] text-white/70">
+              <p className="text-[11px] text-white/75">
                 {story.privacy === 'close_friends' ? 'Close Friends · ' : ''}
                 {story.albumName ? `${story.albumName} · ` : ''}
                 {new Date(story.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
+            {story.kind !== 'video' ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setPaused((p) => !p)}
+                aria-label={paused ? 'Resume story' : 'Pause story'}
+                className="size-8 text-white hover:bg-white/15"
+              >
+                {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+              </Button>
+            ) : null}
             {isOwn ? (
-              <Button variant="ghost" size="icon" onClick={() => void handleDelete()} aria-label="Delete story" className="size-8 text-white hover:bg-white/15">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void handleDelete()}
+                aria-label="Delete story"
+                className="size-8 text-white hover:bg-white/15"
+              >
                 <Trash2 className="size-4" />
               </Button>
             ) : (
-              <Button variant="ghost" size="icon" onClick={() => void handleReport()} aria-label="Report story" className="size-8 text-white hover:bg-white/15">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void handleReport()}
+                aria-label="Report story"
+                className="size-8 text-white hover:bg-white/15"
+              >
                 <Flag className="size-4" />
               </Button>
             )}
-            <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close story viewer" className="size-8 text-white hover:bg-white/15">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onClose}
+              aria-label="Close story viewer"
+              className="size-8 text-white hover:bg-white/15"
+            >
               <X className="size-4" />
             </Button>
           </div>
         </header>
 
+        {/* Main stage with hold-to-pause + tap left/right navigation */}
         <div
+          onPointerDown={() => setPaused(true)}
+          onPointerUp={() => setPaused(false)}
+          onPointerLeave={() => setPaused(false)}
           className={cn(
-            'relative flex min-h-0 flex-1 flex-col items-center justify-center bg-gradient-to-br p-5 text-center',
+            'relative flex min-h-0 flex-1 flex-col items-center justify-center bg-gradient-to-br p-5 text-center select-none',
             story.backgroundGradient,
           )}
         >
+          {/* Invisible tap zones */}
+          <button
+            type="button"
+            aria-label="Previous story"
+            onClick={(e) => {
+              e.stopPropagation();
+              goPrev();
+            }}
+            className="absolute inset-y-0 left-0 z-10 w-1/3 cursor-pointer"
+          />
+          <button
+            type="button"
+            aria-label="Next story"
+            onClick={(e) => {
+              e.stopPropagation();
+              goNext();
+            }}
+            className="absolute inset-y-0 right-0 z-10 w-1/3 cursor-pointer"
+          />
+
           {story.kind === 'image' && story.mediaUrl ? (
-            <img src={story.mediaUrl} alt={story.text || 'Story media'} className="max-h-full max-w-full rounded-lg object-contain" />
+            <img
+              src={story.mediaUrl}
+              alt={story.text || 'Story media'}
+              className="relative z-10 max-h-full max-w-full rounded-xl object-contain"
+            />
           ) : story.kind === 'video' && story.mediaUrl ? (
-            <video src={story.mediaUrl} controls autoPlay className="max-h-full max-w-full rounded-lg" />
+            <video
+              src={story.mediaUrl}
+              controls
+              autoPlay
+              onEnded={goNext}
+              className="relative z-20 max-h-full max-w-full rounded-xl"
+            />
           ) : null}
+
           {story.stickerOverlay ? (
-            <span className="mt-2 text-4xl" aria-hidden="true">
+            <span className="mt-2 text-5xl drop-shadow" aria-hidden="true">
               {story.stickerOverlay}
             </span>
           ) : null}
           {story.text ? (
-            <p className="mt-2 max-w-xs whitespace-pre-wrap text-lg font-medium drop-shadow">
+            <p className="mt-2 max-w-xs whitespace-pre-wrap text-xl font-semibold leading-snug drop-shadow">
               {story.text}
             </p>
           ) : null}
           {story.musicLabel ? (
-            <span className="mt-3 rounded-full bg-black/35 px-3 py-1 text-xs">♪ {story.musicLabel}</span>
+            <span className="mt-3 rounded-full bg-black/40 px-3 py-1 text-xs">
+              ♪ {story.musicLabel}
+            </span>
           ) : null}
 
-          {idx > 0 ? (
-            <button
-              type="button"
-              aria-label="Previous story"
-              onClick={() => setIdx((i) => Math.max(0, i - 1))}
-              className="absolute top-1/2 left-2 -translate-y-1/2 rounded-full bg-black/40 p-1.5 hover:bg-black/60"
+          {floatingEmoji ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 animate-bounce text-6xl drop-shadow-lg"
+            >
+              {floatingEmoji}
+            </span>
+          ) : null}
+
+          {idx > 0 || allGroups.findIndex((g) => g.author.id === group.author.id) > 0 ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 rounded-full bg-black/35 p-1"
             >
               <ChevronLeft className="size-4" />
-            </button>
+            </span>
           ) : null}
-          {idx < group.stories.length - 1 ? (
-            <button
-              type="button"
-              aria-label="Next story"
-              onClick={() => setIdx((i) => Math.min(group.stories.length - 1, i + 1))}
-              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full bg-black/40 p-1.5 hover:bg-black/60"
+          {idx < group.stories.length - 1 ||
+          allGroups.findIndex((g) => g.author.id === group.author.id) < allGroups.length - 1 ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded-full bg-black/35 p-1"
             >
               <ChevronRight className="size-4" />
-            </button>
+            </span>
           ) : null}
         </div>
 
-        <footer className="space-y-2 border-t border-white/10 bg-black/60 px-3 py-2.5">
+        <footer className="z-20 space-y-2 border-t border-white/10 bg-black/70 px-3 py-2.5">
           {viewers ? (
-            <div className="max-h-28 overflow-y-auto rounded-lg bg-white/10 p-2 text-xs">
-              <p className="mb-1 font-semibold">Viewers ({viewers.length})</p>
+            <div className="relay-scroll max-h-32 overflow-y-auto rounded-xl bg-white/10 p-2.5 text-xs">
+              <p className="mb-1.5 font-semibold">Viewers ({viewers.length})</p>
               {viewers.length === 0 ? (
                 <p className="text-white/70">No viewers yet.</p>
               ) : (
                 viewers.map((v) => (
-                  <div key={v.user.id} className="flex items-center justify-between py-0.5">
-                    <span className="truncate">{v.user.name}</span>
-                    <span className="text-white/60">
-                      {new Date(v.viewedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  <div key={v.user.id} className="flex items-center justify-between gap-2 py-1">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ChatAvatar
+                        name={v.user.name}
+                        seed={v.user.id}
+                        avatarUrl={v.user.avatarUrl}
+                        size="sm"
+                      />
+                      <span className="truncate font-medium">{v.user.name}</span>
+                    </span>
+                    <span className="shrink-0 text-white/65 tabular-nums">
+                      {new Date(v.viewedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
                     </span>
                   </div>
                 ))
@@ -244,7 +423,7 @@ export function StoryViewerModal({ group, meId, onClose, onMutated }: StoryViewe
             <button
               type="button"
               onClick={() => void handleLoadViewers()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-white/10 py-1.5 text-xs font-medium hover:bg-white/20"
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/12 py-2 text-xs font-semibold hover:bg-white/20"
             >
               <Eye className="size-3.5" />
               <span>{story.viewCount} views</span>
@@ -257,7 +436,7 @@ export function StoryViewerModal({ group, meId, onClose, onMutated }: StoryViewe
                     key={emoji}
                     type="button"
                     onClick={() => void handleReact(emoji)}
-                    className="rounded-full bg-white/10 px-2.5 py-1 text-sm hover:bg-white/25"
+                    className="rounded-full bg-white/10 px-2.5 py-1 text-base transition-transform hover:scale-110 hover:bg-white/25"
                   >
                     {emoji}
                   </button>
@@ -267,10 +446,15 @@ export function StoryViewerModal({ group, meId, onClose, onMutated }: StoryViewe
                 <Input
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Reply to story..."
-                  className="h-9 border-white/20 bg-white/10 text-xs text-white placeholder:text-white/60"
+                  placeholder="Reply to status..."
+                  className="h-9 rounded-full border-white/20 bg-white/10 px-3.5 text-xs text-white placeholder:text-white/60"
                 />
-                <Button type="submit" size="icon" disabled={busy || !replyText.trim()} className="size-9 shrink-0">
+                <Button
+                  type="submit"
+                  size="icon"
+                  disabled={busy || !replyText.trim()}
+                  className="size-9 shrink-0 rounded-full bg-[#25D366] text-[#04241a] hover:bg-[#1ebc5a]"
+                >
                   <Send className="size-3.5" />
                 </Button>
               </form>

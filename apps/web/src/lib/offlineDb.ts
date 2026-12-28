@@ -196,3 +196,31 @@ export function resetOfflineMemoryForTests(): void {
   memDrafts.clear();
   memOutbox.clear();
 }
+
+export async function clearOfflineCache(): Promise<void> {
+  memConversations.items = [];
+  memMessages.clear();
+  memDrafts.clear();
+  memOutbox.clear();
+  const db = await openDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const storeNames = ['kv', 'drafts', 'outbox'].filter((s) =>
+        db.objectStoreNames.contains(s),
+      );
+      if (storeNames.length === 0) {
+        resolve();
+        return;
+      }
+      const tx = db.transaction(storeNames, 'readwrite');
+      for (const name of storeNames) {
+        tx.objectStore(name).clear();
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}

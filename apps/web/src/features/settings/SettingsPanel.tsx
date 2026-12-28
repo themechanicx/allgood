@@ -3,6 +3,7 @@
 import {
   Bell,
   ChevronRight,
+  CloudUpload,
   Database,
   KeyRound,
   Laptop,
@@ -21,9 +22,11 @@ import { ChatAvatar } from '../chat/ChatAvatar';
 
 export function SettingsPanel({
   onOpenProfileDialog,
+  onOpenBackupDialog,
   onSignOut,
 }: {
   onOpenProfileDialog: () => void;
+  onOpenBackupDialog: () => void;
   onSignOut: () => void;
 }) {
   const user = useAuth((s) => s.user);
@@ -70,6 +73,12 @@ export function SettingsPanel({
       title: 'Notifications',
       subtitle: 'Messages, calls, web push alerts',
       onClick: onOpenProfileDialog,
+    },
+    {
+      icon: CloudUpload,
+      title: 'Chat Backup',
+      subtitle: 'Cloud backup, export & restore',
+      onClick: onOpenBackupDialog,
     },
     {
       icon: Database,

@@ -437,6 +437,41 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await expect(dialogA.getByText(/Already in your contacts|Found & added on Relay/i)).toBeVisible({
         timeout: 10_000,
       });
+
+      // Open chat with B, send a message, verify mobile Back returns cleanly to /chat (no exit)
+      await dialogA.getByRole('button', { name: /^Chat$/ }).click();
+      await expect(pA).toHaveURL(/\/chat\/[a-f0-9]+/i);
+      const compA = pA.getByRole('textbox', { name: 'Message' });
+      await compA.fill('Persisted across logout!');
+      await compA.press('Enter');
+      await expect(pA.locator('main').getByText('Persisted across logout!')).toBeVisible();
+
+      await pA.setViewportSize({ width: 390, height: 844 });
+      await pA.getByRole('button', { name: 'Back to conversations' }).click();
+      await expect(pA).toHaveURL(/\/chat$/);
+      await pA.setViewportSize({ width: 1280, height: 800 });
+
+      // Cloud Backup from Settings -> Chat Backup -> Back Up Now
+      await rail.getByRole('button', { name: /Settings/ }).click();
+      await pA.getByRole('button', { name: /Chat Backup/i }).click();
+      const backupDlg = pA.getByRole('dialog', { name: /Chat Backup/i });
+      await expect(backupDlg).toBeVisible();
+      await expect(backupDlg.getByText('Permanently synced to Relay Cloud')).toBeVisible();
+      await backupDlg.getByRole('button', { name: /Back Up Now/i }).click();
+      await expect(backupDlg.getByText(/Not backed up yet/)).toBeHidden({ timeout: 10_000 });
+      await pA.keyboard.press('Escape');
+
+      // Sign out and sign back in with the same phone number -> chats & contacts remain saved!
+      await pA.getByRole('button', { name: 'Account and settings' }).click();
+      await pA.getByRole('menuitem', { name: 'Sign out' }).click();
+      await expect(pA).toHaveURL(/\/login/);
+      await pA.getByPlaceholder('Enter your phone number').fill(phoneA);
+      await pA.getByPlaceholder('Enter your password').fill('password-1234');
+      await pA.getByRole('button', { name: 'Continue', exact: true }).click();
+      await expect(pA).toHaveURL(/\/chat/);
+      await expect(
+        pA.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: /Phone User B/ }),
+      ).toBeVisible({ timeout: 10_000 });
     } finally {
       await ctxA.close();
       await ctxB.close();
