@@ -30,6 +30,9 @@ interface MessageListProps {
   onReveal?: (messageId: string) => void;
   onPin?: (messageId: string) => void;
   onToggleStar?: (messageId: string, nextStarred: boolean) => void;
+  onForward?: (message: MessageDTO) => void;
+  onReport?: (message: MessageDTO) => void;
+  onMessageContact?: (userId: string) => void;
   onCallBack?: (kind: 'audio' | 'video') => void;
   jumpToMessageId?: string | null;
 }
@@ -56,6 +59,9 @@ export function MessageList({
   onReveal,
   onPin,
   onToggleStar,
+  onForward,
+  onReport,
+  onMessageContact,
   onCallBack,
   jumpToMessageId,
 }: MessageListProps) {
@@ -302,6 +308,9 @@ export function MessageList({
                     onReveal={onReveal}
                     onPin={onPin}
                     onToggleStar={onToggleStar}
+                    onForward={onForward}
+                    onReport={onReport}
+                    onMessageContact={onMessageContact}
                     onJumpTo={jumpToMessage}
                     onCallBack={onCallBack}
                   />

@@ -1,7 +1,8 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'next/navigation';
+import { WifiOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DemoBanner } from '@/features/demo/DemoBanner';
 import { CallOverlay } from '@/features/calls/CallOverlay';
@@ -15,6 +16,18 @@ interface ChatShellProps {
 
 export function ChatShell({ children }: ChatShellProps) {
   useRealtime();
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setOffline(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+    sync();
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
 
   const params = useParams<{ id?: string | string[] }>();
   const hasActiveConversation = typeof params?.id === 'string' && params.id.length > 0;
@@ -22,6 +35,16 @@ export function ChatShell({ children }: ChatShellProps) {
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       <DemoBanner />
+      {offline ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-200"
+        >
+          <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Offline — queued messages will sync automatically when you reconnect</span>
+        </div>
+      ) : null}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside

@@ -18,6 +18,10 @@ import { toast } from 'sonner';
 import { useCallStore } from '@/features/calls/useCallStore';
 import { callManager } from '@/features/calls/webrtc';
 import { apiFetch } from '@/lib/api';
+import {
+  listOutbox,
+  removeOutbox,
+} from '@/lib/offlineDb';
 import { disconnectSocket, getSocket } from '@/lib/socket';
 import { useAuth } from '@/stores/auth';
 import {
@@ -47,7 +51,17 @@ import { CONVERSATIONS_QUERY_KEY, getMessagesQueryKey } from './useConversations
 import { useTypingStore } from './useTypingStore';
 
 const MAX_CATCH_UP_PAGES = 20;
-const CONTENT_TYPES = new Set(['text', 'image', 'file', 'audio', 'poll']);
+const CONTENT_TYPES = new Set([
+  'text',
+  'image',
+  'video',
+  'file',
+  'audio',
+  'poll',
+  'location',
+  'contact',
+  'sticker',
+]);
 
 export function useRealtime(): void {
   const queryClient = useQueryClient();
@@ -154,6 +168,31 @@ export function useRealtime(): void {
         .catch(() => undefined);
     };
 
+    const flushOutbox = () => {
+      if (!socket.connected || disposed) return;
+      void listOutbox().then((items) => {
+        for (const item of items) {
+          if (disposed || !socket.connected) break;
+          socket.timeout(10_000).emit('message:send', item.payload, (err, res) => {
+            if (err) return;
+            if (res?.ok && res.message) {
+              void removeOutbox(item.clientId);
+              const msgKey = getMessagesQueryKey(res.message.conversationId);
+              const upserted = upsertMessageInPages(
+                queryClient.getQueryData<MessagesInfiniteData>(msgKey),
+                res.message,
+              );
+              if (upserted.data) {
+                queryClient.setQueryData<MessagesInfiniteData>(msgKey, upserted.data);
+              }
+            } else if (res && !res.ok && res.error !== 'RATE_LIMITED' && res.error !== 'INTERNAL_ERROR') {
+              void removeOutbox(item.clientId);
+            }
+          });
+        }
+      });
+    };
+
     const onConnect = () => {
       if (!hasConnectedOnceRef.current) {
         hasConnectedOnceRef.current = true;
@@ -161,6 +200,7 @@ export function useRealtime(): void {
         if (openId) {
           flushActiveReceipts(openId);
         }
+        flushOutbox();
         syncPendingIncomingCalls();
         return;
       }
@@ -174,6 +214,7 @@ export function useRealtime(): void {
       if (openId) {
         void catchUpActiveConversation(openId);
       }
+      flushOutbox();
       syncPendingIncomingCalls();
     };
 
@@ -478,7 +519,12 @@ export function useRealtime(): void {
     socket.on('call:full', onCallFull);
     socket.on('call:ended', onCallEnded);
 
+    const onOnline = () => {
+      flushOutbox();
+    };
+
     window.addEventListener('focus', onFocusOrVisibility);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onFocusOrVisibility);
 
     return () => {
@@ -508,6 +554,7 @@ export function useRealtime(): void {
       socket.off('call:ended', onCallEnded);
 
       window.removeEventListener('focus', onFocusOrVisibility);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onFocusOrVisibility);
       callManager.cleanup();
       useTypingStore.getState().clearAll();

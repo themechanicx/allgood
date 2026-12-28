@@ -9,6 +9,7 @@ import {
   parseObjectId,
   type MessageService,
 } from '../messages/message.service.js';
+import { areUsersBlocked } from '../safety/blocks.js';
 import { User, type IUser, type UserDocument } from '../users/user.model.js';
 import { Conversation, type ConversationDocument } from './conversation.model.js';
 
@@ -50,6 +51,11 @@ export interface ConversationService {
     conversationId: string,
     messageId: string | null,
   ): Promise<ConversationDTO>;
+  setMarkedUnread(
+    actorId: string,
+    conversationId: string,
+    unread: boolean,
+  ): Promise<ConversationDTO>;
   addMembers(
     actorId: string,
     conversationId: string,
@@ -67,7 +73,17 @@ export interface ConversationService {
   ): Promise<ConversationDTO>;
 }
 
-const UNREAD_MESSAGE_TYPES = ['text', 'image', 'file', 'audio', 'poll'];
+const UNREAD_MESSAGE_TYPES = [
+  'text',
+  'image',
+  'video',
+  'file',
+  'audio',
+  'poll',
+  'location',
+  'contact',
+  'sticker',
+];
 
 function compareLex(a: string, b: string): number {
   if (a < b) return -1;
@@ -187,17 +203,40 @@ export function createConversationService({
       if (!user) continue;
       const avatarUrl = user.avatarKey ? (avatarUrls.get(user.avatarKey) ?? null) : null;
       const hideEmail = Boolean(conv.isEphemeralRoom) && uid !== viewerUserId;
+      const hideLastSeen =
+        uid !== viewerUserId && user.privacy?.showLastSeen === 'nobody';
       const pub = user.toPublic(avatarUrl);
       members.push({
         user: {
           ...pub,
           email: hideEmail || user.isGuest || user.isDemo ? '' : pub.email,
-          online: Boolean(onlineMap[uid]),
+          lastSeen: hideLastSeen ? null : pub.lastSeen,
+          online: hideLastSeen ? false : Boolean(onlineMap[uid]),
         },
         role: member.role,
         lastReadMessageId: member.lastReadMessageId ? member.lastReadMessageId.toString() : null,
         joinedAt: member.joinedAt.toISOString(),
       });
+    }
+
+    const viewerMember = viewerUserId
+      ? conv.members.find((m) => m.userId.toString() === viewerUserId)
+      : undefined;
+    let blockedByMe = false;
+    let blockedByOther = false;
+    if (conv.type === 'direct' && viewerUserId) {
+      const otherMember = conv.members.find((m) => m.userId.toString() !== viewerUserId);
+      if (otherMember) {
+        const otherId = otherMember.userId.toString();
+        const viewerDoc = usersMap.get(viewerUserId);
+        const otherDoc = usersMap.get(otherId);
+        blockedByMe = Boolean(
+          viewerDoc?.blockedUserIds?.some((id) => id.toString() === otherId),
+        );
+        blockedByOther = Boolean(
+          otherDoc?.blockedUserIds?.some((id) => id.toString() === viewerUserId),
+        );
+      }
     }
 
     const convAvatarUrl = conv.avatarKey ? (avatarUrls.get(conv.avatarKey) ?? null) : null;
@@ -216,6 +255,9 @@ export function createConversationService({
       isEphemeralRoom: Boolean(conv.isEphemeralRoom),
       roomCode: conv.roomCode ?? null,
       expiresAt: conv.expiresAt ? conv.expiresAt.toISOString() : null,
+      markedUnread: Boolean(viewerMember?.markedUnread),
+      blockedByMe,
+      blockedByOther,
     };
   }
 
@@ -384,6 +426,9 @@ export function createConversationService({
     }
     if (!canTalk(actor, target)) {
       throw new HttpError(403, 'FORBIDDEN', 'Cannot start a conversation with this user');
+    }
+    if (await areUsersBlocked(actorHex, targetHex)) {
+      throw new HttpError(403, 'BLOCKED', 'Cannot start a conversation while blocked');
     }
 
     const [first, second] = [actorHex, targetHex].sort();
@@ -835,6 +880,22 @@ export function createConversationService({
     return dtoByUser.get(actorHex)!;
   }
 
+  async function setMarkedUnread(
+    actorId: string,
+    conversationId: string,
+    unread: boolean,
+  ): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const conv = await assertMember(conversationId, actorHex);
+    const member = conv.members.find((m) => m.userId.toString() === actorHex);
+    if (!member) {
+      throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
+    }
+    member.markedUnread = unread;
+    await conv.save();
+    return toDTO(conv, actorHex);
+  }
+
   return {
     canTalk,
     assertMember,
@@ -846,6 +907,7 @@ export function createConversationService({
     renameGroup,
     updateGroup,
     pinMessage,
+    setMarkedUnread,
     addMembers,
     removeMember,
     promoteAdmin,

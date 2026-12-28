@@ -2,8 +2,14 @@
 
 import Link from 'next/link';
 import type { ActiveCallDTO, CallKind, ConversationDTO } from '@chat/shared';
-import { ArrowLeft, Info, Phone, Search, Video } from 'lucide-react';
+import { ArrowLeft, Flag, Info, Mail, MoreVertical, Phone, Search, ShieldBan, Video } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { ChatAvatar } from './ChatAvatar';
 import { formatLastSeen, getConversationTitle, getOtherMember } from './format';
@@ -15,6 +21,9 @@ interface ChatHeaderProps {
   activeCall?: ActiveCallDTO | null;
   onStartCall?: (kind: CallKind) => void;
   onToggleSearch?: () => void;
+  onMarkUnread?: () => void;
+  onToggleBlock?: () => void;
+  onReport?: () => void;
   onOpenGroupInfo: () => void;
 }
 
@@ -25,12 +34,16 @@ export function ChatHeader({
   activeCall = null,
   onStartCall,
   onToggleSearch,
+  onMarkUnread,
+  onToggleBlock,
+  onReport,
   onOpenGroupInfo,
 }: ChatHeaderProps) {
   const isGroup = conversation.type === 'group';
   const other = isGroup ? null : getOtherMember(conversation, meId);
   const title = getConversationTitle(conversation, meId);
-  const canCall = Boolean(onStartCall) && (isGroup || !other?.user.isBot);
+  const isBlocked = Boolean(conversation.blockedByMe || conversation.blockedByOther);
+  const canCall = Boolean(onStartCall) && !isBlocked && (isGroup || !other?.user.isBot);
 
   let subtitle: string;
   if (typingLabel) {
@@ -139,6 +152,42 @@ export function ChatHeader({
           >
             <Info className="size-4.5" aria-hidden="true" />
           </Button>
+        ) : null}
+
+        {onMarkUnread || onToggleBlock || onReport ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Chat options"
+                title="More options"
+                className="size-10 text-muted-foreground hover:text-foreground"
+              >
+                <MoreVertical className="size-4.5" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              {onMarkUnread ? (
+                <DropdownMenuItem onSelect={onMarkUnread}>
+                  <Mail className="size-4" aria-hidden="true" />
+                  Mark as unread
+                </DropdownMenuItem>
+              ) : null}
+              {!isGroup && !other?.user.isBot && onToggleBlock ? (
+                <DropdownMenuItem onSelect={onToggleBlock}>
+                  <ShieldBan className="size-4" aria-hidden="true" />
+                  {conversation.blockedByMe ? 'Unblock user' : 'Block user'}
+                </DropdownMenuItem>
+              ) : null}
+              {onReport ? (
+                <DropdownMenuItem onSelect={onReport} className="text-danger focus:text-danger">
+                  <Flag className="size-4" aria-hidden="true" />
+                  Report
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
       </div>
     </header>

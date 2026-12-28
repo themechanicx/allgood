@@ -1,7 +1,26 @@
-import type { CallKind, MessageDTO, MessageType } from '@chat/shared';
+import type {
+  CallKind,
+  ContactCardDTO,
+  LocationDTO,
+  MessageDTO,
+  MessageType,
+  StickerDTO,
+} from '@chat/shared';
 import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 'mongoose';
 
-const MESSAGE_TYPES: MessageType[] = ['text', 'image', 'file', 'audio', 'poll', 'call', 'system'];
+const MESSAGE_TYPES: MessageType[] = [
+  'text',
+  'image',
+  'video',
+  'file',
+  'audio',
+  'poll',
+  'location',
+  'contact',
+  'sticker',
+  'call',
+  'system',
+];
 
 export interface IMessageAttachment {
   key: string;
@@ -66,6 +85,10 @@ export interface IMessage {
   callInfo?: IMessageCallInfo | null;
   ephemeral?: IMessageEphemeral | null;
   silent?: boolean;
+  forwarded?: boolean;
+  location?: LocationDTO | null;
+  contactCard?: ContactCardDTO | null;
+  sticker?: StickerDTO | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -204,6 +227,45 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
       type: Boolean,
       default: false,
     },
+    forwarded: {
+      type: Boolean,
+      default: false,
+    },
+    location: {
+      type: new Schema<LocationDTO>(
+        {
+          latitude: { type: Number, required: true },
+          longitude: { type: Number, required: true },
+          label: { type: String, default: null },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    contactCard: {
+      type: new Schema<ContactCardDTO>(
+        {
+          userId: { type: String, required: true },
+          name: { type: String, required: true },
+          email: { type: String, default: null },
+          avatarUrl: { type: String, default: null },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    sticker: {
+      type: new Schema<StickerDTO>(
+        {
+          packId: { type: String, required: true },
+          stickerId: { type: String, required: true },
+          emoji: { type: String, required: true },
+          label: { type: String, required: true },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -287,6 +349,33 @@ messageSchema.method(
           }
         : null,
       silent: Boolean(this.silent),
+      forwarded: Boolean(this.forwarded),
+      location:
+        !isDeleted && this.location
+          ? {
+              latitude: this.location.latitude,
+              longitude: this.location.longitude,
+              label: this.location.label ?? null,
+            }
+          : null,
+      contactCard:
+        !isDeleted && this.contactCard
+          ? {
+              userId: this.contactCard.userId,
+              name: this.contactCard.name,
+              email: this.contactCard.email ?? null,
+              avatarUrl: this.contactCard.avatarUrl ?? null,
+            }
+          : null,
+      sticker:
+        !isDeleted && this.sticker
+          ? {
+              packId: this.sticker.packId,
+              stickerId: this.sticker.stickerId,
+              emoji: this.sticker.emoji,
+              label: this.sticker.label,
+            }
+          : null,
     };
     if (opts?.starredByMe !== undefined) {
       dto.starredByMe = opts.starredByMe;

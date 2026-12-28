@@ -9,6 +9,7 @@ import type {
 } from '@chat/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
+import { loadConversationsCache, saveConversationsCache } from '@/lib/offlineDb';
 import { useAuth } from '@/stores/auth';
 import { removeConversationFromList, upsertConversation } from './messageCache';
 import { useTypingStore } from './useTypingStore';
@@ -23,7 +24,17 @@ export function useConversations() {
   const status = useAuth((s) => s.status);
   const query = useQuery({
     queryKey: CONVERSATIONS_QUERY_KEY,
-    queryFn: () => apiFetch<ConversationDTO[]>('/api/conversations'),
+    queryFn: async () => {
+      try {
+        const list = await apiFetch<ConversationDTO[]>('/api/conversations');
+        void saveConversationsCache(list);
+        return list;
+      } catch (err) {
+        const cached = await loadConversationsCache();
+        if (cached.length > 0) return cached;
+        throw err;
+      }
+    },
     enabled: status === 'authenticated',
   });
 
@@ -134,6 +145,25 @@ export function useRemoveGroupMember(conversationId: string) {
         useTypingStore.getState().clearConversation(conversationId);
         return;
       }
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function useMarkUnread(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (unread: boolean) =>
+      apiFetch<ConversationDTO>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/unread`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ unread }),
+        },
+      ),
+    onSuccess: (conversation) => {
       queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
         upsertConversation(prev, conversation),
       );

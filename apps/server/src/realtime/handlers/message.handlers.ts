@@ -19,6 +19,8 @@ import { consumeRateLimit } from '../../lib/rateLimit.js';
 import { Conversation } from '../../modules/conversations/conversation.model.js';
 import { Message } from '../../modules/messages/message.model.js';
 import { parseObjectId, type MessageService } from '../../modules/messages/message.service.js';
+import { areUsersBlocked } from '../../modules/safety/blocks.js';
+import { User } from '../../modules/users/user.model.js';
 import type { SocketHandlerContext } from '../io.js';
 import type { AppSocket } from '../types.js';
 
@@ -85,7 +87,14 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
         const convId = convOid.toString();
 
         try {
-          await conversationService.assertMember(convId, userId);
+          const convDoc = await conversationService.assertMember(convId, userId);
+          if (convDoc.type === 'direct') {
+            const other = convDoc.members.find((m) => m.userId.toString() !== userId);
+            if (other && (await areUsersBlocked(userId, other.userId.toString()))) {
+              safeAck({ ok: false, error: 'BLOCKED' });
+              return;
+            }
+          }
         } catch (err) {
           safeAck({ ok: false, error: mapMembershipError(err) });
           return;
@@ -102,6 +111,9 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             type: parsed.data.type,
             attachment: parsed.data.attachment,
             poll: parsed.data.poll,
+            location: parsed.data.location,
+            contactCard: parsed.data.contactCard,
+            sticker: parsed.data.sticker,
             replyToId: parsed.data.replyToId,
             ephemeralTtlSec: parsed.data.ephemeralTtlSec,
             silent: parsed.data.silent,
@@ -119,6 +131,11 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
         safeAck({ ok: true, message });
 
         if (created) {
+          void Conversation.updateOne(
+            { _id: convOid, 'members.userId': userId },
+            { $set: { 'members.$.markedUnread': false } },
+            { timestamps: false },
+          ).catch(() => undefined);
           if (message.ephemeral && !message.ephemeral.expiresAt) {
             const redacted: MessageDTO = { ...message, text: '', attachment: null };
             const conv = await Conversation.findById(convId, { 'members.userId': 1 }).lean();
@@ -405,12 +422,20 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             },
           },
           {
-            $set: { 'members.$.lastReadMessageId': msgOid },
+            $set: {
+              'members.$.lastReadMessageId': msgOid,
+              'members.$.markedUnread': false,
+            },
           },
           { new: true, timestamps: false },
         );
 
         if (!updated) return;
+
+        const actorDoc = await User.findById(userOid, { 'privacy.sendReadReceipts': 1 }).lean();
+        if (actorDoc?.privacy?.sendReadReceipts === false) {
+          return;
+        }
 
         emitter.toConversation(convId, 'message:read', {
           conversationId: convId,

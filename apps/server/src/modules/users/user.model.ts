@@ -1,4 +1,4 @@
-import type { PublicUser } from '@chat/shared';
+import type { PrivacySettingsDTO, PublicUser } from '@chat/shared';
 import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 'mongoose';
 
 export interface IPushSubscription {
@@ -15,6 +15,9 @@ export interface IUser {
   passwordHash: string;
   name: string;
   avatarKey?: string;
+  bio?: string;
+  privacy: PrivacySettingsDTO;
+  blockedUserIds: Types.ObjectId[];
   lastSeen?: Date;
   isDemo: boolean;
   isBot: boolean;
@@ -67,6 +70,32 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
     avatarKey: {
       type: String,
     },
+    bio: {
+      type: String,
+      trim: true,
+      maxlength: 160,
+    },
+    privacy: {
+      type: new Schema<PrivacySettingsDTO>(
+        {
+          showLastSeen: {
+            type: String,
+            enum: ['everyone', 'contacts', 'nobody'],
+            default: 'everyone',
+          },
+          sendReadReceipts: {
+            type: Boolean,
+            default: true,
+          },
+        },
+        { _id: false },
+      ),
+      default: () => ({ showLastSeen: 'everyone', sendReadReceipts: true }),
+    },
+    blockedUserIds: {
+      type: [Schema.Types.ObjectId],
+      default: [],
+    },
     lastSeen: {
       type: Date,
     },
@@ -118,6 +147,11 @@ userSchema.method(
       name: this.name,
       email: this.email,
       avatarUrl,
+      bio: this.bio ?? null,
+      privacy: {
+        showLastSeen: this.privacy?.showLastSeen ?? 'everyone',
+        sendReadReceipts: this.privacy?.sendReadReceipts ?? true,
+      },
       lastSeen: this.lastSeen ? this.lastSeen.toISOString() : null,
       isDemo: this.isDemo,
       isBot: this.isBot,

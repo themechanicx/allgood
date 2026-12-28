@@ -265,11 +265,13 @@ class RelayCallManager {
         const msg =
           code === 'CANNOT_CALL_BOT'
             ? "You can't call a bot"
-            : code === 'CALL_FULL'
-              ? 'Call is full (max 4)'
-              : code === 'ROOM_EXPIRED'
-                ? 'This room has expired'
-                : 'Could not start call';
+            : code === 'BLOCKED'
+              ? 'Cannot call this user while blocked'
+              : code === 'CALL_FULL'
+                ? 'Call is full (max 4)'
+                : code === 'ROOM_EXPIRED'
+                  ? 'This room has expired'
+                  : 'Could not start call';
         toast.error(msg);
         return;
       }
@@ -561,6 +563,109 @@ class RelayCallManager {
     if (usedRelay || call.participants.length <= 1) {
       const msg = { callId: call.callId, kind, payload } as CallCollabInput;
       getSocket().emit('call:collab', msg);
+    }
+  }
+
+  async getCallDiagnostics(): Promise<{
+    activeSpeakerId: string | null;
+    networkQuality: 'good' | 'fair' | 'poor';
+  }> {
+    let bestId: string | null = null;
+    let bestLevel = 0.02;
+    let worstRttMs = 0;
+    let totalLost = 0;
+
+    for (const [peerId, pc] of this.pcs.entries()) {
+      try {
+        const stats = await pc.getStats();
+        stats.forEach((report) => {
+          if (report.type === 'inbound-rtp' && report.kind === 'audio') {
+            const level = typeof report.audioLevel === 'number' ? report.audioLevel : 0;
+            if (level > bestLevel) {
+              bestLevel = level;
+              bestId = peerId;
+            }
+            if (typeof report.packetsLost === 'number') {
+              totalLost += report.packetsLost;
+            }
+          } else if (report.type === 'media-source' && report.kind === 'audio') {
+            const level = typeof report.audioLevel === 'number' ? report.audioLevel : 0;
+            if (level > bestLevel) {
+              bestLevel = level;
+              bestId = 'me';
+            }
+          } else if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+            if (typeof report.currentRoundTripTime === 'number') {
+              worstRttMs = Math.max(worstRttMs, report.currentRoundTripTime * 1000);
+            }
+          }
+        });
+      } catch {
+        // Ignore stats failures while closing.
+      }
+    }
+
+    const networkQuality: 'good' | 'fair' | 'poor' =
+      worstRttMs > 400 || totalLost > 80 ? 'poor' : worstRttMs > 180 || totalLost > 25 ? 'fair' : 'good';
+    return { activeSpeakerId: bestId, networkQuality };
+  }
+
+  async switchAudioInput(deviceId: string): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { ...AUDIO_CONSTRAINTS, deviceId: { exact: deviceId } },
+        video: false,
+      });
+      const newTrack = stream.getAudioTracks()[0];
+      if (!newTrack) return;
+      const store = useCallStore.getState();
+      const current = store.localStream;
+      if (current) {
+        for (const old of current.getAudioTracks()) {
+          current.removeTrack(old);
+          old.stop();
+        }
+        current.addTrack(newTrack);
+        newTrack.enabled = store.mediaState.audioEnabled;
+        store.setLocalStream(new MediaStream(current.getTracks()));
+      }
+      for (const pc of this.pcs.values()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+        if (sender) await sender.replaceTrack(newTrack);
+      }
+    } catch {
+      toast.error('Could not switch microphone');
+    }
+  }
+
+  async switchVideoInput(deviceId: string): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { deviceId: { exact: deviceId } },
+      });
+      const newTrack = stream.getVideoTracks()[0];
+      if (!newTrack) return;
+      this.cameraTrack = newTrack;
+      const store = useCallStore.getState();
+      const current = store.localStream;
+      if (current) {
+        for (const old of current.getVideoTracks()) {
+          current.removeTrack(old);
+          old.stop();
+        }
+        current.addTrack(newTrack);
+        newTrack.enabled = store.mediaState.videoEnabled;
+        store.setLocalStream(new MediaStream(current.getTracks()));
+      }
+      for (const pc of this.pcs.values()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) await sender.replaceTrack(newTrack);
+      }
+    } catch {
+      toast.error('Could not switch camera');
     }
   }
 

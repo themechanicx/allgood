@@ -252,4 +252,41 @@ test.describe.serial('Relay Full Suite E2E', () => {
       timeout: 15_000,
     });
   });
+
+  test('Milestone 1: sticker message, forwarding, and multi-device sessions tab', async () => {
+    const convListA = pageA.getByRole('navigation', { name: 'Conversations' });
+    await convListA.getByRole('link', { name: /Demo Friend/ }).click();
+    await expect(pageA.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+
+    // Send a sticker via the + menu
+    await pageA.getByRole('button', { name: 'More message options' }).click();
+    await pageA.getByRole('menuitem', { name: 'Sticker' }).click();
+    await pageA.getByRole('button', { name: 'Send Hey sticker' }).click();
+    await expect(pageA.locator('main').getByLabel('Hey sticker')).toBeVisible();
+
+    // Forward the original message to Demo Team
+    const targetBubble = pageA
+      .locator('main [data-message-id]')
+      .filter({ has: pageA.getByText('hello from A', { exact: true }) })
+      .first();
+    await targetBubble.hover();
+    await targetBubble.getByRole('button', { name: 'Message actions' }).click();
+    await pageA.getByRole('menuitem', { name: 'Forward' }).click();
+    const fwdDialog = pageA.getByRole('dialog', { name: 'Forward message' });
+    await expect(fwdDialog).toBeVisible();
+    await fwdDialog.getByRole('button', { name: /Demo Team/ }).click();
+    await fwdDialog.getByRole('button', { name: /Forward \(1\)/ }).click();
+    await expect(fwdDialog).toBeHidden();
+
+    await convListA.getByRole('link', { name: /Demo Team/ }).click();
+    await expect(pageA.locator('main').getByText('Forwarded', { exact: true }).first()).toBeVisible();
+
+    // Open Profile & settings -> Devices tab
+    await pageA.getByRole('button', { name: 'Account and settings' }).click();
+    await pageA.getByRole('menuitem', { name: /Profile & settings/i }).click();
+    const settingsDialog = pageA.getByRole('dialog', { name: 'Profile & settings' });
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole('tab', { name: 'devices' }).click();
+    await expect(settingsDialog.getByText('This device')).toBeVisible();
+  });
 });

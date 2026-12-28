@@ -17,6 +17,7 @@ export const LOCAL_MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const LOCAL_MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
 const AUDIO_MIMES = new Set([
   'audio/webm',
   'audio/ogg',
@@ -40,6 +41,9 @@ const EXT_BY_MIME: Record<string, string> = {
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
   'audio/webm': 'webm',
   'audio/ogg': 'ogg',
   'audio/mp4': 'm4a',
@@ -56,7 +60,7 @@ const EXT_BY_MIME: Record<string, string> = {
 };
 
 const STORAGE_KEY_RE = /^(attachment|avatar|voice)s\/([a-fA-F0-9]{24})\/[a-zA-Z0-9._-]+$/;
-const SAFE_INLINE_MIMES = new Set([...IMAGE_MIMES, ...AUDIO_MIMES, 'application/pdf']);
+const SAFE_INLINE_MIMES = new Set([...IMAGE_MIMES, ...VIDEO_MIMES, ...AUDIO_MIMES, 'application/pdf']);
 const PRESIGN_TTL_SEC = 3600;
 const GET_URL_CACHE_MS = 30 * 60 * 1000;
 
@@ -68,7 +72,7 @@ export function isAllowedMime(kind: UploadKind, mime: string): boolean {
   const norm = normalizeMime(mime);
   if (kind === 'avatar') return IMAGE_MIMES.has(norm);
   if (kind === 'voice') return AUDIO_MIMES.has(norm);
-  return IMAGE_MIMES.has(norm) || AUDIO_MIMES.has(norm) || DOC_MIMES.has(norm);
+  return IMAGE_MIMES.has(norm) || VIDEO_MIMES.has(norm) || AUDIO_MIMES.has(norm) || DOC_MIMES.has(norm);
 }
 
 export function isSafeInlineMime(mime: string): boolean {

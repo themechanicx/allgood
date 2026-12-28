@@ -2,16 +2,20 @@ import crypto from 'node:crypto';
 import type {
   AttachmentInput,
   CallInfoDTO,
+  ContactCardDTO,
+  LocationDTO,
   MessageDTO,
   MessageType,
   PollInput,
   ScheduledMessageDTO,
+  StickerDTO,
 } from '@chat/shared';
 import mongoose, { type Types } from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
+import { areUsersBlocked } from '../safety/blocks.js';
 import { User } from '../users/user.model.js';
 import { Message, type IMessageReplyTo, type MessageDocument } from './message.model.js';
 import { ScheduledMessage } from './scheduledMessage.model.js';
@@ -39,11 +43,23 @@ function escapeRegExp(value: string): string {
 }
 
 export function buildLastMessageSnapshot(doc: MessageDocument) {
+  const fallbackText =
+    doc.type === 'video'
+      ? 'Video'
+      : doc.type === 'location'
+        ? doc.location?.label || 'Location'
+        : doc.type === 'contact'
+          ? doc.contactCard?.name
+            ? `Contact: ${doc.contactCard.name}`
+            : 'Contact'
+          : doc.type === 'sticker'
+            ? doc.sticker?.emoji || 'Sticker'
+            : '';
   return {
     id: doc._id,
     senderId: doc.senderId,
     type: doc.type,
-    text: doc.deletedAt ? '' : doc.text,
+    text: doc.deletedAt ? '' : doc.text || fallbackText,
     clientId: doc.clientId,
     createdAt: doc.createdAt,
     deliveredTo: doc.deliveredTo,
@@ -67,6 +83,11 @@ export interface CreateMessageInput {
   type: MessageType;
   attachment?: AttachmentInput;
   poll?: PollInput;
+  location?: LocationDTO;
+  contactCard?: ContactCardDTO;
+  sticker?: StickerDTO;
+  forwarded?: boolean;
+  skipOwnerCheck?: boolean;
   replyToId?: string;
   callInfo?: CallInfoDTO;
   ephemeralTtlSec?: number;
@@ -116,6 +137,12 @@ export interface MessageService {
     optionId: string,
   ): Promise<MessageDTO>;
   revealEphemeral(actorId: string, conversationId: string, messageId: string): Promise<MessageDTO>;
+  forwardMessage(
+    actorId: string,
+    sourceConversationId: string,
+    messageId: string,
+    targetConversationIds: string[],
+  ): Promise<MessageDTO[]>;
   burnExpiredEphemerals(now?: Date): Promise<number>;
   setStarred(actorId: string, conversationId: string, messageId: string, starred: boolean): Promise<void>;
   listStarred(actorId: string): Promise<MessageDTO[]>;
@@ -183,7 +210,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     const convOid = parseObjectId(input.conversationId, 'conversation ID');
     const senderOid = input.senderId === null ? null : parseObjectId(input.senderId, 'sender ID');
 
-    if (input.attachment) {
+    if (input.attachment && !input.skipOwnerCheck) {
       if (!senderOid) {
         throw new HttpError(400, 'VALIDATION_ERROR', 'Attachments require a sender');
       }
@@ -252,6 +279,10 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         callInfo: callInfoData,
         ephemeral: ephemeralData,
         silent: Boolean(input.silent),
+        forwarded: Boolean(input.forwarded),
+        location: input.location ?? null,
+        contactCard: input.contactCard ?? null,
+        sticker: input.sticker ?? null,
       });
     } catch (err) {
       if (isDuplicateKeyError(err)) {
@@ -759,6 +790,87 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     return sent;
   }
 
+  async function forwardMessage(
+    actorId: string,
+    sourceConversationId: string,
+    messageId: string,
+    targetConversationIds: string[],
+  ): Promise<MessageDTO[]> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const sourceConvOid = parseObjectId(sourceConversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+
+    const source = await Message.findOne({ _id: msgOid, conversationId: sourceConvOid }).lean();
+    if (!source) {
+      throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+    }
+    if (source.deletedAt) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Deleted messages cannot be forwarded');
+    }
+    if (source.ephemeral) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Whisper messages cannot be forwarded');
+    }
+    if (source.type === 'system' || source.type === 'call') {
+      throw new HttpError(400, 'BAD_REQUEST', 'System and call entries cannot be forwarded');
+    }
+
+    const uniqueTargetIds = Array.from(
+      new Set(targetConversationIds.map((id) => parseObjectId(id, 'target conversation ID').toString())),
+    ).slice(0, 5);
+
+    const results: MessageDTO[] = [];
+    for (const targetId of uniqueTargetIds) {
+      const targetConv = await Conversation.findOne({
+        _id: parseObjectId(targetId, 'target conversation ID'),
+        'members.userId': actorOid,
+      }).lean();
+      if (!targetConv) {
+        throw new HttpError(403, 'FORBIDDEN', 'You are not a member of a target conversation');
+      }
+      if (targetConv.type === 'direct') {
+        const other = targetConv.members.find((m) => m.userId.toString() !== actorOid.toString());
+        if (other && (await areUsersBlocked(actorOid.toString(), other.userId.toString()))) {
+          throw new HttpError(403, 'BLOCKED', 'Cannot forward message to a blocked conversation');
+        }
+      }
+
+      const { message, created } = await create({
+        conversationId: targetId,
+        senderId: actorOid.toString(),
+        clientId: crypto.randomUUID(),
+        type: source.type,
+        text: source.text,
+        attachment: source.attachment
+          ? {
+              key: source.attachment.key,
+              name: source.attachment.name,
+              size: source.attachment.size,
+              mime: source.attachment.mime,
+              durationSec: source.attachment.durationSec,
+            }
+          : undefined,
+        poll: source.poll
+          ? {
+              question: source.poll.question,
+              options: source.poll.options.map((o) => o.text),
+              allowMultiple: Boolean(source.poll.allowMultiple),
+            }
+          : undefined,
+        location: source.location ?? undefined,
+        contactCard: source.contactCard ?? undefined,
+        sticker: source.sticker ?? undefined,
+        forwarded: true,
+        skipOwnerCheck: true,
+      });
+      if (created) {
+        emitter?.toConversation(targetId, 'message:new', message);
+      }
+      results.push(message);
+    }
+
+    return results;
+  }
+
   return {
     create,
     addSystemMessage,
@@ -771,6 +883,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     toggleReaction,
     votePoll,
     revealEphemeral,
+    forwardMessage,
     burnExpiredEphemerals,
     setStarred,
     listStarred,

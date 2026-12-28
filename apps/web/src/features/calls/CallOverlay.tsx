@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CircleDot,
   Maximize2,
   Mic,
   MicOff,
@@ -10,10 +11,21 @@ import {
   PenTool,
   Phone,
   PhoneOff,
+  Settings2,
+  Signal,
   Video,
   VideoOff,
   Volume2,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 import { ChatAvatar } from '@/features/chat/ChatAvatar';
 import { useAuth } from '@/stores/auth';
 import { cn } from '@/lib/utils';
@@ -25,11 +37,13 @@ import { callManager } from './webrtc';
 function RemoteAudio({
   peerId,
   stream,
+  outputDeviceId,
   retryNonce,
   onBlockedChange,
 }: {
   peerId: string;
   stream: MediaStream;
+  outputDeviceId?: string;
   retryNonce: number;
   onBlockedChange: (peerId: string, blocked: boolean) => void;
 }) {
@@ -38,6 +52,9 @@ function RemoteAudio({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    if (outputDeviceId && 'setSinkId' in el && typeof (el as { setSinkId?: (id: string) => Promise<void> }).setSinkId === 'function') {
+      void (el as { setSinkId: (id: string) => Promise<void> }).setSinkId(outputDeviceId).catch(() => undefined);
+    }
     const audioTracks = stream.getAudioTracks();
     const audioOnly = audioTracks.length > 0 ? new MediaStream(audioTracks) : null;
     el.srcObject = audioOnly;
@@ -73,6 +90,7 @@ function VideoTile({
   mirror,
   videoEnabled,
   audioMuted,
+  speaking,
   isGroup,
   compact,
 }: {
@@ -83,6 +101,7 @@ function VideoTile({
   mirror?: boolean;
   videoEnabled: boolean;
   audioMuted?: boolean;
+  speaking?: boolean;
   isGroup?: boolean;
   compact?: boolean;
 }) {
@@ -107,7 +126,8 @@ function VideoTile({
   return (
     <div
       className={cn(
-        'relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#141f25]',
+        'relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border bg-[#141f25] transition-shadow',
+        speaking ? 'border-emerald-400 ring-2 ring-emerald-400/70' : 'border-white/10',
         compact && 'shadow-xl ring-1 ring-white/15',
       )}
     >
@@ -154,6 +174,15 @@ export function CallOverlay() {
   const [elapsed, setElapsed] = useState(0);
   const [blockedPeers, setBlockedPeers] = useState<Record<string, boolean>>({});
   const [audioRetryNonce, setAudioRetryNonce] = useState(0);
+  const [activeSpeakerId, setActiveSpeakerId] = useState<string | null>(null);
+  const [networkQuality, setNetworkQuality] = useState<'good' | 'fair' | 'poor'>('good');
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [outputDeviceId, setOutputDeviceId] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
 
   const handleBlockedChange = useCallback((peerId: string, blocked: boolean) => {
     setBlockedPeers((prev) => {
@@ -203,6 +232,76 @@ export function CallOverlay() {
     return playOutgoingRingback();
   }, [isRinging, anyTargetOnline, activeCall?.callId]);
 
+  useEffect(() => {
+    if (!activeCall?.connectedAt) return;
+    const timer = setInterval(() => {
+      void callManager.getCallDiagnostics().then((diag) => {
+        setActiveSpeakerId(diag.activeSpeakerId);
+        setNetworkQuality(diag.networkQuality);
+      });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [activeCall?.connectedAt]);
+
+  useEffect(() => {
+    if (!devicesOpen || !navigator.mediaDevices?.enumerateDevices) return;
+    void navigator.mediaDevices
+      .enumerateDevices()
+      .then(setDevices)
+      .catch(() => setDevices([]));
+  }, [devicesOpen]);
+
+  const stopCallRecording = () => {
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    setRecording(false);
+    if (rec && rec.state !== 'inactive') {
+      rec.stop();
+    }
+  };
+
+  const startCallRecording = () => {
+    if (typeof MediaRecorder === 'undefined') {
+      toast.error('Recording is not supported in this browser');
+      return;
+    }
+    const tracks: MediaStreamTrack[] = [];
+    if (localStream) tracks.push(...localStream.getTracks());
+    for (const s of Object.values(remoteStreams)) {
+      tracks.push(...s.getAudioTracks());
+    }
+    if (tracks.length === 0) {
+      toast.error('No active media tracks to record');
+      return;
+    }
+    try {
+      const combined = new MediaStream(tracks);
+      const rec = new MediaRecorder(combined);
+      recordChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(recordChunksRef.current, { type: rec.mimeType || 'video/webm' });
+        recordChunksRef.current = [];
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `relay-call-${Date.now()}.webm`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        toast.success('Call recording downloaded');
+      };
+      rec.start();
+      recorderRef.current = rec;
+      setRecording(true);
+      setConsentOpen(false);
+      toast.info('Recording started with consent');
+    } catch {
+      toast.error('Could not start recording');
+    }
+  };
+
   if (!activeCall) return null;
 
   const timerLabel = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
@@ -229,6 +328,7 @@ export function CallOverlay() {
       key={peerId}
       peerId={peerId}
       stream={stream}
+      outputDeviceId={outputDeviceId}
       retryNonce={audioRetryNonce}
       onBlockedChange={handleBlockedChange}
     />
@@ -304,6 +404,28 @@ export function CallOverlay() {
             {activeCall.kind === 'video' ? 'Video' : 'Voice'}
           </span>
           <span className="shrink-0 text-xs text-white/65 tabular-nums">· {statusLabel}</span>
+          {activeCall.connectedAt ? (
+            <span
+              title={`Network: ${networkQuality}`}
+              aria-label={`Network quality ${networkQuality}`}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-0.5 text-[11px]',
+                networkQuality === 'good'
+                  ? 'text-emerald-400'
+                  : networkQuality === 'fair'
+                    ? 'text-amber-400'
+                    : 'text-red-400',
+              )}
+            >
+              <Signal className="size-3.5" aria-hidden="true" />
+            </span>
+          ) : null}
+          {recording ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+              <span className="size-1.5 animate-pulse rounded-full bg-white" aria-hidden="true" />
+              REC
+            </span>
+          ) : null}
         </div>
         <button
           type="button"
@@ -392,6 +514,7 @@ export function CallOverlay() {
                   stream={remoteStreams[peer.userId] ?? null}
                   videoEnabled={peer.mediaState.videoEnabled || peer.mediaState.screenSharing}
                   audioMuted={!peer.mediaState.audioEnabled}
+                  speaking={activeSpeakerId === peer.userId}
                 />
               ))}
               <VideoTile
@@ -402,6 +525,7 @@ export function CallOverlay() {
                 mirror={!mediaState.screenSharing}
                 videoEnabled={mediaState.videoEnabled || mediaState.screenSharing}
                 audioMuted={!mediaState.audioEnabled}
+                speaking={activeSpeakerId === 'me'}
               />
             </div>
           )}
@@ -481,7 +605,33 @@ export function CallOverlay() {
 
         <button
           type="button"
-          onClick={() => callManager.endCall()}
+          onClick={() => (recording ? stopCallRecording() : setConsentOpen(true))}
+          aria-label={recording ? 'Stop recording' : 'Record call'}
+          title={recording ? 'Stop recording' : 'Record call (with consent)'}
+          className={cn(
+            'inline-flex size-11 items-center justify-center rounded-full transition-colors',
+            recording ? 'bg-red-600 text-white hover:bg-red-500' : 'bg-white/12 hover:bg-white/20',
+          )}
+        >
+          <CircleDot className="size-5" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDevicesOpen(true)}
+          aria-label="Audio and video devices"
+          title="Devices"
+          className="inline-flex size-11 items-center justify-center rounded-full bg-white/12 transition-colors hover:bg-white/20"
+        >
+          <Settings2 className="size-5" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (recording) stopCallRecording();
+            callManager.endCall();
+          }}
           aria-label="End call"
           className="ml-2 inline-flex h-11 items-center gap-2 rounded-full bg-red-600 px-5 text-sm font-medium text-white transition-colors hover:bg-red-500"
         >
@@ -489,6 +639,92 @@ export function CallOverlay() {
           <span className="hidden sm:inline">End</span>
         </button>
       </div>
+
+      <Dialog open={devicesOpen} onOpenChange={setDevicesOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Call devices</DialogTitle>
+            <DialogDescription>Switch microphone, camera, or speaker.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <label htmlFor="call-mic-select" className="font-medium text-muted-foreground">
+                Microphone
+              </label>
+              <select
+                id="call-mic-select"
+                onChange={(e) => void callManager.switchAudioInput(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+              >
+                {devices
+                  .filter((d) => d.kind === 'audioinput')
+                  .map((d, i) => (
+                    <option key={d.deviceId || i} value={d.deviceId}>
+                      {d.label || `Microphone ${i + 1}`}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="call-cam-select" className="font-medium text-muted-foreground">
+                Camera
+              </label>
+              <select
+                id="call-cam-select"
+                onChange={(e) => void callManager.switchVideoInput(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+              >
+                {devices
+                  .filter((d) => d.kind === 'videoinput')
+                  .map((d, i) => (
+                    <option key={d.deviceId || i} value={d.deviceId}>
+                      {d.label || `Camera ${i + 1}`}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="call-speaker-select" className="font-medium text-muted-foreground">
+                Speaker
+              </label>
+              <select
+                id="call-speaker-select"
+                value={outputDeviceId}
+                onChange={(e) => setOutputDeviceId(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+              >
+                <option value="">System default</option>
+                {devices
+                  .filter((d) => d.kind === 'audiooutput')
+                  .map((d, i) => (
+                    <option key={d.deviceId || i} value={d.deviceId}>
+                      {d.label || `Speaker ${i + 1}`}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={consentOpen} onOpenChange={setConsentOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Record call?</DialogTitle>
+            <DialogDescription>
+              Make sure everyone on this call has agreed before recording. The recording saves locally as a .webm file.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setConsentOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" size="sm" onClick={startCallRecording}>
+              Confirm & Record
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

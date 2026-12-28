@@ -47,6 +47,11 @@ describe('auth routes', () => {
       email: 'alice@example.com',
       name: 'Alice',
       avatarUrl: null,
+      bio: null,
+      privacy: {
+        showLastSeen: 'everyone',
+        sendReadReceipts: true,
+      },
       lastSeen: null,
       isDemo: false,
       isBot: false,

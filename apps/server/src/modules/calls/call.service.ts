@@ -11,6 +11,7 @@ import type { StorageService } from '../../lib/storage.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { MessageService } from '../messages/message.service.js';
+import { areUsersBlocked } from '../safety/blocks.js';
 import { User } from '../users/user.model.js';
 
 export const MAX_CALL_PARTICIPANTS = 4;
@@ -269,6 +270,11 @@ export function createCallService({
     const humanUsers = otherUsers.filter((u) => !u.isBot);
     if (conv.type === 'direct' && humanUsers.length === 0) {
       return { ok: false, error: 'CANNOT_CALL_BOT' };
+    }
+    if (conv.type === 'direct' && humanUsers[0]) {
+      if (await areUsersBlocked(actorId, humanUsers[0]._id.toString())) {
+        return { ok: false, error: 'BLOCKED' };
+      }
     }
 
     const otherIds = humanUsers.map((u) => u._id.toString());

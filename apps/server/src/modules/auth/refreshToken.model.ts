@@ -3,6 +3,10 @@ import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 
 export interface IRefreshToken {
   userId: Types.ObjectId;
   hash: string;
+  deviceLabel: string;
+  userAgent: string;
+  ipAddress: string | null;
+  lastUsedAt: Date;
   expiresAt: Date;
   revokedAt: Date | null;
   createdAt: Date;
@@ -24,6 +28,22 @@ const refreshTokenSchema = new Schema<IRefreshToken, RefreshTokenModel>(
       type: String,
       required: true,
       unique: true,
+    },
+    deviceLabel: {
+      type: String,
+      default: 'Browser session',
+    },
+    userAgent: {
+      type: String,
+      default: '',
+    },
+    ipAddress: {
+      type: String,
+      default: null,
+    },
+    lastUsedAt: {
+      type: Date,
+      default: () => new Date(),
     },
     expiresAt: {
       type: Date,

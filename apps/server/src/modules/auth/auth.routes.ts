@@ -22,7 +22,7 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
     registerLimit,
     validate(registerSchema),
     asyncHandler(async (req, res) => {
-      const result = await authService.register(res, req.body as RegisterInput);
+      const result = await authService.register(res, req.body as RegisterInput, req);
       res.status(201).json(result);
     }),
   );
@@ -32,7 +32,7 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
     loginLimit,
     validate(loginSchema),
     asyncHandler(async (req, res) => {
-      const result = await authService.login(res, req.body as LoginInput);
+      const result = await authService.login(res, req.body as LoginInput, req);
       res.status(200).json(result);
     }),
   );
@@ -62,6 +62,42 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
       }
       const result = await authService.getMe(req.userId);
       res.status(200).json(result);
+    }),
+  );
+
+  router.get(
+    '/sessions',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const sessions = await authService.listSessions(req, req.userId);
+      res.status(200).json(sessions);
+    }),
+  );
+
+  router.delete(
+    '/sessions/:sessionId',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      await authService.revokeSession(req, res, req.userId, req.params.sessionId ?? '');
+      res.status(204).send();
+    }),
+  );
+
+  router.delete(
+    '/sessions',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const revokedCount = await authService.revokeOtherSessions(req, req.userId);
+      res.status(200).json({ ok: true, revokedCount });
     }),
   );
 

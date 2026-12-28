@@ -28,6 +28,7 @@ import { createPushRouter } from './modules/push/push.routes.js';
 import { createPushService, type PushService } from './modules/push/push.service.js';
 import { createRoomRouter } from './modules/rooms/room.routes.js';
 import { createRoomService } from './modules/rooms/room.service.js';
+import { createSafetyRouter } from './modules/safety/safety.routes.js';
 import { createUploadRouter } from './modules/uploads/upload.routes.js';
 import { createUserRouter } from './modules/users/user.routes.js';
 import {
@@ -208,6 +209,14 @@ export function createApp(deps: AppDeps): express.Express {
     createPushRouter({
       requireAuth,
       pushService,
+    }),
+  );
+
+  app.use(
+    '/api/reports',
+    createSafetyRouter({
+      redis: deps.redis,
+      requireAuth,
     }),
   );
 

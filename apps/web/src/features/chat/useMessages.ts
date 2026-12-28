@@ -5,6 +5,12 @@ import type { ConversationDTO, MessageDTO, SendMessageInput } from '@chat/shared
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
+import {
+  enqueueOutbox,
+  loadMessagesCache,
+  removeOutbox,
+  saveMessagesCache,
+} from '@/lib/offlineDb';
 import { getSocket } from '@/lib/socket';
 import { useAuth } from '@/stores/auth';
 import {
@@ -27,6 +33,8 @@ function formatSendError(code: string | undefined): string {
       return 'Sending too quickly — please wait a moment and retry.';
     case 'FORBIDDEN':
       return 'You are no longer a member of this conversation.';
+    case 'BLOCKED':
+      return 'You cannot message this user right now.';
     case 'VALIDATION_ERROR':
       return 'Message could not be sent (check length and try again).';
     default:
@@ -50,11 +58,25 @@ export function useMessages(conversationId: string) {
     queryKey,
     initialPageParam: undefined,
     enabled: authStatus === 'authenticated' && Boolean(conversationId),
-    queryFn: ({ pageParam }) => {
+    queryFn: async ({ pageParam }) => {
       const qs = pageParam ? `?before=${encodeURIComponent(pageParam)}` : '';
-      return apiFetch<MessagesPage>(
-        `/api/conversations/${encodeURIComponent(conversationId)}/messages${qs}`,
-      );
+      try {
+        const page = await apiFetch<MessagesPage>(
+          `/api/conversations/${encodeURIComponent(conversationId)}/messages${qs}`,
+        );
+        if (!pageParam) {
+          void saveMessagesCache(conversationId, page.messages);
+        }
+        return page;
+      } catch (err) {
+        if (!pageParam) {
+          const cached = await loadMessagesCache(conversationId);
+          if (cached.length > 0) {
+            return { messages: cached, hasMore: false };
+          }
+        }
+        throw err;
+      }
     },
     getNextPageParam: (lastPage) => {
       if (!lastPage.hasMore || lastPage.messages.length === 0) {
@@ -95,13 +117,25 @@ export function useMessages(conversationId: string) {
         }
       };
 
-      if (!socket.connected) {
-        markFailed();
+      if (!socket.connected || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        void enqueueOutbox({
+          clientId: payload.clientId,
+          conversationId: payload.conversationId,
+          payload,
+          createdAt: new Date().toISOString(),
+        });
+        toast.info('Queued offline — will send automatically when connected');
         return;
       }
 
       socket.timeout(SEND_ACK_TIMEOUT_MS).emit('message:send', payload, (err, res) => {
         if (err) {
+          void enqueueOutbox({
+            clientId: payload.clientId,
+            conversationId: payload.conversationId,
+            payload,
+            createdAt: new Date().toISOString(),
+          });
           markFailed('TIMEOUT');
           return;
         }
@@ -109,6 +143,7 @@ export function useMessages(conversationId: string) {
           markFailed(res?.error);
           return;
         }
+        void removeOutbox(payload.clientId);
         markConfirmed(res.message);
       });
     },
@@ -196,6 +231,9 @@ export function useMessages(conversationId: string) {
         ephemeral: input.ephemeralTtlSec
           ? { ttlSeconds: input.ephemeralTtlSec, expiresAt: null }
           : null,
+        location: input.location ?? null,
+        contactCard: input.contactCard ?? null,
+        sticker: input.sticker ?? null,
         silent: Boolean(input.silent),
         pending: true,
         failed: false,
@@ -286,12 +324,19 @@ export function useMessages(conversationId: string) {
         clientId: target.clientId,
         type:
           target.type === 'image' ||
+          target.type === 'video' ||
           target.type === 'file' ||
           target.type === 'audio' ||
-          target.type === 'poll'
+          target.type === 'poll' ||
+          target.type === 'location' ||
+          target.type === 'contact' ||
+          target.type === 'sticker'
             ? target.type
             : 'text',
         text: target.text,
+        location: target.location ?? undefined,
+        contactCard: target.contactCard ?? undefined,
+        sticker: target.sticker ?? undefined,
         attachment: target.attachment
           ? {
               key: target.attachment.key,

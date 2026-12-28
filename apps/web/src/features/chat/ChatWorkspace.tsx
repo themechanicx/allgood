@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import type { ActiveCallDTO, CallKind, MessageDTO } from '@chat/shared';
+import { useRouter } from 'next/navigation';
+import type { ActiveCallDTO, CallKind, ContactCardDTO, MessageDTO } from '@chat/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Loader2, Pin, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,12 +17,21 @@ import { getSocket } from '@/lib/socket';
 import { useAuth } from '@/stores/auth';
 import { ChatHeader } from './ChatHeader';
 import { Composer } from './Composer';
-import { formatTypingText } from './format';
+import { formatTypingText, getOtherMember } from './format';
+import { ForwardDialog } from './ForwardDialog';
 import { GroupInfoSheet } from './GroupInfoSheet';
 import { upsertMessageInPages, type MessagesInfiniteData } from './messageCache';
 import { MessageList } from './MessageList';
 import { flushDeliveredReceipts, isDocumentActive, shouldEmitReadReceipt } from './receipts';
-import { getMessagesQueryKey, useConversations, usePinMessage } from './useConversations';
+import { ReportDialog } from './ReportDialog';
+import {
+  CONVERSATIONS_QUERY_KEY,
+  getMessagesQueryKey,
+  useConversations,
+  useCreateDirectConversation,
+  useMarkUnread,
+  usePinMessage,
+} from './useConversations';
 import { useMessages } from './useMessages';
 import { selectTypingUsers, useTypingStore } from './useTypingStore';
 
@@ -31,10 +41,17 @@ interface ChatWorkspaceProps {
 
 export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
   const meId = useAuth((s) => s.user?.id ?? '');
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<MessageDTO | null>(null);
   const [editingMessage, setEditingMessage] = useState<MessageDTO | null>(null);
+  const [forwardMessage, setForwardMessage] = useState<MessageDTO | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: 'user' | 'message' | 'conversation';
+    targetId: string;
+    label: string;
+  } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<MessageDTO[]>([]);
@@ -43,8 +60,26 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
 
   const { data: conversations, isLoading: isLoadingConversations } = useConversations();
   const pinMutation = usePinMessage(conversationId);
+  const markUnreadMutation = useMarkUnread(conversationId);
+  const createDirectMutation = useCreateDirectConversation();
 
   const conversation = conversations?.find((conv) => conv.id === conversationId) ?? null;
+
+  const contacts = useMemo<ContactCardDTO[]>(() => {
+    const map = new Map<string, ContactCardDTO>();
+    for (const c of conversations ?? []) {
+      if (c.type !== 'direct') continue;
+      const other = getOtherMember(c, meId);
+      if (!other || other.user.isBot || other.user.id === meId) continue;
+      map.set(other.user.id, {
+        userId: other.user.id,
+        name: other.user.name,
+        email: other.user.email || null,
+        avatarUrl: other.user.avatarUrl,
+      });
+    }
+    return Array.from(map.values());
+  }, [conversations, meId]);
 
   const {
     messages,
@@ -140,6 +175,41 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     void callManager.startCall(conversationId, kind);
   };
 
+  const handleMarkUnread = () => {
+    markUnreadMutation.mutate(true, {
+      onSuccess: () => {
+        toast.success('Marked as unread');
+        router.push('/chat');
+      },
+      onError: () => toast.error('Could not mark as unread'),
+    });
+  };
+
+  const handleToggleBlock = async () => {
+    if (!conversation || conversation.type !== 'direct') return;
+    const other = getOtherMember(conversation, meId);
+    if (!other) return;
+    const unblock = Boolean(conversation.blockedByMe);
+    try {
+      await apiFetch(`/api/users/me/blocks/${encodeURIComponent(other.user.id)}`, {
+        method: unblock ? 'DELETE' : 'POST',
+      });
+      await queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+      toast.success(unblock ? `Unblocked ${other.user.name}` : `Blocked ${other.user.name}`);
+    } catch {
+      toast.error('Could not update block status');
+    }
+  };
+
+  const handleMessageContact = async (targetUserId: string) => {
+    try {
+      const conv = await createDirectMutation.mutateAsync({ userId: targetUserId });
+      router.push(`/chat/${conv.id}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not open chat');
+    }
+  };
+
   if (!conversation) {
     if (isLoadingConversations) {
       return (
@@ -185,6 +255,16 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
           setSearchOpen((v) => !v);
           setSearchQuery('');
           setSearchResults([]);
+        }}
+        onMarkUnread={handleMarkUnread}
+        onToggleBlock={() => void handleToggleBlock()}
+        onReport={() => {
+          const other = conversation.type === 'direct' ? getOtherMember(conversation, meId) : null;
+          setReportTarget({
+            targetType: other ? 'user' : 'conversation',
+            targetId: other ? other.user.id : conversation.id,
+            label: other ? other.user.name : 'conversation',
+          });
         }}
         onOpenGroupInfo={() => setGroupInfoOpen(true)}
       />
@@ -290,12 +370,25 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         onReveal={revealMessage}
         onPin={(id) => handlePin(id)}
         onToggleStar={(id, next) => void handleToggleStar(id, next)}
+        onForward={(msg) => setForwardMessage(msg)}
+        onReport={(msg) =>
+          setReportTarget({
+            targetType: 'message',
+            targetId: msg.id,
+            label: 'message',
+          })
+        }
+        onMessageContact={(uid) => void handleMessageContact(uid)}
         onCallBack={handleStartCall}
       />
 
       <Composer
         conversationId={conversationId}
         disabled={isLoadingMessages || isMessagesError}
+        blockedByMe={Boolean(conversation.blockedByMe)}
+        blockedByOther={Boolean(conversation.blockedByOther)}
+        contacts={contacts}
+        onUnblock={() => void handleToggleBlock()}
         replyTo={replyTo}
         editingMessage={editingMessage}
         onCancelReply={() => setReplyTo(null)}
@@ -303,6 +396,27 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         onSaveEdit={editMessage}
         onSend={sendMessage}
         onSendRich={sendRichMessage}
+      />
+
+      <ForwardDialog
+        open={Boolean(forwardMessage)}
+        onOpenChange={(open) => {
+          if (!open) setForwardMessage(null);
+        }}
+        sourceConversationId={conversationId}
+        message={forwardMessage}
+        conversations={conversations ?? []}
+        meId={meId}
+      />
+
+      <ReportDialog
+        open={Boolean(reportTarget)}
+        onOpenChange={(open) => {
+          if (!open) setReportTarget(null);
+        }}
+        targetType={reportTarget?.targetType ?? 'message'}
+        targetId={reportTarget?.targetId ?? ''}
+        targetLabel={reportTarget?.label}
       />
 
       {conversation.type === 'group' ? (

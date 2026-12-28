@@ -1,4 +1,9 @@
-import { scheduleMessageSchema, type ScheduleMessageInput } from '@chat/shared';
+import {
+  forwardMessageSchema,
+  scheduleMessageSchema,
+  type ForwardMessageInput,
+  type ScheduleMessageInput,
+} from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { validate } from '../../lib/validate.js';
@@ -53,6 +58,26 @@ export function createMessageRouter({
         viewerUserId: req.userId,
       });
       res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/forward',
+    requireAuth,
+    validate(forwardMessageSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const sourceConversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(sourceConversationId, req.userId);
+      const body = req.body as ForwardMessageInput;
+      const messages = await messageService.forwardMessage(
+        req.userId,
+        sourceConversationId,
+        messageId,
+        body.targetConversationIds,
+      );
+      res.status(201).json({ messages });
     }),
   );
 

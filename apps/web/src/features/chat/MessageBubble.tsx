@@ -8,10 +8,15 @@ import {
   Check,
   CheckCheck,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   FileText,
+  Flag,
   Flame,
+  Forward,
+  MapPin,
   MoreHorizontal,
   Pencil,
   Phone,
@@ -20,8 +25,10 @@ import {
   RotateCcw,
   Star,
   Trash2,
+  UserRound,
   Video,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -117,6 +124,9 @@ interface MessageBubbleProps {
   onReveal?: (messageId: string) => void;
   onPin?: (messageId: string) => void;
   onToggleStar?: (messageId: string, nextStarred: boolean) => void;
+  onForward?: (message: MessageDTO) => void;
+  onReport?: (message: MessageDTO) => void;
+  onMessageContact?: (userId: string) => void;
   onJumpTo?: (messageId: string) => void;
   onCallBack?: (kind: 'audio' | 'video') => void;
 }
@@ -139,6 +149,9 @@ export function MessageBubble({
   onReveal,
   onPin,
   onToggleStar,
+  onForward,
+  onReport,
+  onMessageContact,
   onJumpTo,
   onCallBack,
 }: MessageBubbleProps) {
@@ -248,6 +261,18 @@ export function MessageBubble({
             <p className="mb-0.5 text-xs font-semibold text-primary">{senderName}</p>
           ) : null}
 
+          {message.forwarded && !isDeleted ? (
+            <p
+              className={cn(
+                'mb-1 inline-flex items-center gap-1 text-[0.65rem] italic opacity-80',
+                isOwn ? 'text-bubble-out-foreground/85' : 'text-muted-foreground',
+              )}
+            >
+              <Forward className="size-3" aria-hidden="true" />
+              Forwarded
+            </p>
+          ) : null}
+
           {message.ephemeral && !isDeleted ? (
             <div
               className={cn(
@@ -312,6 +337,73 @@ export function MessageBubble({
                     name={message.attachment.name}
                     mime={message.attachment.mime}
                   />
+                </div>
+              ) : null}
+
+              {message.type === 'video' && message.attachment ? (
+                <div className="mb-1 overflow-hidden rounded-xl bg-black">
+                  <video
+                    src={message.attachment.url}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="max-h-72 w-full min-w-[200px]"
+                  />
+                </div>
+              ) : null}
+
+              {message.type === 'location' && message.location ? (
+                <a
+                  href={`https://www.openstreetmap.org/?mlat=${encodeURIComponent(String(message.location.latitude))}&mlon=${encodeURIComponent(String(message.location.longitude))}#map=15/${encodeURIComponent(String(message.location.latitude))}/${encodeURIComponent(String(message.location.longitude))}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(
+                    'mb-1 flex min-w-[210px] items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition-opacity hover:opacity-90',
+                    isOwn ? 'bg-black/15' : 'bg-muted/75',
+                  )}
+                >
+                  <MapPin className="size-5 shrink-0 text-emerald-500" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold">{message.location.label || 'Shared location'}</p>
+                    <p className="tabular-nums opacity-75">
+                      {message.location.latitude.toFixed(4)}, {message.location.longitude.toFixed(4)}
+                    </p>
+                  </div>
+                  <ExternalLink className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
+                </a>
+              ) : null}
+
+              {message.type === 'contact' && message.contactCard ? (
+                <div
+                  className={cn(
+                    'mb-1 flex min-w-[210px] items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs',
+                    isOwn ? 'bg-black/15' : 'bg-muted/75',
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <UserRound className="size-5 shrink-0 opacity-85" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{message.contactCard.name}</p>
+                      {message.contactCard.email ? (
+                        <p className="truncate opacity-75">{message.contactCard.email}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                  {onMessageContact && message.contactCard.userId !== meId ? (
+                    <button
+                      type="button"
+                      onClick={() => onMessageContact(message.contactCard!.userId)}
+                      className="shrink-0 rounded-full bg-primary/15 px-2.5 py-1 font-medium text-primary hover:bg-primary/25"
+                    >
+                      Message
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {message.type === 'sticker' && message.sticker ? (
+                <div className="py-1 text-center" title={message.sticker.label} aria-label={`${message.sticker.label} sticker`}>
+                  <span className="text-5xl leading-none">{message.sticker.emoji}</span>
                 </div>
               ) : null}
 
@@ -440,6 +532,25 @@ export function MessageBubble({
                     ))}
                   </div>
                 ) : null}
+                {message.text ? (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void navigator.clipboard
+                        ?.writeText(message.text)
+                        .then(() => toast.success('Copied'))
+                        .catch(() => toast.error('Could not copy'));
+                    }}
+                  >
+                    <Copy className="size-4" aria-hidden="true" />
+                    Copy text
+                  </DropdownMenuItem>
+                ) : null}
+                {onForward && !message.ephemeral ? (
+                  <DropdownMenuItem onSelect={() => onForward(message)}>
+                    <Forward className="size-4" aria-hidden="true" />
+                    Forward
+                  </DropdownMenuItem>
+                ) : null}
                 {onToggleStar ? (
                   <DropdownMenuItem
                     onSelect={() => onToggleStar(message.id, !message.starredByMe)}
@@ -458,6 +569,12 @@ export function MessageBubble({
                   <DropdownMenuItem onSelect={() => onEdit(message)}>
                     <Pencil className="size-4" aria-hidden="true" />
                     Edit
+                  </DropdownMenuItem>
+                ) : null}
+                {!isOwn && onReport ? (
+                  <DropdownMenuItem onSelect={() => onReport(message)}>
+                    <Flag className="size-4" aria-hidden="true" />
+                    Report
                   </DropdownMenuItem>
                 ) : null}
                 {isOwn && onDelete ? (

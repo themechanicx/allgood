@@ -18,6 +18,42 @@ export interface TokenConfig {
 
 export interface IssueRefreshOptions {
   setCookie?: boolean;
+  req?: Request;
+}
+
+export function parseDeviceLabel(userAgent: string): string {
+  const ua = userAgent || '';
+  if (!ua) return 'Browser session';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Chrome\//.test(ua) && !/Chromium\//.test(ua)
+      ? 'Chrome'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : 'Browser';
+  const os = /Android/i.test(ua)
+    ? 'Android'
+    : /iPhone|iPad|iPod/i.test(ua)
+      ? 'iOS'
+      : /Windows/i.test(ua)
+        ? 'Windows'
+        : /Mac OS X/i.test(ua)
+          ? 'macOS'
+          : /Linux/i.test(ua)
+            ? 'Linux'
+            : '';
+  return os ? `${browser} on ${os}` : `${browser} session`;
+}
+
+function readClientIp(req?: Request): string | null {
+  if (!req) return null;
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
+    return forwarded.split(',')[0]!.trim().slice(0, 64);
+  }
+  return req.ip ? req.ip.slice(0, 64) : null;
 }
 
 export interface TokenService {
@@ -89,11 +125,18 @@ export function createTokenService(config: TokenConfig): TokenService {
     );
 
     const hash = hashRefreshToken(rawToken);
-    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + REFRESH_TOKEN_TTL_MS);
+    const rawUa = typeof options?.req?.headers['user-agent'] === 'string' ? options.req.headers['user-agent'] : '';
+    const userAgent = rawUa.slice(0, 300);
 
     await RefreshToken.create({
       userId,
       hash,
+      deviceLabel: parseDeviceLabel(userAgent),
+      userAgent,
+      ipAddress: readClientIp(options?.req),
+      lastUsedAt: now,
       expiresAt,
       revokedAt: null,
     });
@@ -135,7 +178,7 @@ export function createTokenService(config: TokenConfig): TokenService {
 
     if (rotated) {
       const userId = rotated.userId.toString();
-      await issueRefresh(res, userId);
+      await issueRefresh(res, userId, { req });
       return userId;
     }
 

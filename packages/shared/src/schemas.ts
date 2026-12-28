@@ -16,14 +16,63 @@ export const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+export const privacySettingsSchema = z.object({
+  showLastSeen: z.enum(['everyone', 'contacts', 'nobody']).optional(),
+  sendReadReceipts: z.boolean().optional(),
+});
+
+export const locationInputSchema = z.object({
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+  label: z.string().trim().max(120).nullable().optional(),
+});
+
+export const contactCardInputSchema = z.object({
+  userId: nonEmptyId,
+  name: z.string().trim().min(1).max(80),
+  email: z.string().trim().max(160).nullable().optional(),
+  avatarUrl: z.string().trim().max(1024).nullable().optional(),
+});
+
+export const stickerInputSchema = z.object({
+  packId: z.string().trim().min(1).max(40),
+  stickerId: z.string().trim().min(1).max(60),
+  emoji: z.string().trim().min(1).max(16),
+  label: z.string().trim().min(1).max(60),
+});
+
+export const forwardMessageSchema = z.object({
+  targetConversationIds: z.array(nonEmptyId).min(1).max(5),
+});
+
+export const markUnreadSchema = z.object({
+  unread: z.boolean(),
+});
+
+export const createReportSchema = z.object({
+  targetType: z.enum(['user', 'message', 'conversation']),
+  targetId: nonEmptyId,
+  reason: z.enum(['spam', 'harassment', 'inappropriate', 'scam', 'other']),
+  details: z.string().trim().max(500).default(''),
+});
+
 export const updateProfileSchema = z
   .object({
     name: z.string().trim().min(1).max(50).optional(),
     avatarKey: z.string().trim().min(1).max(512).nullable().optional(),
+    bio: z.string().trim().max(160).nullable().optional(),
+    privacy: privacySettingsSchema.optional(),
   })
-  .refine((v) => v.name !== undefined || v.avatarKey !== undefined, {
-    message: 'Provide name or avatarKey to update',
-  });
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.avatarKey !== undefined ||
+      v.bio !== undefined ||
+      v.privacy !== undefined,
+    {
+      message: 'Provide at least one profile field to update',
+    },
+  );
 
 export const createDirectSchema = z.object({
   userId: nonEmptyId,
@@ -82,10 +131,15 @@ export const sendMessageSchema = z
   .object({
     conversationId: nonEmptyId,
     clientId: z.string().uuid(),
-    type: z.enum(['text', 'image', 'file', 'audio', 'poll']).default('text'),
+    type: z
+      .enum(['text', 'image', 'video', 'file', 'audio', 'poll', 'location', 'contact', 'sticker'])
+      .default('text'),
     text: z.string().trim().max(4000).default(''),
     attachment: attachmentInputSchema.optional(),
     poll: pollInputSchema.optional(),
+    location: locationInputSchema.optional(),
+    contactCard: contactCardInputSchema.optional(),
+    sticker: stickerInputSchema.optional(),
     replyToId: nonEmptyId.optional(),
     ephemeralTtlSec: z.union([z.literal(30), z.literal(300)]).optional(),
     silent: z.boolean().optional(),
@@ -98,7 +152,10 @@ export const sendMessageSchema = z
         message: 'Message text is required',
       });
     }
-    if ((val.type === 'image' || val.type === 'file' || val.type === 'audio') && !val.attachment) {
+    if (
+      (val.type === 'image' || val.type === 'video' || val.type === 'file' || val.type === 'audio') &&
+      !val.attachment
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['attachment'],
@@ -110,6 +167,27 @@ export const sendMessageSchema = z
         code: z.ZodIssueCode.custom,
         path: ['poll'],
         message: 'Poll payload is required for poll messages',
+      });
+    }
+    if (val.type === 'location' && !val.location) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['location'],
+        message: 'Location payload is required for location messages',
+      });
+    }
+    if (val.type === 'contact' && !val.contactCard) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['contactCard'],
+        message: 'Contact card payload is required for contact messages',
+      });
+    }
+    if (val.type === 'sticker' && !val.sticker) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sticker'],
+        message: 'Sticker payload is required for sticker messages',
       });
     }
   });
@@ -333,3 +411,10 @@ export type CallCollabInput = z.infer<typeof callCollabSchema>;
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
 export type JoinRoomInput = z.infer<typeof joinRoomSchema>;
 export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
+export type PrivacySettingsInput = z.infer<typeof privacySettingsSchema>;
+export type LocationInput = z.infer<typeof locationInputSchema>;
+export type ContactCardInput = z.infer<typeof contactCardInputSchema>;
+export type StickerInput = z.infer<typeof stickerInputSchema>;
+export type ForwardMessageInput = z.infer<typeof forwardMessageSchema>;
+export type MarkUnreadInput = z.infer<typeof markUnreadSchema>;
+export type CreateReportInput = z.infer<typeof createReportSchema>;

@@ -1,0 +1,90 @@
+# Relay — Complete Messaging Platform Feature Registry
+
+Tracks every requirement from the **Complete Messaging Platform — Engineering Specification** adapted to Relay's production stack (`Next.js 15 + Express + Socket.IO + MongoDB Atlas + Upstash Redis + WebRTC + Metered TURN + Web Push`).
+*Excluded per owner instruction:* Vanilla JS rewrite premise and separate standalone whiteboard project rewrite. Relay's existing in-call Whiteboard/Code Pad stays intact.
+
+States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` | `BLOCKED`
+
+---
+
+## Existing Live Baseline (Phases 1–5 Deployed)
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Auth: register, login, logout, rotating JWT refresh w/ reuse detection | `VERIFIED` | First-party `/api/*` rewrite cookie |
+| 1:1 & group conversations, admin roles (rename, add/remove, promote, leave) | `VERIFIED` | Auto-promotes oldest member when last admin leaves |
+| Realtime Socket.IO messaging, Redis adapter, idempotent `clientId` | `VERIFIED` | Cursor pagination (`before` / `after`) |
+| Delivery & read receipts, typing indicators, multi-tab presence + last seen | `VERIFIED` | Redis Lua `presence:counts` hash |
+| Rich text (`*bold*`, `_italic_`, `~strike~`, `` `code` ``, auto-links) | `VERIFIED` | Safe React rendering |
+| Images, PDF/docs, voice notes (1×/1.5×/2×), profile & group avatars | `VERIFIED` | R2 presigned + HMAC-signed Mongo fallback (10 MB) |
+| Reply quotes + jump-to-message, reactions, edit (15m), delete for everyone | `VERIFIED` | Realtime broadcast |
+| Polls (single/multi), pin, star, in-chat search, scheduled messages | `VERIFIED` | 10s worker sweep |
+| Relay Rooms (zero-signup expiring rooms + passcode), Whisper (burn-after-read), Silent Send | `VERIFIED` | Server-side Whisper redaction + 5s burn sweep |
+| Try Demo (isolated 2-tab pair + Echo Bot + 24h cleanup) | `VERIFIED` | Single-use Redis Lua invite token |
+| 1:1 & group mesh WebRTC calls (≤4), screen share, call history, Metered TURN | `VERIFIED` | `hasTurn: true`, WAV ringtones, audio/video isolation |
+| Web Push (VAPID service worker) w/ vibration & Answer/Dismiss actions | `VERIFIED` | Live `enabled: true` on Render |
+| Minimal responsive PC/tablet/mobile UI, dark/light mode, PWA manifest | `VERIFIED` | CI + Playwright E2E green |
+
+---
+
+## Milestone 1 — Messaging Parity, Rich Media, Offline-First Sync, Safety, Multi-Device & Call Controls
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Message forwarding (up to 5 conversations, `forwarded: true`) | `VERIFIED` | `POST /api/conversations/:id/messages/:messageId/forward` + Playwright E2E |
+| Mark conversation as unread / read toggle | `VERIFIED` | `PATCH /api/conversations/:id/unread` + unit/integration test |
+| Copy message text action | `VERIFIED` | Dropdown action |
+| Video messages (inline playback, mp4/webm/mov upload) | `VERIFIED` | Storage MIME + `<video controls>` |
+| Location share cards (coordinates + OpenStreetMap link) | `VERIFIED` | Geolocation + manual fallback + integration test |
+| Contact card sharing (1-click Message) | `VERIFIED` | Picker from existing chats + integration test |
+| Sticker picker (local packs, zero external CDNs) | `VERIFIED` | 16 built-in stickers across 2 packs + Playwright E2E |
+| User bio & privacy settings (`showLastSeen`, `sendReadReceipts`) | `VERIFIED` | Profile & Privacy tabs + integration test |
+| Block / unblock users (enforced on DMs, messages, calls, forwards) | `VERIFIED` | `/api/users/me/blocks` + integration test |
+| Safety reports (`POST /api/reports`, `GET /api/reports/mine`) | `VERIFIED` | Rate-limited Mongo persistence + integration test |
+| Multi-device session manager (`GET/DELETE /api/auth/sessions`) | `VERIFIED` | Devices tab + revoke one / others + Playwright E2E |
+| IndexedDB offline cache, drafts & outbox queue w/ auto-sync | `VERIFIED` | `relay-offline-v1` + online/reconnect flush + unit test |
+| Call active speaker & network quality badge (`RTCPeerConnection.getStats`) | `VERIFIED` | Zero `AudioContext` |
+| Call device switcher (mic, camera, speaker `setSinkId`) | `VERIFIED` | `replaceTrack` |
+| Consent-gated local call recording (`.webm` download) | `VERIFIED` | Explicit confirmation + peer notice |
+
+---
+
+## Milestone 2 — Stories, Broadcast Channels & Communities
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| 24h Stories / Status (text, image, video, viewers, replies, Close Friends, privacy) | `NOT_STARTED` | Scheduled next |
+| Broadcast Channels (distinct entity, followers, admin posts, polls, analytics) | `NOT_STARTED` | Scheduled next |
+| Communities (container entity, topics / sub-chats, announcements, invite links) | `NOT_STARTED` | Scheduled next |
+
+---
+
+## Milestone 3 — End-to-End Encryption (Secret Chats)
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Web Crypto ECDH P-256 + HKDF + AES-256-GCM Secret Chats (ciphertext-only DB) | `NOT_STARTED` | Scheduled after M2 |
+| Safety number verification, per-device public key registration, key rotation | `NOT_STARTED` | Scheduled after M2 |
+| Cryptographic test vectors & tamper rejection tests | `NOT_STARTED` | Scheduled after M2 |
+
+---
+
+## Milestone 4 — Bots, Mini Apps, Business & AI Hooks
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Developer Bot API (hashed tokens, REST + webhooks, slash commands, inline buttons) | `NOT_STARTED` | Scheduled after M3 |
+| Sandboxed Mini Apps (`iframe` sandbox + HMAC signed launch params + registry) | `NOT_STARTED` | Scheduled after M3 |
+| Business Profiles, Product Catalogs, Shopping Cart & Quick/Greeting/Away replies | `NOT_STARTED` | Scheduled after M3 |
+| Optional AI helper hooks (translation, summarization, smart search via env API key) | `NOT_STARTED` | Requires external key when used |
+
+---
+
+## Externally Gated / Out-of-Free-Tier Scope
+
+| Feature | State | Blocker |
+| --- | --- | --- |
+| Real RBI/NPCI/UPI/card payment checkout & paid subscriptions | `BLOCKED` | Requires merchant KYC + Razorpay/Stripe production credentials |
+| Managed >4-person SFU group video server (LiveKit / mediasoup) | `BLOCKED` | Requires dedicated paid SFU host/account (mesh ≤4 is live) |
+| Server-side antivirus malware scanning | `BLOCKED` | Requires external ClamAV/cloud scanner service |
+| Managed OpenTelemetry APM collector | `BLOCKED` | Requires external OTLP collector endpoint (structured Pino logs are live) |

@@ -1,13 +1,26 @@
 import type { ConversationMemberRole, ConversationType, MessageType } from '@chat/shared';
 import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 'mongoose';
 
-const MESSAGE_TYPES: MessageType[] = ['text', 'image', 'file', 'audio', 'poll', 'call', 'system'];
+const MESSAGE_TYPES: MessageType[] = [
+  'text',
+  'image',
+  'video',
+  'file',
+  'audio',
+  'poll',
+  'location',
+  'contact',
+  'sticker',
+  'call',
+  'system',
+];
 
 export interface IConversationMember {
   _id?: Types.ObjectId;
   userId: Types.ObjectId;
   role: ConversationMemberRole;
   lastReadMessageId?: Types.ObjectId | null;
+  markedUnread?: boolean;
   joinedAt: Date;
 }
 
@@ -61,6 +74,10 @@ const conversationMemberSchema = new Schema<IConversationMember>({
   lastReadMessageId: {
     type: Schema.Types.ObjectId,
     default: null,
+  },
+  markedUnread: {
+    type: Boolean,
+    default: false,
   },
   joinedAt: {
     type: Date,

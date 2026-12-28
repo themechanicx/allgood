@@ -10,21 +10,40 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react';
-import type { MessageDTO, PollInput, SendMessageInput } from '@chat/shared';
+import type {
+  ContactCardDTO,
+  ConversationDTO,
+  MessageDTO,
+  PollInput,
+  SendMessageInput,
+  StickerDTO,
+} from '@chat/shared';
 import {
   BarChart3,
   BellOff,
   CalendarClock,
+  Contact,
   Flame,
+  MapPin,
   Mic,
   Paperclip,
   Plus,
   Send,
+  ShieldBan,
+  Smile,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,10 +52,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { apiFetch } from '@/lib/api';
+import { clearDraft, loadDraft, saveDraft } from '@/lib/offlineDb';
 import { getSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
+import { ChatAvatar } from './ChatAvatar';
 import { CreatePollDialog } from './CreatePollDialog';
 import { ScheduleMessageDialog } from './ScheduleMessageDialog';
+import { StickerPickerDialog } from './StickerPicker';
 import { uploadFile } from './upload';
 
 const TYPING_THROTTLE_MS = 3000;
@@ -46,6 +68,11 @@ const MAX_TEXTAREA_HEIGHT_PX = 140;
 interface ComposerProps {
   conversationId: string;
   disabled?: boolean;
+  blockedByMe?: boolean;
+  blockedByOther?: boolean;
+  contacts?: ContactCardDTO[];
+  conversations?: ConversationDTO[];
+  onUnblock?: () => void;
   replyTo?: MessageDTO | null;
   editingMessage?: MessageDTO | null;
   onCancelReply?: () => void;
@@ -64,6 +91,10 @@ interface ComposerProps {
 export function Composer({
   conversationId,
   disabled = false,
+  blockedByMe = false,
+  blockedByOther = false,
+  contacts = [],
+  onUnblock,
   replyTo = null,
   editingMessage = null,
   onCancelReply,
@@ -77,6 +108,8 @@ export function Composer({
   const [silent, setSilent] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
@@ -149,9 +182,15 @@ export function Composer({
   }, [emitStopTyping]);
 
   useEffect(() => {
+    let active = true;
     setValue('');
     setWhisperTtl(null);
     setSilent(false);
+    void loadDraft(conversationId).then((draft) => {
+      if (active && draft) {
+        setValue(draft);
+      }
+    });
     if (recordTimerRef.current) {
       clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
@@ -166,6 +205,9 @@ export function Composer({
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
+    return () => {
+      active = false;
+    };
   }, [conversationId]);
 
   useEffect(() => {
@@ -192,7 +234,8 @@ export function Composer({
     try {
       const uploaded = await uploadFile(file, kind, setUploadPct, durationSec);
       const isImage = uploaded.mime.startsWith('image/');
-      const msgType = kind === 'voice' ? 'audio' : isImage ? 'image' : 'file';
+      const isVideo = uploaded.mime.startsWith('video/');
+      const msgType = kind === 'voice' ? 'audio' : isImage ? 'image' : isVideo ? 'video' : 'file';
       const sent = onSendRich(
         {
           type: msgType,
@@ -319,8 +362,64 @@ export function Composer({
       body: JSON.stringify(input),
     });
     setValue('');
+    void clearDraft(conversationId);
     setSilent(false);
     toast.success('Message scheduled');
+  };
+
+  const handleSendLocation = () => {
+    if (!onSendRich) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast.error('Location is not available in this browser');
+      return;
+    }
+    toast.info('Getting current location…');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        onSendRich({
+          type: 'location',
+          text: '',
+          location: {
+            latitude: Number(pos.coords.latitude.toFixed(6)),
+            longitude: Number(pos.coords.longitude.toFixed(6)),
+            label: 'Shared location',
+          },
+          replyToId: replyTo?.id,
+          silent: silent || undefined,
+        });
+        onCancelReply?.();
+        setSilent(false);
+      },
+      () => toast.error('Location permission denied'),
+      { timeout: 10_000 },
+    );
+  };
+
+  const handleSendSticker = (sticker: StickerDTO) => {
+    if (!onSendRich) return;
+    onSendRich({
+      type: 'sticker',
+      text: '',
+      sticker,
+      replyToId: replyTo?.id,
+      silent: silent || undefined,
+    });
+    onCancelReply?.();
+    setSilent(false);
+  };
+
+  const handleSendContact = (contact: ContactCardDTO) => {
+    if (!onSendRich) return;
+    onSendRich({
+      type: 'contact',
+      text: '',
+      contactCard: contact,
+      replyToId: replyTo?.id,
+      silent: silent || undefined,
+    });
+    onCancelReply?.();
+    setSilent(false);
+    setContactOpen(false);
   };
 
   const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
@@ -328,7 +427,10 @@ export function Composer({
     const next = e.target.value;
     setValue(next);
     adjustHeight();
-    if (!editingMessage) scheduleTypingPing(next);
+    if (!editingMessage) {
+      void saveDraft(conversationId, next);
+      scheduleTypingPing(next);
+    }
   };
 
   const handleSubmit = () => {
@@ -353,6 +455,7 @@ export function Composer({
       })
     ) {
       setValue('');
+      void clearDraft(conversationId);
       onCancelReply?.();
       setWhisperTtl(null);
       setSilent(false);
@@ -378,6 +481,26 @@ export function Composer({
 
   const hasText = value.trim().length > 0;
   const showContextBar = Boolean(replyTo || editingMessage || whisperTtl || silent || uploadPct !== null);
+
+  if (blockedByMe || blockedByOther) {
+    return (
+      <div className="shrink-0 border-t border-border bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex max-w-3xl items-center justify-center gap-3 text-xs text-muted-foreground">
+          <ShieldBan className="size-4 shrink-0 text-danger" aria-hidden="true" />
+          <span>
+            {blockedByMe
+              ? 'You blocked this user. Unblock to send messages or call.'
+              : 'You cannot send messages to this user.'}
+          </span>
+          {blockedByMe && onUnblock ? (
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={onUnblock}>
+              Unblock
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -473,7 +596,7 @@ export function Composer({
           type="file"
           className="hidden"
           onChange={handleFileChange}
-          accept="image/jpeg,image/png,image/webp,image/gif,audio/*,application/pdf,text/plain,.doc,.docx,.xls,.xlsx,.zip"
+          accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/*,application/pdf,text/plain,.doc,.docx,.xls,.xlsx,.zip"
         />
 
         {isRecording ? (
@@ -519,8 +642,22 @@ export function Composer({
               <DropdownMenuContent align="start" className="w-52">
                 <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
                   <Paperclip className="size-4 text-primary" aria-hidden="true" />
-                  Photo or file
+                  Photo, video or file
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setStickerOpen(true)}>
+                  <Smile className="size-4 text-primary" aria-hidden="true" />
+                  Sticker
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={handleSendLocation}>
+                  <MapPin className="size-4 text-primary" aria-hidden="true" />
+                  Share location
+                </DropdownMenuItem>
+                {contacts.length > 0 ? (
+                  <DropdownMenuItem onSelect={() => setContactOpen(true)}>
+                    <Contact className="size-4 text-primary" aria-hidden="true" />
+                    Share contact
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem onSelect={() => setPollOpen(true)}>
                   <BarChart3 className="size-4 text-primary" aria-hidden="true" />
                   Create poll
@@ -599,6 +736,36 @@ export function Composer({
       </div>
 
       <CreatePollDialog open={pollOpen} onOpenChange={setPollOpen} onSubmit={handleCreatePoll} />
+      <StickerPickerDialog
+        open={stickerOpen}
+        onOpenChange={setStickerOpen}
+        onSelect={handleSendSticker}
+      />
+      <Dialog open={contactOpen} onOpenChange={setContactOpen}>
+        <DialogContent className="sm:max-w-xs">
+          <DialogHeader>
+            <DialogTitle>Share contact</DialogTitle>
+            <DialogDescription>Pick a contact from your chats.</DialogDescription>
+          </DialogHeader>
+          <ul className="relay-scroll max-h-60 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border">
+            {contacts.map((c) => (
+              <li key={c.userId}>
+                <button
+                  type="button"
+                  onClick={() => handleSendContact(c)}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-accent"
+                >
+                  <ChatAvatar name={c.name} seed={c.userId} avatarUrl={c.avatarUrl} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-foreground">{c.name}</p>
+                    {c.email ? <p className="truncate text-xs text-muted-foreground">{c.email}</p> : null}
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
       <ScheduleMessageDialog
         open={scheduleOpen}
         onOpenChange={setScheduleOpen}

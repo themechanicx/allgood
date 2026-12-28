@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import type { PublicUser } from '@chat/shared';
-import { Bell, BellOff, Camera, Loader2, Trash2 } from 'lucide-react';
+import type { DeviceSessionDTO, PublicUser } from '@chat/shared';
+import { Bell, BellOff, Camera, Laptop, Loader2, LogOut, ShieldBan, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,9 +16,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { apiFetch } from '@/lib/api';
 import { getPushState, subscribeWebPush, unsubscribeWebPush, type PushStatus } from '@/lib/push';
+import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
 import { ChatAvatar } from './ChatAvatar';
 import { uploadFile } from './upload';
+import { CONVERSATIONS_QUERY_KEY } from './useConversations';
+
+type SettingsTab = 'profile' | 'privacy' | 'devices';
 
 interface ProfileSettingsDialogProps {
   open: boolean;
@@ -29,20 +34,51 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
   const accessToken = useAuth((s) => s.accessToken);
   const setSession = useAuth((s) => s.setSession);
   const tabScopedDemo = useAuth((s) => s.tabScopedDemo);
+  const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const [tab, setTab] = useState<SettingsTab>('profile');
   const [name, setName] = useState(user?.name ?? '');
+  const [bio, setBio] = useState(user?.bio ?? '');
+  const [showLastSeen, setShowLastSeen] = useState<'everyone' | 'contacts' | 'nobody'>(
+    user?.privacy?.showLastSeen ?? 'everyone',
+  );
+  const [sendReadReceipts, setSendReadReceipts] = useState(
+    user?.privacy?.sendReadReceipts ?? true,
+  );
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushStatus>('unsupported');
   const [pushBusy, setPushBusy] = useState(false);
+  const [blocks, setBlocks] = useState<PublicUser[]>([]);
+  const [sessions, setSessions] = useState<DeviceSessionDTO[]>([]);
+  const [loadingTab, setLoadingTab] = useState(false);
 
   useEffect(() => {
-    if (open) {
-      setName(user?.name ?? '');
-      void getPushState().then(setPushStatus);
+    if (!open) return;
+    setName(user?.name ?? '');
+    setBio(user?.bio ?? '');
+    setShowLastSeen(user?.privacy?.showLastSeen ?? 'everyone');
+    setSendReadReceipts(user?.privacy?.sendReadReceipts ?? true);
+    void getPushState().then(setPushStatus);
+  }, [open, user?.name, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (tab === 'privacy') {
+      setLoadingTab(true);
+      apiFetch<PublicUser[]>('/api/users/me/blocks')
+        .then(setBlocks)
+        .catch(() => setBlocks([]))
+        .finally(() => setLoadingTab(false));
+    } else if (tab === 'devices') {
+      setLoadingTab(true);
+      apiFetch<DeviceSessionDTO[]>('/api/auth/sessions')
+        .then(setSessions)
+        .catch(() => setSessions([]))
+        .finally(() => setLoadingTab(false));
     }
-  }, [open, user?.name]);
+  }, [open, tab]);
 
   if (!user) return null;
 
@@ -52,15 +88,15 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
     }
   };
 
-  const handleSaveName = async (e: FormEvent) => {
+  const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed || trimmed === user.name) return;
+    if (!trimmed) return;
     setSaving(true);
     try {
       const updated = await apiFetch<PublicUser>('/api/users/me', {
         method: 'PATCH',
-        body: JSON.stringify({ name: trimmed }),
+        body: JSON.stringify({ name: trimmed, bio: bio.trim() || null }),
       });
       updateUser(updated);
       toast.success('Profile updated');
@@ -68,6 +104,70 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
       toast.error(err instanceof Error ? err.message : 'Could not update profile');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSavePrivacy = async (next: {
+    showLastSeen?: 'everyone' | 'contacts' | 'nobody';
+    sendReadReceipts?: boolean;
+  }) => {
+    const prevLast = showLastSeen;
+    const prevReceipts = sendReadReceipts;
+    if (next.showLastSeen !== undefined) setShowLastSeen(next.showLastSeen);
+    if (next.sendReadReceipts !== undefined) setSendReadReceipts(next.sendReadReceipts);
+    try {
+      const updated = await apiFetch<PublicUser>('/api/users/me', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          privacy: {
+            showLastSeen: next.showLastSeen ?? showLastSeen,
+            sendReadReceipts: next.sendReadReceipts ?? sendReadReceipts,
+          },
+        }),
+      });
+      updateUser(updated);
+      toast.success('Privacy updated');
+    } catch {
+      setShowLastSeen(prevLast);
+      setSendReadReceipts(prevReceipts);
+      toast.error('Could not update privacy settings');
+    }
+  };
+
+  const handleUnblock = async (targetId: string) => {
+    try {
+      await apiFetch(`/api/users/me/blocks/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
+      setBlocks((prev) => prev.filter((b) => b.id !== targetId));
+      await queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+      toast.success('User unblocked');
+    } catch {
+      toast.error('Could not unblock user');
+    }
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    try {
+      await apiFetch(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      toast.success('Device signed out');
+    } catch {
+      toast.error('Could not revoke session');
+    }
+  };
+
+  const handleRevokeOthers = async () => {
+    try {
+      const res = await apiFetch<{ ok: boolean; revokedCount: number }>('/api/auth/sessions', {
+        method: 'DELETE',
+      });
+      setSessions((prev) => prev.filter((s) => s.current));
+      toast.success(
+        res.revokedCount === 0
+          ? 'No other active devices'
+          : `Signed out ${res.revokedCount} other ${res.revokedCount === 1 ? 'device' : 'devices'}`,
+      );
+    } catch {
+      toast.error('Could not sign out other devices');
     }
   };
 
@@ -127,124 +227,284 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
     }
   };
 
+  const dirty = name.trim() !== user.name || (bio.trim() || '') !== (user.bio ?? '');
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Profile & settings</DialogTitle>
-          <DialogDescription>Manage your display name, photo, and notifications.</DialogDescription>
+          <DialogDescription>Manage your profile, privacy, notifications, and devices.</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5">
-          <div className="flex items-center gap-4">
-            <div className="relative">
-              <ChatAvatar name={user.name} seed={user.id} avatarUrl={user.avatarUrl} size="lg" />
-              {uploading ? (
-                <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 text-white">
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                </div>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="profile-avatar-input"
-                name="profileAvatar"
-                aria-label="Upload profile photo"
-                ref={fileRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                className="hidden"
-                onChange={(e) => void handleAvatarChange(e)}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={uploading}
-                onClick={() => fileRef.current?.click()}
-              >
-                <Camera className="size-4" aria-hidden="true" />
-                Change photo
-              </Button>
-              {user.avatarUrl ? (
+        <div role="tablist" aria-label="Settings sections" className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+          {(['profile', 'privacy', 'devices'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              onClick={() => setTab(t)}
+              className={cn(
+                'rounded-md px-2 py-1.5 text-xs font-medium capitalize transition-colors',
+                tab === t ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'profile' ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-4">
+              <div className="relative">
+                <ChatAvatar name={user.name} seed={user.id} avatarUrl={user.avatarUrl} size="lg" />
+                {uploading ? (
+                  <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 text-white">
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  </div>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="profile-avatar-input"
+                  name="profileAvatar"
+                  aria-label="Upload profile photo"
+                  ref={fileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  onChange={(e) => void handleAvatarChange(e)}
+                />
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
                   disabled={uploading}
-                  onClick={() => void handleRemoveAvatar()}
-                  className="text-danger hover:text-danger"
+                  onClick={() => fileRef.current?.click()}
                 >
-                  <Trash2 className="size-4" aria-hidden="true" />
-                  Remove
+                  <Camera className="size-4" aria-hidden="true" />
+                  Change photo
                 </Button>
-              ) : null}
+                {user.avatarUrl ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={uploading}
+                    onClick={() => void handleRemoveAvatar()}
+                    className="text-danger hover:text-danger"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    Remove
+                  </Button>
+                ) : null}
+              </div>
             </div>
-          </div>
 
-          <form onSubmit={(e) => void handleSaveName(e)} className="space-y-2">
-            <label htmlFor="profile-display-name" className="text-xs font-medium text-muted-foreground">
-              Display name
-            </label>
-            <div className="flex gap-2">
-              <Input
-                id="profile-display-name"
-                name="displayName"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={50}
-                required
-              />
-              <Button type="submit" disabled={saving || !name.trim() || name.trim() === user.name}>
-                {saving ? 'Saving…' : 'Save'}
+            <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
+              <div className="space-y-1">
+                <label htmlFor="profile-display-name" className="text-xs font-medium text-muted-foreground">
+                  Display name
+                </label>
+                <Input
+                  id="profile-display-name"
+                  name="displayName"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={50}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="profile-bio" className="text-xs font-medium text-muted-foreground">
+                  Bio / About
+                </label>
+                <Input
+                  id="profile-bio"
+                  name="bio"
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  maxLength={160}
+                  placeholder="Hey there, I'm on Relay"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                {!user.isDemo && !user.isGuest ? (
+                  <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                ) : (
+                  <span />
+                )}
+                <Button type="submit" size="sm" disabled={saving || !name.trim() || !dirty}>
+                  {saving ? 'Saving…' : 'Save'}
+                </Button>
+              </div>
+            </form>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">Push notifications</p>
+                <p className="text-xs text-muted-foreground">
+                  {pushStatus === 'enabled'
+                    ? 'Alerts enabled for new messages and calls.'
+                    : pushStatus === 'unconfigured'
+                      ? 'Add VAPID keys on the server to activate push.'
+                      : pushStatus === 'denied'
+                        ? 'Blocked in browser permissions.'
+                        : pushStatus === 'unsupported'
+                          ? 'Not supported in this browser.'
+                          : 'Get notified when Relay is in the background.'}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant={pushStatus === 'enabled' ? 'secondary' : 'outline'}
+                size="sm"
+                disabled={
+                  pushBusy ||
+                  pushStatus === 'unconfigured' ||
+                  pushStatus === 'unsupported' ||
+                  pushStatus === 'denied'
+                }
+                onClick={() => void handleTogglePush()}
+              >
+                {pushStatus === 'enabled' ? (
+                  <>
+                    <BellOff className="size-4" aria-hidden="true" />
+                    Off
+                  </>
+                ) : (
+                  <>
+                    <Bell className="size-4" aria-hidden="true" />
+                    Enable
+                  </>
+                )}
               </Button>
             </div>
-            {!user.isDemo && !user.isGuest ? (
-              <p className="text-xs text-muted-foreground">{user.email}</p>
-            ) : null}
-          </form>
-
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-foreground">Push notifications</p>
-              <p className="text-xs text-muted-foreground">
-                {pushStatus === 'enabled'
-                  ? 'Alerts enabled for new messages and calls.'
-                  : pushStatus === 'unconfigured'
-                    ? 'Add VAPID keys on the server to activate push.'
-                    : pushStatus === 'denied'
-                      ? 'Blocked in browser permissions.'
-                      : pushStatus === 'unsupported'
-                        ? 'Not supported in this browser.'
-                        : 'Get notified when Relay is in the background.'}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant={pushStatus === 'enabled' ? 'secondary' : 'outline'}
-              size="sm"
-              disabled={
-                pushBusy ||
-                pushStatus === 'unconfigured' ||
-                pushStatus === 'unsupported' ||
-                pushStatus === 'denied'
-              }
-              onClick={() => void handleTogglePush()}
-            >
-              {pushStatus === 'enabled' ? (
-                <>
-                  <BellOff className="size-4" aria-hidden="true" />
-                  Off
-                </>
-              ) : (
-                <>
-                  <Bell className="size-4" aria-hidden="true" />
-                  Enable
-                </>
-              )}
-            </Button>
           </div>
-        </div>
+        ) : null}
+
+        {tab === 'privacy' ? (
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="privacy-last-seen" className="text-xs font-medium text-muted-foreground">
+                Last seen & online status
+              </label>
+              <select
+                id="privacy-last-seen"
+                value={showLastSeen}
+                onChange={(e) =>
+                  void handleSavePrivacy({
+                    showLastSeen: e.target.value as 'everyone' | 'contacts' | 'nobody',
+                  })
+                }
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <option value="everyone">Everyone</option>
+                <option value="contacts">Contacts</option>
+                <option value="nobody">Nobody</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3">
+              <div>
+                <p className="text-sm font-medium text-foreground">Read receipts</p>
+                <p className="text-xs text-muted-foreground">
+                  Show blue ticks when you read messages.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Send read receipts"
+                checked={sendReadReceipts}
+                onChange={(e) => void handleSavePrivacy({ sendReadReceipts: e.target.checked })}
+                className="size-4 accent-primary"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <ShieldBan className="size-3.5" aria-hidden="true" />
+                Blocked users
+              </p>
+              {loadingTab ? (
+                <p className="text-xs text-muted-foreground">Loading…</p>
+              ) : blocks.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+                  No blocked users.
+                </p>
+              ) : (
+                <ul className="divide-y divide-border rounded-lg border border-border">
+                  {blocks.map((b) => (
+                    <li key={b.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <span className="truncate text-sm text-foreground">{b.name}</span>
+                      <Button variant="outline" size="sm" onClick={() => void handleUnblock(b.id)}>
+                        Unblock
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {tab === 'devices' ? (
+          <div className="space-y-3">
+            {loadingTab ? (
+              <p className="text-xs text-muted-foreground">Loading active sessions…</p>
+            ) : sessions.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+                No active device sessions found.
+              </p>
+            ) : (
+              <ul className="relay-scroll max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                {sessions.map((s) => (
+                  <li key={s.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Laptop className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {s.deviceLabel}
+                          {s.current ? (
+                            <span className="ml-1.5 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                              This device
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          Active {new Date(s.lastUsedAt).toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+                    {!s.current ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs text-danger hover:text-danger"
+                        onClick={() => void handleRevokeSession(s.id)}
+                      >
+                        Revoke
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {sessions.some((s) => !s.current) ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={() => void handleRevokeOthers()}
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+                Sign out other devices
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

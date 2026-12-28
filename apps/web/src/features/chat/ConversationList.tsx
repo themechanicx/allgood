@@ -54,7 +54,17 @@ import { messageStatus } from './ticks';
 import { useConversations } from './useConversations';
 import { useTypingStore } from './useTypingStore';
 
-const CONTENT_PREVIEW_TYPES = new Set(['text', 'image', 'file', 'audio', 'poll']);
+const CONTENT_PREVIEW_TYPES = new Set([
+  'text',
+  'image',
+  'video',
+  'file',
+  'audio',
+  'poll',
+  'location',
+  'contact',
+  'sticker',
+]);
 
 function ConversationRow({
   conversation,
@@ -87,12 +97,20 @@ function ConversationRow({
       body = 'Whisper message';
     } else if (last.type === 'image') {
       body = 'Photo';
+    } else if (last.type === 'video') {
+      body = 'Video';
     } else if (last.type === 'audio') {
       body = 'Voice message';
     } else if (last.type === 'file') {
       body = last.attachment?.name ?? 'File';
     } else if (last.type === 'poll') {
       body = last.poll?.question ? `Poll: ${last.poll.question}` : 'Poll';
+    } else if (last.type === 'location') {
+      body = last.location?.label || 'Location';
+    } else if (last.type === 'contact') {
+      body = last.contactCard?.name ? `Contact: ${last.contactCard.name}` : 'Contact';
+    } else if (last.type === 'sticker') {
+      body = last.sticker?.emoji ? `${last.sticker.emoji} Sticker` : 'Sticker';
     } else if (last.type === 'system' || last.type === 'call') {
       previewIsSystem = true;
     }
@@ -180,6 +198,11 @@ function ConversationRow({
             >
               {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
             </span>
+          ) : conversation.markedUnread ? (
+            <span
+              aria-label="Marked unread"
+              className="size-2.5 shrink-0 rounded-full bg-primary"
+            />
           ) : null}
         </div>
       </div>

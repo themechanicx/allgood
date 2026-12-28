@@ -106,6 +106,17 @@ export function createUserRouter({
         user.name = input.name;
       }
 
+      if (input.bio !== undefined) {
+        user.bio = input.bio === null || input.bio === '' ? undefined : input.bio;
+      }
+
+      if (input.privacy !== undefined) {
+        user.privacy = {
+          showLastSeen: input.privacy.showLastSeen ?? user.privacy?.showLastSeen ?? 'everyone',
+          sendReadReceipts: input.privacy.sendReadReceipts ?? user.privacy?.sendReadReceipts ?? true,
+        };
+      }
+
       let prevAvatarToDelete: string | undefined;
       if (input.avatarKey !== undefined) {
         const prevKey = user.avatarKey;
@@ -155,6 +166,69 @@ export function createUserRouter({
       }
       const messages = await messageService.listStarred(req.userId);
       res.status(200).json(messages);
+    }),
+  );
+
+  router.get(
+    '/me/blocks',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const actor = await User.findById(actorOid, { blockedUserIds: 1 }).lean();
+      const ids = actor?.blockedUserIds ?? [];
+      if (ids.length === 0) {
+        res.status(200).json([]);
+        return;
+      }
+      const blockedUsers = await User.find({ _id: { $in: ids } }).exec();
+      const avatarKeys = blockedUsers.map((u) => u.avatarKey).filter((k): k is string => Boolean(k));
+      const avatarMap =
+        storage && avatarKeys.length > 0
+          ? await storage.getDownloadUrls(avatarKeys)
+          : new Map<string, string>();
+      res.status(200).json(
+        blockedUsers.map((u) =>
+          u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null),
+        ),
+      );
+    }),
+  );
+
+  router.post(
+    '/me/blocks/:userId',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const targetOid = parseObjectId(req.params.userId ?? '', 'target user ID');
+      if (actorOid.toString() === targetOid.toString()) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot block yourself');
+      }
+      const targetExists = await User.exists({ _id: targetOid });
+      if (!targetExists) {
+        throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      }
+      await User.updateOne({ _id: actorOid }, { $addToSet: { blockedUserIds: targetOid } });
+      res.status(200).json({ ok: true, blocked: true });
+    }),
+  );
+
+  router.delete(
+    '/me/blocks/:userId',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const targetOid = parseObjectId(req.params.userId ?? '', 'target user ID');
+      await User.updateOne({ _id: actorOid }, { $pull: { blockedUserIds: targetOid } });
+      res.status(200).json({ ok: true, blocked: false });
     }),
   );
 

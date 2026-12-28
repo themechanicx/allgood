@@ -2,11 +2,13 @@ import {
   addMembersSchema,
   createDirectSchema,
   createGroupSchema,
+  markUnreadSchema,
   pinMessageSchema,
   updateGroupSchema,
   type AddMembersInput,
   type CreateDirectInput,
   type CreateGroupInput,
+  type MarkUnreadInput,
   type PinMessageInput,
   type UpdateGroupInput,
 } from '@chat/shared';
@@ -89,6 +91,20 @@ export function createConversationRouter({
         getActorId(req.userId),
         req.params.id ?? '',
         body.messageId,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.patch(
+    '/:id/unread',
+    validate(markUnreadSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as MarkUnreadInput;
+      const conversation = await conversationService.setMarkedUnread(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        body.unread,
       );
       res.status(200).json(conversation);
     }),

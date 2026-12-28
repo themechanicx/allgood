@@ -18,11 +18,58 @@ import type {
   TypingInput,
 } from './schemas.js';
 
+export interface PrivacySettingsDTO {
+  showLastSeen: 'everyone' | 'contacts' | 'nobody';
+  sendReadReceipts: boolean;
+}
+
+export interface DeviceSessionDTO {
+  id: string;
+  deviceLabel: string;
+  userAgent: string;
+  ipAddress: string | null;
+  createdAt: string;
+  lastUsedAt: string;
+  current: boolean;
+}
+
+export interface ReportDTO {
+  id: string;
+  targetType: 'user' | 'message' | 'conversation';
+  targetId: string;
+  reason: 'spam' | 'harassment' | 'inappropriate' | 'scam' | 'other';
+  details: string;
+  status: 'open' | 'reviewed';
+  createdAt: string;
+}
+
+export interface LocationDTO {
+  latitude: number;
+  longitude: number;
+  label?: string | null;
+}
+
+export interface ContactCardDTO {
+  userId: string;
+  name: string;
+  email?: string | null;
+  avatarUrl?: string | null;
+}
+
+export interface StickerDTO {
+  packId: string;
+  stickerId: string;
+  emoji: string;
+  label: string;
+}
+
 export interface PublicUser {
   id: string;
   name: string;
   email: string;
   avatarUrl: string | null;
+  bio?: string | null;
+  privacy?: PrivacySettingsDTO;
   lastSeen: string | null;
   isDemo: boolean;
   online?: boolean;
@@ -30,7 +77,18 @@ export interface PublicUser {
   isGuest?: boolean;
 }
 
-export type MessageType = 'text' | 'image' | 'file' | 'audio' | 'poll' | 'call' | 'system';
+export type MessageType =
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'file'
+  | 'audio'
+  | 'poll'
+  | 'location'
+  | 'contact'
+  | 'sticker'
+  | 'call'
+  | 'system';
 
 export interface AttachmentDTO {
   key: string;
@@ -99,6 +157,10 @@ export interface MessageDTO {
   ephemeral?: EphemeralDTO | null;
   silent?: boolean;
   starredByMe?: boolean;
+  forwarded?: boolean;
+  location?: LocationDTO | null;
+  contactCard?: ContactCardDTO | null;
+  sticker?: StickerDTO | null;
 }
 
 export interface ScheduledMessageDTO {
@@ -136,6 +198,9 @@ export interface ConversationDTO {
   isEphemeralRoom?: boolean;
   roomCode?: string | null;
   expiresAt?: string | null;
+  markedUnread?: boolean;
+  blockedByMe?: boolean;
+  blockedByOther?: boolean;
 }
 
 export interface CallMediaStateDTO {

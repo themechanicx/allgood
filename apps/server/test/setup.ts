@@ -16,7 +16,11 @@ let sharedRedis: Redis | null = null;
 
 export async function setupTestEnv(): Promise<void> {
   if (!mongoServer) {
-    mongoServer = await MongoMemoryServer.create();
+    mongoServer = await MongoMemoryServer.create({
+      instance: {
+        launchTimeout: 30_000,
+      },
+    });
     await mongoose.connect(mongoServer.getUri());
   }
   if (!sharedRedis) {
