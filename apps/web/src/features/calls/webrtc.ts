@@ -27,6 +27,7 @@ class RelayCallManager {
   private screenStream: MediaStream | null = null;
   private attemptId = 0;
   private joiningCallId: string | null = null;
+  private switchingCamera = false;
 
   isForCurrentCall(callId: string): boolean {
     return useCallStore.getState().activeCall?.callId === callId || this.joiningCallId === callId;
@@ -523,6 +524,9 @@ class RelayCallManager {
     store.setStatusText('Connecting…');
 
     const socket = getSocket();
+    if (!socket.connected) {
+      socket.connect();
+    }
     socket.timeout(10_000).emit('call:accept', { callId: call.callId }, (err, res) => {
       if (this.attemptId !== myAttempt) return;
       this.joiningCallId = null;
@@ -842,33 +846,239 @@ class RelayCallManager {
     }
   }
 
-  async switchVideoInput(deviceId: string): Promise<void> {
-    if (!navigator.mediaDevices?.getUserMedia) return;
+  private stopActiveVideoTracks(): void {
+    const store = useCallStore.getState();
+    const seen = new Set<MediaStreamTrack>();
+    for (const t of store.localStream?.getVideoTracks() ?? []) {
+      if (!seen.has(t)) {
+        seen.add(t);
+        t.stop();
+      }
+    }
+    if (this.cameraTrack && !seen.has(this.cameraTrack)) {
+      this.cameraTrack.stop();
+    }
+    this.cameraTrack = null;
+  }
+
+  private async replaceLocalVideoTrack(
+    newTrack: MediaStreamTrack,
+    resolvedFacing: 'user' | 'environment',
+  ): Promise<void> {
+    const store = useCallStore.getState();
+    newTrack.enabled = true;
+    this.cameraTrack = newTrack;
+
+    const audioTracks = store.localStream?.getAudioTracks() ?? [];
+    const combined = new MediaStream([...audioTracks, newTrack]);
+    store.setLocalStream(combined);
+    store.setFacingMode(resolvedFacing);
+    store.setMediaError(null);
+
+    const nextMedia = {
+      ...store.mediaState,
+      videoEnabled: true,
+      screenSharing: false,
+    };
+    store.setMediaState(nextMedia);
+
+    let needsRenegotiation = false;
+    for (const pc of this.pcs.values()) {
+      const sender =
+        pc.getSenders().find((s) => s.track?.kind === 'video') ??
+        pc.getTransceivers().find((t) => t.receiver.track?.kind === 'video')?.sender;
+      if (sender) {
+        await sender.replaceTrack(newTrack).catch(() => undefined);
+      } else {
+        pc.addTrack(newTrack, combined);
+        needsRenegotiation = true;
+      }
+    }
+
+    if (store.activeCall) {
+      getSocket().emit('call:media-state', {
+        callId: store.activeCall.callId,
+        ...nextMedia,
+      });
+      if (needsRenegotiation) {
+        await this.renegotiateAllPeers(store.activeCall.callId);
+      }
+    }
+  }
+
+  private resolveTrackFacing(
+    track: MediaStreamTrack,
+    fallback: 'user' | 'environment',
+  ): 'user' | 'environment' {
+    const raw = track.getSettings?.().facingMode;
+    if (raw === 'environment' || raw === 'user') return raw;
+    if (/back|rear|environment/i.test(track.label)) return 'environment';
+    if (/front|user/i.test(track.label)) return 'user';
+    return fallback;
+  }
+
+  private async rollbackCamera(
+    prevDeviceId: string | undefined,
+    prevFacing: 'user' | 'environment',
+  ): Promise<void> {
+    const attempts: MediaStreamConstraints[] = [
+      {
+        audio: false,
+        video: prevDeviceId ? { deviceId: { ideal: prevDeviceId } } : { facingMode: prevFacing },
+      },
+      { audio: false, video: true },
+    ];
+    for (const constraints of attempts) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        const track = stream.getVideoTracks()[0];
+        if (track) {
+          await this.replaceLocalVideoTrack(track, prevFacing);
+          return;
+        }
+      } catch {
+        // Try fallback constraint.
+      }
+    }
+    const store = useCallStore.getState();
+    const audioTracks = store.localStream?.getAudioTracks() ?? [];
+    store.setLocalStream(audioTracks.length > 0 ? new MediaStream(audioTracks) : null);
+    store.setMediaState({ videoEnabled: false, screenSharing: false });
+  }
+
+  async flipCamera(): Promise<boolean> {
+    if (this.switchingCamera || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return false;
+    }
+    this.switchingCamera = true;
+    const store = useCallStore.getState();
+    const prevFacing = store.facingMode;
+    const nextFacing: 'user' | 'environment' = prevFacing === 'user' ? 'environment' : 'user';
+    const prevTrack = store.localStream?.getVideoTracks()[0] ?? this.cameraTrack;
+    const prevDeviceId = prevTrack?.getSettings?.().deviceId;
+
     try {
+      if (this.screenStream) {
+        this.screenStream.getTracks().forEach((t) => t.stop());
+        this.screenStream = null;
+      }
+
+      // Stop active camera track FIRST — Android Camera2 HAL allows only one open camera track.
+      this.stopActiveVideoTracks();
+
+      const exactAttempts: MediaStreamConstraints[] = [
+        {
+          audio: false,
+          video: { facingMode: { exact: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        },
+        { audio: false, video: { facingMode: { exact: nextFacing } } },
+      ];
+
+      for (const constraints of exactAttempts) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia(constraints);
+          const track = stream.getVideoTracks()[0];
+          if (track) {
+            const resolved = this.resolveTrackFacing(track, nextFacing);
+            await this.replaceLocalVideoTrack(track, resolved);
+            return true;
+          }
+        } catch {
+          // Proceed to next strategy.
+        }
+      }
+
+      if (typeof navigator.mediaDevices.enumerateDevices === 'function') {
+        try {
+          const allDevices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = allDevices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+          const alternates = videoInputs.filter((d) => d.deviceId !== prevDeviceId);
+          const labelRegex = nextFacing === 'environment' ? /back|rear|environment/i : /front|user/i;
+          const candidate = alternates.find((d) => labelRegex.test(d.label)) ?? alternates[0];
+          if (candidate) {
+            const stream = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: { deviceId: { exact: candidate.deviceId } },
+            });
+            const track = stream.getVideoTracks()[0];
+            if (track) {
+              const resolved = this.resolveTrackFacing(track, nextFacing);
+              await this.replaceLocalVideoTrack(track, resolved);
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to ideal facingMode attempt.
+        }
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: nextFacing } },
+        });
+        const track = stream.getVideoTracks()[0];
+        if (track) {
+          const nextDeviceId = track.getSettings?.().deviceId;
+          const nextSettingFacing = track.getSettings?.().facingMode;
+          if (
+            (nextDeviceId && prevDeviceId && nextDeviceId !== prevDeviceId) ||
+            nextSettingFacing === nextFacing
+          ) {
+            const resolved = this.resolveTrackFacing(track, nextFacing);
+            await this.replaceLocalVideoTrack(track, resolved);
+            return true;
+          }
+          track.stop();
+        }
+      } catch {
+        // Fall through to rollback.
+      }
+
+      await this.rollbackCamera(prevDeviceId, prevFacing);
+      toast.info('No secondary camera available on this device');
+      return false;
+    } finally {
+      this.switchingCamera = false;
+    }
+  }
+
+  async switchVideoInput(deviceId: string): Promise<void> {
+    if (this.switchingCamera || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return;
+    }
+    this.switchingCamera = true;
+    const store = useCallStore.getState();
+    const prevFacing = store.facingMode;
+    const prevTrack = store.localStream?.getVideoTracks()[0] ?? this.cameraTrack;
+    const prevDeviceId = prevTrack?.getSettings?.().deviceId;
+
+    try {
+      if (this.screenStream) {
+        this.screenStream.getTracks().forEach((t) => t.stop());
+        this.screenStream = null;
+      }
+
+      // Stop active camera track FIRST — Android Camera2 HAL rejects concurrent camera opens.
+      this.stopActiveVideoTracks();
+
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { deviceId: { exact: deviceId } },
       });
       const newTrack = stream.getVideoTracks()[0];
-      if (!newTrack) return;
-      this.cameraTrack = newTrack;
-      const store = useCallStore.getState();
-      const current = store.localStream;
-      if (current) {
-        for (const old of current.getVideoTracks()) {
-          current.removeTrack(old);
-          old.stop();
-        }
-        current.addTrack(newTrack);
-        newTrack.enabled = store.mediaState.videoEnabled;
-        store.setLocalStream(new MediaStream(current.getTracks()));
+      if (!newTrack) {
+        await this.rollbackCamera(prevDeviceId, prevFacing);
+        toast.error('Could not switch camera');
+        return;
       }
-      for (const pc of this.pcs.values()) {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) await sender.replaceTrack(newTrack);
-      }
+      const resolvedFacing = this.resolveTrackFacing(newTrack, prevFacing);
+      await this.replaceLocalVideoTrack(newTrack, resolvedFacing);
     } catch {
+      await this.rollbackCamera(prevDeviceId, prevFacing);
       toast.error('Could not switch camera');
+    } finally {
+      this.switchingCamera = false;
     }
   }
 
@@ -876,6 +1086,7 @@ class RelayCallManager {
     stopAllRingtones();
     this.attemptId += 1;
     this.joiningCallId = null;
+    this.switchingCamera = false;
     const store = useCallStore.getState();
     store.localStream?.getTracks().forEach((t) => t.stop());
     this.screenStream?.getTracks().forEach((t) => t.stop());

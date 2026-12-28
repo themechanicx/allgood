@@ -1,0 +1,15 @@
+name: Keep Render Backend Warm
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping Render /api/health
+        run: |
+          curl --fail --silent --show-error --max-time 60 --retry 2 --retry-delay 5 https://relay-server-dq37.onrender.com/api/health

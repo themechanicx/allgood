@@ -16,7 +16,15 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { apiFetch } from '@/lib/api';
-import { getPushState, subscribeWebPush, unsubscribeWebPush, type PushStatus } from '@/lib/push';
+import {
+  getPushState,
+  getServerPushStatus,
+  sendTestPush,
+  subscribeWebPush,
+  syncPushSubscriptionIfGranted,
+  unsubscribeWebPush,
+  type PushStatus,
+} from '@/lib/push';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
 import { ChatAvatar } from './ChatAvatar';
@@ -53,7 +61,9 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushStatus>('unsupported');
+  const [serverSubCount, setServerSubCount] = useState<number | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
   const [blocks, setBlocks] = useState<PublicUser[]>([]);
   const [sessions, setSessions] = useState<DeviceSessionDTO[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogDTO[]>([]);
@@ -69,7 +79,20 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
     setBio(user?.bio ?? '');
     setShowLastSeen(user?.privacy?.showLastSeen ?? 'everyone');
     setSendReadReceipts(user?.privacy?.sendReadReceipts ?? true);
-    void getPushState().then(setPushStatus);
+    void Promise.all([getPushState(), getServerPushStatus()]).then(async ([localState, srv]) => {
+      setPushStatus(localState);
+      if (srv) {
+        setServerSubCount(srv.subscriptionCount);
+        if (localState === 'enabled' && srv.subscriptionCount === 0) {
+          const synced = await syncPushSubscriptionIfGranted();
+          setPushStatus(synced);
+          const refreshed = await getServerPushStatus();
+          if (refreshed) setServerSubCount(refreshed.subscriptionCount);
+        }
+      } else {
+        setServerSubCount(null);
+      }
+    });
   }, [open, user?.name, user?.username, user?.phone, user?.websiteLink, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
 
   useEffect(() => {
@@ -243,10 +266,14 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
       if (pushStatus === 'enabled') {
         await unsubscribeWebPush();
         setPushStatus('disabled');
+        const srv = await getServerPushStatus();
+        if (srv) setServerSubCount(srv.subscriptionCount);
         toast.success('Push notifications turned off');
       } else {
         const res = await subscribeWebPush();
         setPushStatus(res);
+        const srv = await getServerPushStatus();
+        if (srv) setServerSubCount(srv.subscriptionCount);
         if (res === 'enabled') toast.success('Push notifications enabled');
         else if (res === 'denied') toast.error('Notifications blocked in browser settings');
       }
@@ -254,6 +281,27 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
       toast.error(err instanceof Error ? err.message : 'Could not update notification settings');
     } finally {
       setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setTestingPush(true);
+    try {
+      const res = await sendTestPush();
+      setServerSubCount(res.subscriptionCount);
+      if (!res.enabled) {
+        toast.error('Web Push is not configured on the server');
+      } else if (res.sent > 0) {
+        toast.success(`Test alert sent to ${res.sent} ${res.sent === 1 ? 'device' : 'devices'}`);
+      } else if (res.lastError) {
+        toast.error(`Push failed: ${res.lastError}`);
+      } else {
+        toast.error('No registered push devices found — toggle Off then Enable.');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not send test alert');
+    } finally {
+      setTestingPush(false);
     }
   };
 
@@ -418,45 +466,64 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
               </div>
             </form>
 
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-foreground">Push notifications</p>
-                <p className="text-xs text-muted-foreground">
-                  {pushStatus === 'enabled'
-                    ? 'Alerts enabled for new messages and calls.'
-                    : pushStatus === 'unconfigured'
-                      ? 'Add VAPID keys on the server to activate push.'
-                      : pushStatus === 'denied'
-                        ? 'Blocked in browser — tap the lock icon in your address bar → Permissions → Allow Notifications, then reload.'
-                        : pushStatus === 'unsupported'
-                          ? 'Not supported in this browser.'
-                          : 'Get notified when Relay is in the background.'}
-                </p>
+            <div className="space-y-2.5 rounded-lg border border-border bg-muted/40 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">Push notifications</p>
+                  <p className="text-xs text-muted-foreground">
+                    {pushStatus === 'enabled'
+                      ? `Alerts enabled${serverSubCount !== null ? ` · ${serverSubCount} synced ${serverSubCount === 1 ? 'device' : 'devices'}` : ''}.`
+                      : pushStatus === 'unconfigured'
+                        ? 'Add VAPID keys on the server to activate push.'
+                        : pushStatus === 'denied'
+                          ? 'Blocked in browser — tap the lock icon in your address bar → Permissions → Allow Notifications, then reload.'
+                          : pushStatus === 'unsupported'
+                            ? 'Not supported in this browser.'
+                            : 'Get notified when Relay is closed or in the background.'}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant={pushStatus === 'enabled' ? 'secondary' : 'outline'}
+                  size="sm"
+                  disabled={
+                    pushBusy ||
+                    pushStatus === 'unconfigured' ||
+                    pushStatus === 'unsupported' ||
+                    pushStatus === 'denied'
+                  }
+                  onClick={() => void handleTogglePush()}
+                >
+                  {pushStatus === 'enabled' ? (
+                    <>
+                      <BellOff className="size-4" aria-hidden="true" />
+                      Off
+                    </>
+                  ) : (
+                    <>
+                      <Bell className="size-4" aria-hidden="true" />
+                      Enable
+                    </>
+                  )}
+                </Button>
               </div>
-              <Button
-                type="button"
-                variant={pushStatus === 'enabled' ? 'secondary' : 'outline'}
-                size="sm"
-                disabled={
-                  pushBusy ||
-                  pushStatus === 'unconfigured' ||
-                  pushStatus === 'unsupported' ||
-                  pushStatus === 'denied'
-                }
-                onClick={() => void handleTogglePush()}
-              >
-                {pushStatus === 'enabled' ? (
-                  <>
-                    <BellOff className="size-4" aria-hidden="true" />
-                    Off
-                  </>
-                ) : (
-                  <>
-                    <Bell className="size-4" aria-hidden="true" />
-                    Enable
-                  </>
-                )}
-              </Button>
+              {pushStatus === 'enabled' ? (
+                <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
+                  <p className="text-[11px] text-muted-foreground">
+                    On Android, set Relay/Chrome battery to &quot;Unrestricted&quot; for reliable closed-app rings.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={testingPush}
+                    onClick={() => void handleTestPush()}
+                    className="h-7 shrink-0 text-xs"
+                  >
+                    {testingPush ? 'Sending…' : 'Test alert'}
+                  </Button>
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}

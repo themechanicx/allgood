@@ -326,11 +326,35 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
         keys: { p256dh: 'abc123', auth: 'def456' },
       })
       .expect(200);
+
+    const statusAfterSub = await request(app)
+      .get('/api/push/status')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .expect(200);
+    expect(statusAfterSub.body).toEqual({ enabled: false, subscriptionCount: 1 });
+
+    const testPushRes = await request(app)
+      .post('/api/push/test')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .expect(200);
+    expect(testPushRes.body).toMatchObject({
+      enabled: false,
+      subscriptionCount: 1,
+      sent: 0,
+      failed: 0,
+    });
+
     await request(app)
       .delete('/api/push/subscribe')
       .set('Authorization', `Bearer ${alice.accessToken}`)
       .send({ endpoint: 'https://push.example.com/sub/1' })
       .expect(200);
+
+    const statusAfterDel = await request(app)
+      .get('/api/push/status')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .expect(200);
+    expect(statusAfterDel.body).toEqual({ enabled: false, subscriptionCount: 0 });
 
     // Room cleanup deletes expired room & guest accounts
     const cleaned = await runCleanup(new Date(Date.now() + 2 * 60 * 60 * 1000));

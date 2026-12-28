@@ -1,3 +1,11 @@
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener('push', (event) => {
   if (!event.data) return;
   let data = {
@@ -18,12 +26,21 @@ self.addEventListener('push', (event) => {
   const rawUrl = typeof data.url === 'string' ? data.url : '/chat';
   const safeUrl = rawUrl.startsWith('/') && !/^\/[/\\]/.test(rawUrl) ? rawUrl : '/chat';
   const isCall = typeof data.tag === 'string' && data.tag.startsWith('call-') && Boolean(data.callId);
+  const isMessage = typeof data.tag === 'string' && data.tag.startsWith('conv-');
   const answerUrl = isCall
     ? `${safeUrl}${safeUrl.includes('?') ? '&' : '?'}autoAnswer=1`
     : safeUrl;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      const targetPathname = (() => {
+        try {
+          return new URL(safeUrl, self.location.origin).pathname;
+        } catch {
+          return '';
+        }
+      })();
+
       // Skip duplicate OS call banner when a Relay window is already visible & focused in foreground.
       if (isCall) {
         const hasFocusedVisible = clientList.some((c) => {
@@ -38,6 +55,24 @@ self.addEventListener('push', (event) => {
           }
         });
         if (hasFocusedVisible) return undefined;
+      }
+
+      // Skip duplicate message banner only when user is actively viewing that exact conversation.
+      if (isMessage && targetPathname) {
+        const viewingConversation = clientList.some((c) => {
+          try {
+            const clientUrl = new URL(c.url);
+            return (
+              clientUrl.origin === self.location.origin &&
+              clientUrl.pathname === targetPathname &&
+              c.focused &&
+              c.visibilityState === 'visible'
+            );
+          } catch {
+            return false;
+          }
+        });
+        if (viewingConversation) return undefined;
       }
 
       const options = {
@@ -62,7 +97,10 @@ self.addEventListener('push', (event) => {
                 { action: 'dismiss', title: 'Decline' },
               ],
             }
-          : {}),
+          : {
+              renotify: true,
+              vibrate: [180, 80, 180],
+            }),
       };
       return self.registration.showNotification(data.title, options);
     }),

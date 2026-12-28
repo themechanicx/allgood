@@ -44,6 +44,31 @@ function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+export interface ServerPushStatus {
+  enabled: boolean;
+  subscriptionCount: number;
+}
+
+export interface PushTestResult {
+  enabled: boolean;
+  subscriptionCount: number;
+  sent: number;
+  failed: number;
+  lastError: string | null;
+}
+
+export async function getServerPushStatus(): Promise<ServerPushStatus | null> {
+  try {
+    return await apiFetch<ServerPushStatus>('/api/push/status');
+  } catch {
+    return null;
+  }
+}
+
+export async function sendTestPush(): Promise<PushTestResult> {
+  return apiFetch<PushTestResult>('/api/push/test', { method: 'POST' });
+}
+
 export async function subscribeWebPush(): Promise<PushStatus> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
     return 'unsupported';
@@ -57,7 +82,8 @@ export async function subscribeWebPush(): Promise<PushStatus> {
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') return 'denied';
 
-  const reg = await navigator.serviceWorker.register('/sw.js');
+  const reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+  void reg.update().catch(() => undefined);
   await navigator.serviceWorker.ready;
   const targetKey = urlBase64ToUint8Array(cfg.publicKey);
   let sub = await reg.pushManager.getSubscription();
@@ -128,7 +154,8 @@ export async function syncPushSubscriptionIfGranted(): Promise<PushStatus> {
     );
     if (!cfg.enabled || !cfg.publicKey) return 'unconfigured';
 
-    const reg = await navigator.serviceWorker.register('/sw.js');
+    const reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+    void reg.update().catch(() => undefined);
     await navigator.serviceWorker.ready;
     const targetKey = urlBase64ToUint8Array(cfg.publicKey);
     let sub = await reg.pushManager.getSubscription();

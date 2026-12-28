@@ -41,6 +41,14 @@ function createFakePush() {
     publicKey: 'TEST_PUBLIC_KEY',
     saveSubscription: async () => undefined,
     removeSubscription: async () => undefined,
+    getSubscriptionCount: async () => 1,
+    sendTestPush: async () => ({
+      enabled: true,
+      subscriptionCount: 1,
+      sent: 1,
+      failed: 0,
+      lastError: null,
+    }),
     notifyUser: async (userId, payload) => {
       sent.push({ userId, payload });
     },

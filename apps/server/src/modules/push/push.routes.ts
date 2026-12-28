@@ -23,6 +23,33 @@ export function createPushRouter({ requireAuth, pushService }: PushRouterDeps): 
     });
   });
 
+  router.get(
+    '/status',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const subscriptionCount = await pushService.getSubscriptionCount(req.userId);
+      res.status(200).json({
+        enabled: pushService.enabled,
+        subscriptionCount,
+      });
+    }),
+  );
+
+  router.post(
+    '/test',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const result = await pushService.sendTestPush(req.userId);
+      res.status(200).json(result);
+    }),
+  );
+
   router.post(
     '/subscribe',
     requireAuth,

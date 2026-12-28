@@ -1,12 +1,17 @@
 'use client';
 
 import { useEffect } from 'react';
-import { Phone, PhoneOff, Video } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Lock, Phone, PhoneOff, Video } from 'lucide-react';
 import { ChatAvatar } from '@/features/chat/ChatAvatar';
 import { playIncomingRingtone } from './ringtone';
 import { useCallStore } from './useCallStore';
 import { callManager } from './webrtc';
+
+const INCOMING_WALLPAPER_STYLE = {
+  backgroundImage:
+    'radial-gradient(circle at 50% 30%, rgba(37, 211, 102, 0.16), transparent 55%), radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px)',
+  backgroundSize: '100% 100%, 24px 24px',
+};
 
 export function IncomingCallModal() {
   const incomingCall = useCallStore((s) => s.incomingCall);
@@ -24,69 +29,82 @@ export function IncomingCallModal() {
     incomingCall.participants.find((p) => p.userId === incomingCall.initiatorId) ??
     incomingCall.participants[0];
   const isGroup = incomingCall.conversationType === 'group';
+  const callerName = caller?.name ?? 'Relay User';
 
   return (
     <div
       role="alertdialog"
       aria-label="Incoming call"
-      className="fixed top-4 left-1/2 z-50 w-[min(94vw,380px)] -translate-x-1/2 rounded-2xl border border-primary/30 bg-card p-4 shadow-2xl ring-1 ring-primary/15"
+      style={INCOMING_WALLPAPER_STYLE}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#0b141a] px-6 py-12 text-white sm:inset-auto sm:top-4 sm:left-1/2 sm:w-[min(94vw,390px)] sm:-translate-x-1/2 sm:rounded-3xl sm:border sm:border-white/10 sm:bg-[#111b21]/95 sm:p-6 sm:shadow-2xl sm:backdrop-blur-md"
     >
-      <div className="flex items-center gap-3">
-        <div className="relative shrink-0">
+      <div className="flex flex-col items-center gap-1 text-center">
+        <p className="flex items-center gap-1.5 text-[11px] font-medium text-white/75">
+          <Lock className="size-3 text-[#25D366]" aria-hidden="true" />
+          End-to-end encrypted
+        </p>
+        <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#25D366]">
+          {incomingCall.kind === 'video' ? (
+            <Video className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <Phone className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>
+            Incoming Relay {incomingCall.kind} call
+            {isGroup && incomingCall.conversationName ? ` · ${incomingCall.conversationName}` : ''}
+          </span>
+        </p>
+      </div>
+
+      <div className="my-6 flex flex-col items-center text-center sm:my-5">
+        <div className="relative mb-5 flex items-center justify-center sm:mb-3">
           <span
-            className="absolute inset-0 animate-ping rounded-full bg-primary/20"
+            className="absolute size-32 animate-ping rounded-full bg-[#25D366]/20 sm:size-28"
             aria-hidden="true"
           />
-          <div className="relative">
+          <div className="relative rounded-full p-1 ring-2 ring-[#25D366]/70">
             <ChatAvatar
-              name={caller?.name ?? 'Relay User'}
+              name={callerName}
               seed={caller?.userId ?? incomingCall.callId}
               avatarUrl={caller?.avatarUrl}
-              size="lg"
+              size="xl"
             />
           </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-foreground">
-            {caller?.name ?? 'Incoming call'}
-          </p>
-          <p className="flex items-center gap-1.5 text-xs font-medium text-primary">
-            {incomingCall.kind === 'video' ? (
-              <Video className="size-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Phone className="size-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span className="truncate">
-              Incoming {incomingCall.kind} call
-              {isGroup && incomingCall.conversationName ? ` in ${incomingCall.conversationName}` : '…'}
-            </span>
-          </p>
-        </div>
+        <h2 className="max-w-[85vw] truncate text-2xl font-semibold tracking-tight text-white sm:text-xl">
+          {callerName}
+        </h2>
+        <p className="mt-1 text-sm text-white/65 sm:text-xs">Ringing…</p>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          onClick={() => callManager.rejectCall(incomingCall.callId)}
-        >
-          <PhoneOff className="size-4" aria-hidden="true" />
-          Decline
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          className="bg-emerald-600 text-white hover:bg-emerald-500"
-          onClick={() => void callManager.acceptCall(incomingCall)}
-        >
-          {incomingCall.kind === 'video' ? (
-            <Video className="size-4" aria-hidden="true" />
-          ) : (
-            <Phone className="size-4" aria-hidden="true" />
-          )}
-          Accept
-        </Button>
+      <div className="flex w-full max-w-xs items-center justify-around gap-6">
+        <div className="flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={() => callManager.rejectCall(incomingCall.callId)}
+            aria-label="Decline"
+            className="inline-flex size-16 items-center justify-center rounded-full bg-[#ef233c] text-white shadow-xl transition-transform hover:scale-105 hover:bg-[#dc1d34] sm:size-14"
+          >
+            <PhoneOff className="size-6" aria-hidden="true" />
+          </button>
+          <span className="text-xs font-medium text-white/80">Decline</span>
+        </div>
+
+        <div className="flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void callManager.acceptCall(incomingCall)}
+            aria-label="Accept"
+            className="inline-flex size-16 animate-pulse items-center justify-center rounded-full bg-[#25D366] text-[#04241a] shadow-xl transition-transform hover:scale-105 hover:bg-[#20bd5a] sm:size-14"
+          >
+            {incomingCall.kind === 'video' ? (
+              <Video className="size-6" aria-hidden="true" />
+            ) : (
+              <Phone className="size-6" aria-hidden="true" />
+            )}
+          </button>
+          <span className="text-xs font-medium text-white/80">Accept</span>
+        </div>
       </div>
     </div>
   );

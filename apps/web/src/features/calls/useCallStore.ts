@@ -21,6 +21,7 @@ interface CallStoreState {
   localStream: MediaStream | null;
   remoteStreams: Record<string, MediaStream>;
   mediaState: CallMediaStateDTO;
+  facingMode: 'user' | 'environment';
   minimized: boolean;
   collabOpen: boolean;
   strokes: StrokePayload[];
@@ -38,6 +39,7 @@ interface CallStoreState {
   setRemoteStream: (userId: string, stream: MediaStream) => void;
   removeRemoteStream: (userId: string) => void;
   setMediaState: (partial: Partial<CallMediaStateDTO>) => void;
+  setFacingMode: (facingMode: 'user' | 'environment') => void;
   setMinimized: (minimized: boolean) => void;
   setCollabOpen: (open: boolean) => void;
   addStroke: (stroke: StrokePayload) => void;
@@ -61,6 +63,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
   localStream: null,
   remoteStreams: {},
   mediaState: { ...DEFAULT_MEDIA },
+  facingMode: 'user',
   minimized: false,
   collabOpen: false,
   strokes: [],
@@ -151,6 +154,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
       return { remoteStreams: next };
     }),
   setMediaState: (partial) => set((s) => ({ mediaState: { ...s.mediaState, ...partial } })),
+  setFacingMode: (facingMode) => set({ facingMode }),
   setMinimized: (minimized) => set({ minimized }),
   setCollabOpen: (collabOpen) => set({ collabOpen }),
   addStroke: (stroke) => set((s) => ({ strokes: [...s.strokes.slice(-500), stroke] })),
@@ -165,6 +169,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
       localStream: null,
       remoteStreams: {},
       mediaState: { ...DEFAULT_MEDIA },
+      facingMode: 'user',
       minimized: false,
       collabOpen: false,
       strokes: [],

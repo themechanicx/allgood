@@ -6,6 +6,7 @@ import { ThemeProvider } from 'next-themes';
 import { Toaster } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ServerWaking } from '@/components/ServerWaking';
+import { PwaUpdateWatcher } from '@/components/PwaUpdateWatcher';
 
 interface ProvidersProps {
   children: ReactNode;
@@ -35,6 +36,7 @@ export function Providers({ children }: ProvidersProps) {
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={300}>
           <ServerWaking />
+          <PwaUpdateWatcher />
           {children}
           <Toaster position="top-center" richColors closeButton />
         </TooltipProvider>

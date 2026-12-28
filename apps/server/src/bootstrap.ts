@@ -280,10 +280,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         .filter((id) => id !== message.senderId);
       if (recipientIds.length === 0) return;
 
-      const [onlineMap, sender] = await Promise.all([
-        presence.isOnline(recipientIds),
-        User.findById(message.senderId, { name: 1 }).lean(),
-      ]);
+      const sender = await User.findById(message.senderId, { name: 1 }).lean();
       const body = message.encryptedPayload
         ? 'Encrypted message'
         : message.viewOnce
@@ -318,9 +315,10 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         conv.members.map((m) => [m.userId.toString(), Boolean(m.locked)]),
       );
 
+      // Always send high-priority push even if presence still shows online (Socket.IO ping timeout
+      // can stay online ~45s after app close); sw.js suppresses duplicates when actively viewing this chat.
       await Promise.allSettled(
         recipientIds.map(async (recipientId) => {
-          if (onlineMap[recipientId]) return;
           const isLocked = memberLockMap.get(recipientId) === true;
           await pushService.notifyUser(recipientId, {
             title: isLocked
@@ -335,7 +333,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
                 : body,
             url: `/chat/${conversationId}`,
             tag: `conv-${conversationId}`,
-            urgency: conv.type === 'direct' ? 'high' : 'normal',
+            urgency: 'high',
             ttl: 3600,
           });
         }),
