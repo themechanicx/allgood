@@ -1,6 +1,80 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#0F766E"/>
-  <path d="M18 24.5C18 20.9101 20.9101 18 24.5 18H39.5C43.0899 18 46 20.9101 46 24.5V35.5C46 39.0899 43.0899 42 39.5 42H29L20.5 48.5C19.2 49.45 18 48.6 18 47V24.5Z" fill="#FFFFFF" fill-opacity="0.96"/>
-  <path d="M25.5 30H33.5M33.5 30L30 26.5M33.5 30L30 33.5" stroke="#0F766E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="39" cy="30" r="2.2" fill="#0D9488"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="relayBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#042B26" />
+      <stop offset="55%" stop-color="#063D36" />
+      <stop offset="100%" stop-color="#075E54" />
+    </linearGradient>
+    <radialGradient id="relayGlow" cx="50%" cy="22%" r="60%">
+      <stop offset="0%" stop-color="#25D366" stop-opacity="0.28" />
+      <stop offset="65%" stop-color="#25D366" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#25D366" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="relayBottomGlow" cx="50%" cy="95%" r="55%">
+      <stop offset="0%" stop-color="#25D366" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#25D366" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#relayBg)" />
+  <rect width="512" height="512" rx="116" fill="url(#relayGlow)" />
+  <rect width="512" height="512" rx="116" fill="url(#relayBottomGlow)" />
+
+  <g transform="translate(18.4 94) scale(5.4)">
+    <circle
+      cx="38"
+      cy="31"
+      r="20"
+      stroke="#E8F5EC"
+      stroke-width="3.2"
+      stroke-dasharray="110 18"
+      stroke-linecap="round"
+    />
+    <ellipse
+      cx="38"
+      cy="31"
+      rx="10"
+      ry="19.5"
+      stroke="#E8F5EC"
+      stroke-width="2.4"
+    />
+    <path
+      d="M19 25C25 28 51 28 57 25"
+      stroke="#E8F5EC"
+      stroke-width="2.3"
+      stroke-linecap="round"
+    />
+    <path
+      d="M21 38C28 34.5 46 34.5 53 38"
+      stroke="#E8F5EC"
+      stroke-width="2.1"
+      stroke-linecap="round"
+      opacity="0.72"
+    />
+    <path
+      d="M12 48C22 57 52 54 68 34"
+      stroke="#25D366"
+      stroke-width="4.4"
+      stroke-linecap="round"
+    />
+    <path
+      d="M10 47C21 50 38 45 55 34"
+      stroke="#E8F5EC"
+      stroke-width="2.8"
+      stroke-linecap="round"
+      opacity="0.88"
+    />
+    <path
+      d="M42 36L74 17L57 46L52 36.5L42 36Z"
+      fill="#FFFFFF"
+      stroke="#042B26"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <path d="M52 36.5L74 17L57.5 39.5L52 36.5Z" fill="#25D366" />
+    <path
+      d="M72 6L73.6 10.4L78 12L73.6 13.6L72 18L70.4 13.6L66 12L70.4 10.4L72 6Z"
+      fill="#FDE68A"
+    />
+  </g>
 </svg>

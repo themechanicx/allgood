@@ -15,7 +15,7 @@ export const metadata: Metadata = {
     default: 'Relay',
     template: '%s · Relay',
   },
-  description: 'Real-time messaging, built for clarity.',
+  description: 'The Communication Network — real-time messaging, calls, communities, and mini apps.',
   applicationName: 'Relay',
   appleWebApp: {
     capable: true,
@@ -24,10 +24,10 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: '/icon.svg', type: 'image/svg+xml' },
-      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon.svg?v=2', type: 'image/svg+xml' },
+      { url: '/icon-192.png?v=2', sizes: '192x192', type: 'image/png' },
     ],
-    apple: [{ url: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+    apple: [{ url: '/icon-192.png?v=2', sizes: '192x192', type: 'image/png' }],
   },
 };
 
@@ -38,8 +38,8 @@ export const viewport: Viewport = {
   interactiveWidget: 'resizes-content',
   colorScheme: 'light dark',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#0F766E' },
-    { media: '(prefers-color-scheme: dark)', color: '#0B1114' },
+    { media: '(prefers-color-scheme: light)', color: '#075E54' },
+    { media: '(prefers-color-scheme: dark)', color: '#0B141A' },
   ],
 };
 

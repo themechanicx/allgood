@@ -11,8 +11,8 @@ self.addEventListener('push', (event) => {
   const isCall = typeof data.tag === 'string' && data.tag.startsWith('call-');
   const options = {
     body: data.body,
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: '/icon-192.png?v=2',
+    badge: '/icon-192.png?v=2',
     tag: data.tag,
     data: { url: safeUrl },
     ...(isCall
