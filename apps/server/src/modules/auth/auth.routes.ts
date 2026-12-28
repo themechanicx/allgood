@@ -1,4 +1,11 @@
-import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@chat/shared';
+import {
+  googleAuthSchema,
+  loginSchema,
+  registerSchema,
+  type GoogleAuthInput,
+  type LoginInput,
+  type RegisterInput,
+} from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
@@ -16,6 +23,21 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
   const router = Router();
   const registerLimit = rateLimit(redis, 'auth:register', 10, 60);
   const loginLimit = rateLimit(redis, 'auth:login', 10, 60);
+
+  router.get('/providers', (_req, res) => {
+    res.status(200).json(authService.getProviders());
+  });
+
+  router.post(
+    '/google',
+    loginLimit,
+    validate(googleAuthSchema),
+    asyncHandler(async (req, res) => {
+      const { idToken } = req.body as GoogleAuthInput;
+      const result = await authService.googleAuth(res, idToken, req);
+      res.status(200).json(result);
+    }),
+  );
 
   router.post(
     '/register',

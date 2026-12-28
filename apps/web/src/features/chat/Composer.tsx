@@ -540,7 +540,7 @@ export function Composer({
       onDragLeave={() => setIsDragging(false)}
       onDrop={handleDrop}
       className={cn(
-        'shrink-0 bg-background px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6',
+        'shrink-0 border-t border-border/50 bg-card/90 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-xs sm:px-6',
         isDragging && 'ring-2 ring-inset ring-primary/60',
       )}
     >
@@ -759,7 +759,7 @@ export function Composer({
                 onClick={() => void startRecording()}
                 disabled={disabled || uploadPct !== null}
                 aria-label="Record voice message"
-                className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs transition-colors hover:bg-[#054c44] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45 dark:bg-[#179c67] dark:text-[#041913]"
               >
                 <Mic className="size-4.5" aria-hidden="true" />
               </button>

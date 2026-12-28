@@ -1,5 +1,6 @@
 import {
   closeFriendsSchema,
+  normalizePhone,
   updateProfileSchema,
   type UpdateProfileInput,
 } from '@chat/shared';
@@ -63,17 +64,27 @@ export function createUserRouter({
 
       const cleanHandle = rawQ.replace(/^@/, '').toLowerCase();
       const escapedHandle = escapeRegExp(cleanHandle);
+      const digitsOnly = rawQ.replace(/\D/g, '');
+      const normalizedPhone = normalizePhone(rawQ);
+
+      const orFilters: Record<string, unknown>[] = [
+        { email: exactEmail },
+        { username: { $regex: `^${escapedHandle}`, $options: 'i' } },
+        { name: { $regex: `^${escaped}`, $options: 'i' } },
+      ];
+      if (normalizedPhone) {
+        orFilters.push({ phone: normalizedPhone });
+      }
+      if (digitsOnly.length >= 7) {
+        orFilters.push({ phone: { $regex: `${escapeRegExp(digitsOnly)}$` } });
+      }
 
       const users = await User.find({
         _id: { $ne: actorOid },
         isDemo: false,
         isBot: false,
         isGuest: { $ne: true },
-        $or: [
-          { email: exactEmail },
-          { username: { $regex: `^${escapedHandle}`, $options: 'i' } },
-          { name: { $regex: `^${escaped}`, $options: 'i' } },
-        ],
+        $or: orFilters,
       })
         .limit(SEARCH_LIMIT)
         .exec();
@@ -131,6 +142,25 @@ export function createUserRouter({
           }
           user.username = input.username;
         }
+      }
+
+      if (input.phone !== undefined) {
+        if (input.phone === null) {
+          user.phone = undefined;
+        } else {
+          const clash = await User.exists({
+            phone: input.phone,
+            _id: { $ne: actorOid },
+          });
+          if (clash) {
+            throw new HttpError(409, 'PHONE_TAKEN', 'That phone number is already linked to another account');
+          }
+          user.phone = input.phone;
+        }
+      }
+
+      if (input.websiteLink !== undefined) {
+        user.websiteLink = input.websiteLink === null ? undefined : input.websiteLink;
       }
 
       if (input.bio !== undefined) {

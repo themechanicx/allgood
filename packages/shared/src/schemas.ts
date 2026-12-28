@@ -5,15 +5,99 @@ const groupName = z.string().trim().min(1).max(50);
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
-export const registerSchema = z.object({
-  email: z.string().trim().email().toLowerCase(),
-  password: z.string().min(8).max(128),
-  name: z.string().trim().min(1).max(50),
+export function normalizePhone(raw: string): string | null {
+  const cleaned = raw.trim().replace(/[\s\-().]/g, '');
+  if (!cleaned) return null;
+  if (cleaned.startsWith('00')) {
+    const rest = cleaned.slice(2);
+    return /^[1-9]\d{7,14}$/.test(rest) ? `+${rest}` : null;
+  }
+  if (cleaned.startsWith('+')) {
+    const rest = cleaned.slice(1);
+    return /^[1-9]\d{7,14}$/.test(rest) ? `+${rest}` : null;
+  }
+  if (/^[1-9]\d{9}$/.test(cleaned)) {
+    return `+91${cleaned}`;
+  }
+  if (/^[1-9]\d{10,14}$/.test(cleaned)) {
+    return `+${cleaned}`;
+  }
+  return null;
+}
+
+export const phoneSchema = z
+  .string()
+  .trim()
+  .transform((val, ctx) => {
+    const norm = normalizePhone(val);
+    if (!norm) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Enter a valid phone number (with country code or 10-digit Indian mobile)',
+      });
+      return z.NEVER;
+    }
+    return norm;
+  });
+
+const optionalEmail = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.string().trim().email().toLowerCase().optional(),
+);
+
+const optionalPhone = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  phoneSchema.optional(),
+);
+
+export const registerSchema = z
+  .object({
+    email: optionalEmail,
+    phone: optionalPhone,
+    password: z.string().min(8).max(128),
+    name: z.string().trim().min(1).max(50),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.email && !v.phone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['phone'],
+        message: 'Provide a phone number or email address',
+      });
+    }
+  });
+
+export const loginSchema = z
+  .object({
+    email: optionalEmail,
+    phone: optionalPhone,
+    identifier: z.preprocess(
+      (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+      z.string().trim().min(1).max(160).optional(),
+    ),
+    password: z.string().min(1),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.email && !v.phone && !v.identifier) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['phone'],
+        message: 'Enter your phone number or email address',
+      });
+    }
+  });
+
+export const googleAuthSchema = z.object({
+  idToken: z.string().trim().min(20).max(4096),
 });
 
-export const loginSchema = z.object({
-  email: z.string().trim().email().toLowerCase(),
-  password: z.string().min(1),
+export const phoneLookupSchema = z.object({
+  phones: z.array(z.string().trim().min(4).max(32)).min(1).max(200),
+});
+
+export const addContactByPhoneSchema = z.object({
+  phone: phoneSchema,
+  displayName: z.string().trim().max(60).optional(),
 });
 
 export const privacySettingsSchema = z.object({
@@ -83,6 +167,21 @@ export const updateProfileSchema = z
   .object({
     name: z.string().trim().min(1).max(50).optional(),
     username: usernameSchema.nullable().optional(),
+    phone: z.preprocess(
+      (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+      phoneSchema.nullable().optional(),
+    ),
+    websiteLink: z.preprocess(
+      (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+      z
+        .string()
+        .trim()
+        .url()
+        .max(240)
+        .refine((u) => /^https?:\/\//i.test(u), 'Website link must use http:// or https://')
+        .nullable()
+        .optional(),
+    ),
     avatarKey: z.string().trim().min(1).max(512).nullable().optional(),
     bio: z.string().trim().max(160).nullable().optional(),
     privacy: privacySettingsSchema.optional(),
@@ -91,6 +190,8 @@ export const updateProfileSchema = z
     (v) =>
       v.name !== undefined ||
       v.username !== undefined ||
+      v.phone !== undefined ||
+      v.websiteLink !== undefined ||
       v.avatarKey !== undefined ||
       v.bio !== undefined ||
       v.privacy !== undefined,
@@ -543,6 +644,9 @@ export const deletePushSubscriptionSchema = z.object({
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
+export type PhoneLookupInput = z.infer<typeof phoneLookupSchema>;
+export type AddContactByPhoneInput = z.infer<typeof addContactByPhoneSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type CreateDirectInput = z.infer<typeof createDirectSchema>;
 export type CreateGroupInput = z.infer<typeof createGroupSchema>;

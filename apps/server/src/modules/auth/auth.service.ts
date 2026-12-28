@@ -1,9 +1,19 @@
-import type { DeviceSessionDTO, LoginInput, PublicUser, RegisterInput } from '@chat/shared';
+import crypto from 'node:crypto';
+import {
+  normalizePhone,
+  type AuthProvidersDTO,
+  type DeviceSessionDTO,
+  type LoginInput,
+  type PublicUser,
+  type RegisterInput,
+} from '@chat/shared';
 import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
 import type { StorageService } from '../../lib/storage.js';
+import type { ConversationService } from '../conversations/conversation.service.js';
+import { PhoneInvite } from '../users/phoneInvite.model.js';
 import { User, type UserDocument } from '../users/user.model.js';
 import { RefreshToken } from './refreshToken.model.js';
 import {
@@ -25,9 +35,17 @@ export interface AuthSessionResult {
   accessToken: string;
 }
 
+export interface AuthServiceOptions {
+  googleClientId?: string;
+  conversationService?: ConversationService;
+  fetchFn?: typeof fetch;
+}
+
 export interface AuthService {
   register(res: Response, input: RegisterInput, req?: Request): Promise<AuthSessionResult>;
   login(res: Response, input: LoginInput, req?: Request): Promise<AuthSessionResult>;
+  googleAuth(res: Response, idToken: string, req?: Request): Promise<AuthSessionResult>;
+  getProviders(): AuthProvidersDTO;
   refresh(req: Request, res: Response): Promise<{ accessToken: string }>;
   logout(req: Request, res: Response): Promise<void>;
   getMe(userId: string): Promise<{ user: PublicUser }>;
@@ -38,16 +56,81 @@ export interface AuthService {
   issueRefresh(res: Response, userId: string, options?: IssueRefreshOptions): Promise<string>;
 }
 
-export function createAuthService(tokens: TokenService, storage?: StorageService): AuthService {
+function makePhonePlaceholderEmail(phone: string): string {
+  return `p_${phone.replace(/^\+/, '')}@phone.relay.local`;
+}
+
+export function createAuthService(
+  tokens: TokenService,
+  storage?: StorageService,
+  options: AuthServiceOptions = {},
+): AuthService {
+  const googleClientId = (options.googleClientId ?? process.env.GOOGLE_CLIENT_ID ?? '').trim();
+  const fetchFn = options.fetchFn ?? fetch;
+
   async function toPublicWithAvatar(user: UserDocument): Promise<PublicUser> {
     const avatarUrl =
       user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
     return user.toPublic(avatarUrl);
   }
+
+  async function acceptPendingPhoneInvites(newUser: UserDocument): Promise<void> {
+    if (!newUser.phone) return;
+    const invites = await PhoneInvite.find({ phone: newUser.phone, status: 'pending' }).exec();
+    if (invites.length === 0) return;
+
+    const now = new Date();
+    const newUserId = newUser._id.toString();
+    for (const inv of invites) {
+      inv.status = 'accepted';
+      inv.acceptedUserId = newUser._id;
+      inv.acceptedAt = now;
+      await inv.save();
+
+      const inviterId = inv.inviterId.toString();
+      if (inviterId === newUserId) continue;
+      await Promise.all([
+        User.updateOne({ _id: inv.inviterId }, { $addToSet: { contactUserIds: newUser._id } }),
+        User.updateOne({ _id: newUser._id }, { $addToSet: { contactUserIds: inv.inviterId } }),
+      ]);
+      if (options.conversationService) {
+        await options.conversationService.createDirect(inviterId, newUserId).catch(() => undefined);
+      }
+    }
+  }
+
+  function getProviders(): AuthProvidersDTO {
+    return {
+      google: {
+        enabled: googleClientId.length > 0,
+        clientId: googleClientId.length > 0 ? googleClientId : null,
+      },
+    };
+  }
+
   async function register(res: Response, input: RegisterInput, req?: Request): Promise<AuthSessionResult> {
-    const existing = await User.findOne({ email: input.email }).select({ _id: 1 }).lean();
-    if (existing) {
-      throw new HttpError(409, 'EMAIL_TAKEN', 'Email is already registered');
+    const resolvedPhone = input.phone || undefined;
+    const resolvedEmail = input.email || (resolvedPhone ? makePhonePlaceholderEmail(resolvedPhone) : undefined);
+    if (!resolvedEmail) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Provide a phone number or email address');
+    }
+
+    const existingEmail = await User.findOne({ email: resolvedEmail }).select({ _id: 1 }).lean();
+    if (existingEmail) {
+      throw new HttpError(
+        409,
+        resolvedEmail.endsWith('@phone.relay.local') ? 'PHONE_TAKEN' : 'EMAIL_TAKEN',
+        resolvedEmail.endsWith('@phone.relay.local')
+          ? 'Phone number is already registered'
+          : 'Email is already registered',
+      );
+    }
+
+    if (resolvedPhone) {
+      const existingPhone = await User.findOne({ phone: resolvedPhone }).select({ _id: 1 }).lean();
+      if (existingPhone) {
+        throw new HttpError(409, 'PHONE_TAKEN', 'Phone number is already registered');
+      }
     }
 
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_COST);
@@ -55,7 +138,8 @@ export function createAuthService(tokens: TokenService, storage?: StorageService
     let user: UserDocument;
     try {
       user = await User.create({
-        email: input.email,
+        email: resolvedEmail,
+        ...(resolvedPhone ? { phone: resolvedPhone } : {}),
         passwordHash,
         name: input.name,
         isDemo: false,
@@ -63,10 +147,16 @@ export function createAuthService(tokens: TokenService, storage?: StorageService
       });
     } catch (err) {
       if (isDuplicateKeyError(err)) {
+        const msg = String((err as { message?: string }).message ?? '');
+        if (msg.includes('phone')) {
+          throw new HttpError(409, 'PHONE_TAKEN', 'Phone number is already registered');
+        }
         throw new HttpError(409, 'EMAIL_TAKEN', 'Email is already registered');
       }
       throw err;
     }
+
+    await acceptPendingPhoneInvites(user).catch(() => undefined);
 
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
@@ -78,7 +168,26 @@ export function createAuthService(tokens: TokenService, storage?: StorageService
   }
 
   async function login(res: Response, input: LoginInput, req?: Request): Promise<AuthSessionResult> {
-    const user = await User.findOne({ email: input.email });
+    let user: UserDocument | null = null;
+    if (input.phone) {
+      user = await User.findOne({ phone: input.phone });
+    } else if (input.email) {
+      user = await User.findOne({ email: input.email });
+    } else if (input.identifier) {
+      const trimmed = input.identifier.trim();
+      if (trimmed.includes('@')) {
+        user = await User.findOne({ email: trimmed.toLowerCase() });
+      } else {
+        const normPhone = normalizePhone(trimmed);
+        if (normPhone) {
+          user = await User.findOne({ phone: normPhone });
+        }
+        if (!user) {
+          user = await User.findOne({ username: trimmed.replace(/^@/, '').toLowerCase() });
+        }
+      }
+    }
+
     if (!user || user.isBot) {
       const dummyHash = await dummyPasswordHashPromise;
       await bcrypt.compare(input.password, dummyHash);
@@ -88,6 +197,80 @@ export function createAuthService(tokens: TokenService, storage?: StorageService
     const valid = await bcrypt.compare(input.password, user.passwordHash);
     if (!valid) {
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+    }
+
+    const userId = user._id.toString();
+    await tokens.issueRefresh(res, userId, { req });
+
+    return {
+      user: await toPublicWithAvatar(user),
+      accessToken: tokens.signAccess(userId),
+    };
+  }
+
+  async function googleAuth(res: Response, idToken: string, req?: Request): Promise<AuthSessionResult> {
+    if (!googleClientId) {
+      throw new HttpError(
+        503,
+        'GOOGLE_AUTH_NOT_CONFIGURED',
+        'Google Sign-In is not configured on the server yet. Set GOOGLE_CLIENT_ID to enable it.',
+      );
+    }
+
+    let payload: {
+      aud?: string;
+      sub?: string;
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+    };
+    try {
+      const verifyRes = await fetchFn(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+        { signal: AbortSignal.timeout(8000) },
+      );
+      if (!verifyRes.ok) {
+        throw new HttpError(401, 'INVALID_GOOGLE_TOKEN', 'Google token verification failed');
+      }
+      payload = (await verifyRes.json()) as typeof payload;
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(502, 'GOOGLE_VERIFY_ERROR', 'Unable to verify Google account right now');
+    }
+
+    const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
+    if (
+      !payload.sub ||
+      !payload.email ||
+      !emailVerified ||
+      payload.aud !== googleClientId
+    ) {
+      throw new HttpError(401, 'INVALID_GOOGLE_TOKEN', 'Google token is invalid or unverified');
+    }
+
+    const normalizedEmail = payload.email.trim().toLowerCase();
+    let user = await User.findOne({ $or: [{ googleId: payload.sub }, { email: normalizedEmail }] });
+
+    if (user) {
+      if (user.isBot || user.isDemo || user.isGuest) {
+        throw new HttpError(403, 'FORBIDDEN', 'This account cannot use Google Sign-In');
+      }
+      if (!user.googleId) {
+        user.googleId = payload.sub;
+        await user.save();
+      }
+    } else {
+      const randomPassword = crypto.randomBytes(32).toString('hex');
+      const passwordHash = await bcrypt.hash(randomPassword, BCRYPT_COST);
+      const displayName = (payload.name?.trim() || normalizedEmail.split('@')[0] || 'Relay User').slice(0, 50);
+      user = await User.create({
+        email: normalizedEmail,
+        googleId: payload.sub,
+        passwordHash,
+        name: displayName,
+        isDemo: false,
+        isBot: false,
+      });
     }
 
     const userId = user._id.toString();
@@ -189,6 +372,8 @@ export function createAuthService(tokens: TokenService, storage?: StorageService
   return {
     register,
     login,
+    googleAuth,
+    getProviders,
     refresh,
     logout,
     getMe,

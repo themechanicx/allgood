@@ -379,4 +379,67 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await hub.getByRole('button', { name: /^Add$/ }).click();
     await expect(hub.getByText('Relay Pro Mug')).toBeVisible({ timeout: 10_000 });
   });
+
+  test('Phone-first signup, DesktopNavRail sections, filter chips, unregistered invite & auto-connect', async ({
+    browser,
+  }) => {
+    const suffix = Date.now().toString().slice(-6);
+    const phoneA = `9876${suffix}`;
+    const phoneB = `9765${suffix}`;
+    const ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+    const ctxB = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+    try {
+      const pA = await ctxA.newPage();
+      await pA.goto(`/signup?phone=${encodeURIComponent(`+91${phoneA}`)}`);
+      await expect(pA.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+      await expect(pA.getByRole('button', { name: 'Continue with Email' })).toBeVisible();
+      await expect(pA.getByPlaceholder('Enter your phone number')).toHaveValue(phoneA);
+      await pA.getByPlaceholder('Your full name').fill('Phone User A');
+      await pA.getByPlaceholder('Create a password (8+ chars)').fill('password-1234');
+      await pA.getByRole('button', { name: 'Continue', exact: true }).click();
+      await expect(pA).toHaveURL(/\/chat/);
+
+      // Exercise DesktopNavRail sections + filter chips
+      const rail = pA.getByRole('navigation', { name: 'Workspace sections' });
+      for (const label of ['Calls', 'Communities', 'Channels', 'Apps', 'Saved', 'Settings', 'Chats']) {
+        await rail.getByRole('button', { name: new RegExp(label) }).click();
+      }
+      await expect(pA.getByRole('button', { name: 'All', exact: true })).toBeVisible();
+      await expect(pA.getByRole('button', { name: /Unread/ })).toBeVisible();
+      await expect(pA.getByRole('button', { name: 'Groups', exact: true })).toBeVisible();
+
+      // Case 2: Unregistered friend B -> shows "Not on Relay yet" invite card
+      await pA.getByRole('button', { name: 'New conversation' }).click();
+      await pA.getByRole('menuitem', { name: 'New chat' }).click();
+      const dialogA = pA.getByRole('dialog', { name: 'New chat' });
+      await expect(dialogA).toBeVisible();
+      await dialogA.getByLabel('Friend phone number').fill(phoneB);
+      await dialogA.getByRole('button', { name: /Find & Add Contact/i }).click();
+      await expect(dialogA.getByText('Not on Relay yet')).toBeVisible({ timeout: 10_000 });
+      await expect(dialogA.getByRole('button', { name: 'Copy link' }).first()).toBeVisible();
+      await expect(dialogA.getByRole('link', { name: 'Send SMS' })).toBeVisible();
+      await expect(dialogA.getByRole('link', { name: 'WhatsApp' })).toBeVisible();
+
+      // Friend B signs up using invited phone number -> auto-connects with A
+      const pB = await ctxB.newPage();
+      await pB.goto(`/signup?phone=${encodeURIComponent(`+91${phoneB}`)}`);
+      await pB.getByPlaceholder('Your full name').fill('Phone User B');
+      await pB.getByPlaceholder('Create a password (8+ chars)').fill('password-1234');
+      await pB.getByRole('button', { name: 'Continue', exact: true }).click();
+      await expect(pB).toHaveURL(/\/chat/);
+      await expect(
+        pB.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: /Phone User A/ }),
+      ).toBeVisible({ timeout: 10_000 });
+
+      // Case 1: Searching registered phone B from A now finds B immediately
+      await dialogA.getByLabel('Friend phone number').fill(phoneB);
+      await dialogA.getByRole('button', { name: /Find & Add Contact/i }).click();
+      await expect(dialogA.getByText(/Already in your contacts|Found & added on Relay/i)).toBeVisible({
+        timeout: 10_000,
+      });
+    } finally {
+      await ctxA.close();
+      await ctxB.close();
+    }
+  });
 });

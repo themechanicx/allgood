@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import type { ChannelDTO, CommunityDTO, ConversationDTO } from '@chat/shared';
@@ -13,15 +13,19 @@ import {
   Lock,
   LogOut,
   Megaphone,
+  MessageCircle,
   MessageSquarePlus,
   Monitor,
   Moon,
   MoreVertical,
+  Phone,
   Plus,
   Search,
   Sparkles,
+  SquarePen,
   Star,
   Sun,
+  User,
   UserCog,
   Users,
 } from 'lucide-react';
@@ -36,17 +40,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { CallsPanel } from '@/features/calls/CallsPanel';
 import { ChannelsSidebar } from '@/features/channels/ChannelsSidebar';
 import { CreateChannelDialog } from '@/features/channels/CreateChannelDialog';
 import { CommunitiesSidebar } from '@/features/communities/CommunitiesSidebar';
 import { CreateCommunityDialog } from '@/features/communities/CreateCommunityDialog';
-import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
+import { AppsPanel } from '@/features/platform/AppsPanel';
 import { PlatformHubDialog } from '@/features/platform/PlatformHubDialog';
+import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
+import { ProfilePanel } from '@/features/settings/ProfilePanel';
+import { SavedMessagesPanel } from '@/features/settings/SavedMessagesPanel';
+import { SettingsPanel } from '@/features/settings/SettingsPanel';
 import { StoriesBar } from '@/features/stories/StoriesBar';
+import { UpdatesPanel } from '@/features/updates/UpdatesPanel';
 import { apiFetch } from '@/lib/api';
 import { disconnectSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
+import { useNavStore, type NavSection } from '@/stores/nav';
 import { ChatAvatar } from './ChatAvatar';
 import {
   formatListTime,
@@ -76,6 +87,18 @@ const CONTENT_PREVIEW_TYPES = new Set([
   'contact',
   'sticker',
 ]);
+
+const SECTION_TITLES: Record<NavSection, string> = {
+  chats: 'Chats',
+  calls: 'Calls',
+  communities: 'Communities',
+  channels: 'Channels',
+  updates: 'Updates',
+  apps: 'Apps',
+  saved: 'Saved',
+  settings: 'Settings',
+  profile: 'Profile',
+};
 
 function ConversationRow({
   conversation,
@@ -145,8 +168,8 @@ function ConversationRow({
       href={`/chat/${conversation.id}`}
       aria-current={isActive ? 'page' : undefined}
       className={cn(
-        'flex min-h-16 items-center gap-3 px-3 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
-        isActive ? 'bg-accent' : 'hover:bg-accent/60',
+        'mx-2 my-0.5 flex min-h-16 items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
+        isActive ? 'bg-accent ring-1 ring-primary/15' : 'hover:bg-accent/60',
       )}
     >
       <ChatAvatar
@@ -180,7 +203,7 @@ function ConversationRow({
             dateTime={timestamp}
             className={cn(
               'shrink-0 text-[0.6875rem] tabular-nums',
-              conversation.unreadCount > 0 ? 'font-medium text-primary' : 'text-muted-foreground',
+              conversation.unreadCount > 0 ? 'font-semibold text-primary' : 'text-muted-foreground',
             )}
           >
             {formatListTime(timestamp)}
@@ -210,14 +233,14 @@ function ConversationRow({
           {conversation.unreadCount > 0 ? (
             <span
               aria-label={`${conversation.unreadCount} unread`}
-              className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[0.6875rem] font-semibold leading-none text-primary-foreground tabular-nums"
+              className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[0.6875rem] font-bold leading-none text-[#05362e] tabular-nums"
             >
               {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
             </span>
           ) : conversation.markedUnread ? (
             <span
               aria-label="Marked unread"
-              className="size-2.5 shrink-0 rounded-full bg-primary"
+              className="size-2.5 shrink-0 rounded-full bg-[#25D366]"
             />
           ) : null}
         </div>
@@ -237,13 +260,20 @@ export function ConversationList() {
   const tabScopedDemo = useAuth((s) => s.tabScopedDemo);
   const clearAuth = useAuth((s) => s.clear);
 
-  const defaultTab: 'chats' | 'channels' | 'communities' = pathname?.startsWith('/channels')
-    ? 'channels'
-    : pathname?.startsWith('/communities')
-      ? 'communities'
-      : 'chats';
-  const [sidebarTab, setSidebarTab] = useState<'chats' | 'channels' | 'communities'>(defaultTab);
+  const activeSection = useNavStore((s) => s.activeSection);
+  const setActiveSection = useNavStore((s) => s.setActiveSection);
+
+  useEffect(() => {
+    if (pathname?.startsWith('/channels')) {
+      setActiveSection('channels');
+    } else if (pathname?.startsWith('/communities')) {
+      setActiveSection('communities');
+    }
+  }, [pathname, setActiveSection]);
+
+  const [chatChip, setChatChip] = useState<'all' | 'unread' | 'groups'>('all');
   const [filter, setFilter] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [newSecretOpen, setNewSecretOpen] = useState(false);
@@ -259,8 +289,22 @@ export function ConversationList() {
   const activeId = typeof params?.id === 'string' ? params.id : null;
   const meId = user?.id ?? '';
 
+  const totalUnreadChats = useMemo(
+    () => (conversations ?? []).filter((c) => c.unreadCount > 0 || c.markedUnread).length,
+    [conversations],
+  );
+  const totalUnreadCount = useMemo(
+    () => (conversations ?? []).reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+    [conversations],
+  );
+
   const filteredConversations = useMemo(() => {
-    const list = conversations ?? [];
+    let list = conversations ?? [];
+    if (chatChip === 'unread') {
+      list = list.filter((c) => c.unreadCount > 0 || c.markedUnread);
+    } else if (chatChip === 'groups') {
+      list = list.filter((c) => c.type === 'group');
+    }
     const q = filter.trim().toLowerCase();
     if (!q) return list;
     return list.filter((conv) => {
@@ -268,7 +312,7 @@ export function ConversationList() {
       const lastText = conv.lastMessage?.text.toLowerCase() ?? '';
       return title.includes(q) || lastText.includes(q);
     });
-  }, [conversations, filter, meId]);
+  }, [conversations, chatChip, filter, meId]);
 
   const handleSignOut = async () => {
     if (!tabScopedDemo) {
@@ -283,29 +327,63 @@ export function ConversationList() {
     router.replace('/login');
   };
 
+  const showSearchInput =
+    searchOpen ||
+    activeSection === 'chats' ||
+    activeSection === 'channels' ||
+    activeSection === 'communities';
+
+  const showMobileTopTabs =
+    activeSection === 'chats' || activeSection === 'calls' || activeSection === 'updates';
+
+  const handleFabClick = () => {
+    if (activeSection === 'channels') {
+      setNewChannelOpen(true);
+    } else if (activeSection === 'communities') {
+      setNewCommunityOpen(true);
+    } else {
+      setNewChatOpen(true);
+    }
+  };
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-        <Link
-          href="/chat"
-          className="flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        >
-          {user ? (
-            <ChatAvatar name={user.name} seed={user.id} avatarUrl={user.avatarUrl} size="sm" />
-          ) : null}
-          <BrandMark size="sm" />
-        </Link>
+    <div className="relative flex h-full min-h-0 flex-col bg-card">
+      {/* Header: Mobile shows Relay® logo + actions; Desktop shows active section heading + actions */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-3.5 lg:border-b lg:border-border/60">
+        <div className="flex min-w-0 items-center gap-2">
+          <Link
+            href="/chat"
+            onClick={() => setActiveSection('chats')}
+            className="inline-flex min-w-0 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-ring lg:hidden"
+          >
+            <BrandMark size="sm" />
+          </Link>
+          <h1 className="hidden truncate text-xl font-bold tracking-tight text-foreground lg:block">
+            {SECTION_TITLES[activeSection]}
+          </h1>
+        </div>
 
         <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Toggle search"
+            onClick={() => setSearchOpen((v) => !v)}
+            className="size-10 rounded-full text-foreground/80 lg:hidden"
+          >
+            <Search className="size-5" aria-hidden="true" />
+          </Button>
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon"
                 aria-label="New conversation"
-                className="size-11 md:size-9"
+                className="size-10 rounded-full text-foreground/80 md:size-9"
               >
-                <Plus className="size-5" aria-hidden="true" />
+                <Plus className="size-5 lg:hidden" aria-hidden="true" />
+                <SquarePen className="hidden size-4.5 lg:block" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -343,7 +421,7 @@ export function ConversationList() {
                 variant="ghost"
                 size="icon"
                 aria-label="Account and settings"
-                className="size-11 md:size-9"
+                className="size-10 rounded-full text-foreground/80 md:size-9"
               >
                 <MoreVertical className="size-5" aria-hidden="true" />
               </Button>
@@ -353,14 +431,16 @@ export function ConversationList() {
                 <>
                   <DropdownMenuLabel className="font-normal">
                     <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {user.phone || user.email}
+                    </p>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
                 </>
               ) : null}
               <DropdownMenuItem onSelect={() => setProfileOpen(true)}>
                 <UserCog className="size-4" aria-hidden="true" />
-                Profile & settings
+                Profile &amp; settings
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setStarredOpen(true)}>
                 <Star className="size-4" aria-hidden="true" />
@@ -402,62 +482,143 @@ export function ConversationList() {
         </div>
       </header>
 
-      <div className="shrink-0 px-3 py-2.5">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <input
-            id="conversation-search"
-            name="conversationSearch"
-            type="search"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={
-              sidebarTab === 'channels'
-                ? 'Search channels'
-                : sidebarTab === 'communities'
-                  ? 'Search communities'
-                  : 'Search chats'
-            }
-            aria-label="Search conversations"
-            className="h-10 w-full rounded-full border border-border bg-muted/75 pr-3.5 pl-9 text-base text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring/40 sm:h-9 sm:text-sm"
-          />
-        </div>
-
+      {/* Mobile green-underlined top tab strip (Image 1: Chats [n] | Calls | Updates) */}
+      {showMobileTopTabs ? (
         <div
           role="tablist"
-          aria-label="Relay sections"
-          className="mt-2 grid grid-cols-3 gap-1 rounded-full bg-muted/70 p-0.5"
+          aria-label="Mobile sections"
+          className="grid shrink-0 grid-cols-3 border-b border-border/70 px-2 lg:hidden"
         >
-          {(['chats', 'channels', 'communities'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={sidebarTab === t}
-              onClick={() => setSidebarTab(t)}
-              className={cn(
-                'rounded-full px-2 py-1 text-xs font-medium capitalize transition-colors',
-                sidebarTab === t
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {t}
-            </button>
-          ))}
+          {([
+            ['chats', 'Chats'],
+            ['calls', 'Calls'],
+            ['updates', 'Updates'],
+          ] as const).map(([id, label]) => {
+            const active = activeSection === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveSection(id)}
+                className={cn(
+                  'relative flex items-center justify-center gap-1.5 py-2.5 text-sm font-semibold transition-colors',
+                  active ? 'text-[#075E54] dark:text-[#25D366]' : 'text-muted-foreground',
+                )}
+              >
+                <span>{label}</span>
+                {id === 'chats' && totalUnreadCount > 0 ? (
+                  <span className="rounded-full bg-[#25D366] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#05362e] tabular-nums">
+                    {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+                  </span>
+                ) : null}
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-4 bottom-0 left-4 h-0.5 rounded-full bg-[#075E54] dark:bg-[#25D366]"
+                  />
+                ) : null}
+              </button>
+            );
+          })}
         </div>
-      </div>
+      ) : null}
 
-      {sidebarTab === 'chats' ? <StoriesBar /> : null}
+      {/* Search bar + Chats Filter Pills (All | Unread | Groups) */}
+      {showSearchInput ? (
+        <div className="shrink-0 px-3 pt-2.5 pb-1.5">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <input
+              id="conversation-search"
+              name="conversationSearch"
+              type="search"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={
+                activeSection === 'channels'
+                  ? 'Search channels'
+                  : activeSection === 'communities'
+                    ? 'Search communities'
+                    : 'Search chats'
+              }
+              aria-label="Search conversations"
+              className="h-9 w-full rounded-full border border-border bg-muted/75 pr-3.5 pl-9 text-sm text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring/40"
+            />
+          </div>
 
-      <nav aria-label="Conversations" className="relay-scroll min-h-0 flex-1 overflow-y-auto">
-        {sidebarTab === 'channels' ? (
-          <ChannelsSidebar search={filter} onCreate={() => setNewChannelOpen(true)} />
-        ) : sidebarTab === 'communities' ? (
+          {activeSection === 'chats' ? (
+            <div className="mt-2.5 flex items-center gap-1.5" role="group" aria-label="Chat filters">
+              <button
+                type="button"
+                onClick={() => setChatChip('all')}
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                  chatChip === 'all'
+                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                    : 'bg-muted text-muted-foreground hover:text-foreground',
+                )}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatChip('unread')}
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
+                  chatChip === 'unread'
+                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                    : 'bg-muted text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Unread{totalUnreadChats > 0 ? ` ${totalUnreadChats}` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatChip('groups')}
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                  chatChip === 'groups'
+                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                    : 'bg-muted text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Groups
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {activeSection === 'chats' ? <StoriesBar /> : null}
+
+      <nav
+        aria-label="Conversations"
+        className="relay-scroll min-h-0 flex-1 overflow-y-auto pb-20 lg:pb-4"
+      >
+        {activeSection === 'calls' ? (
+          <CallsPanel />
+        ) : activeSection === 'communities' ? (
           <CommunitiesSidebar search={filter} onCreate={() => setNewCommunityOpen(true)} />
+        ) : activeSection === 'channels' ? (
+          <ChannelsSidebar search={filter} onCreate={() => setNewChannelOpen(true)} />
+        ) : activeSection === 'updates' ? (
+          <UpdatesPanel search={filter} onCreateChannel={() => setNewChannelOpen(true)} />
+        ) : activeSection === 'apps' ? (
+          <AppsPanel onOpenStudio={() => setPlatformOpen(true)} />
+        ) : activeSection === 'saved' ? (
+          <SavedMessagesPanel />
+        ) : activeSection === 'settings' ? (
+          <SettingsPanel
+            onOpenProfileDialog={() => setProfileOpen(true)}
+            onSignOut={() => void handleSignOut()}
+          />
+        ) : activeSection === 'profile' ? (
+          <ProfilePanel onEditProfile={() => setProfileOpen(true)} />
         ) : isLoading ? (
           <div className="space-y-1 px-3 py-2" aria-label="Loading conversations">
             {[0, 1, 2, 3].map((idx) => (
@@ -479,8 +640,10 @@ export function ConversationList() {
           </div>
         ) : filteredConversations.length === 0 ? (
           <div className="px-6 py-12 text-center">
-            {filter.trim() ? (
-              <p className="text-sm text-muted-foreground">No chats match &ldquo;{filter}&rdquo;.</p>
+            {filter.trim() || chatChip !== 'all' ? (
+              <p className="text-sm text-muted-foreground">
+                No matching conversations found.
+              </p>
             ) : (
               <div className="space-y-3">
                 <p className="text-sm text-muted-foreground">No conversations yet.</p>
@@ -492,7 +655,7 @@ export function ConversationList() {
             )}
           </div>
         ) : (
-          <ul className="divide-y divide-border/50">
+          <ul className="py-1">
             {filteredConversations.map((conv) => (
               <li key={conv.id}>
                 <ConversationRow
@@ -505,6 +668,69 @@ export function ConversationList() {
           </ul>
         )}
       </nav>
+
+      {/* Floating emerald FAB matching Image 1 */}
+      {(activeSection === 'chats' ||
+        activeSection === 'calls' ||
+        activeSection === 'communities' ||
+        activeSection === 'channels') ? (
+        <button
+          type="button"
+          onClick={handleFabClick}
+          aria-label={activeSection === 'calls' ? 'Start new call or chat' : 'Add contact or start chat'}
+          className="fixed right-5 bottom-20 z-20 flex size-13 items-center justify-center rounded-2xl bg-[#075E54] text-white shadow-lg transition-transform hover:scale-105 hover:bg-[#054c44] active:scale-95 lg:absolute lg:right-4 lg:bottom-4 lg:size-12 lg:rounded-full dark:bg-[#25D366] dark:text-[#04241a]"
+        >
+          {activeSection === 'calls' ? (
+            <Phone className="size-5" aria-hidden="true" />
+          ) : (
+            <SquarePen className="size-5" aria-hidden="true" />
+          )}
+        </button>
+      ) : null}
+
+      {/* Mobile bottom 4-tab bar (Image 1: Chats | Communities | Apps | Profile) */}
+      <div
+        aria-label="Mobile navigation"
+        className="grid shrink-0 grid-cols-4 border-t border-border bg-card px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
+      >
+        {([
+          { id: 'chats', label: 'Chats', icon: MessageCircle },
+          { id: 'communities', label: 'Communities', icon: Users },
+          { id: 'apps', label: 'Apps', icon: LayoutGrid },
+          { id: 'profile', label: 'Profile', icon: User },
+        ] as const).map(({ id, label, icon: Icon }) => {
+          const active =
+            activeSection === id ||
+            (id === 'chats' && (activeSection === 'calls' || activeSection === 'updates')) ||
+            (id === 'communities' && activeSection === 'channels') ||
+            (id === 'profile' && (activeSection === 'settings' || activeSection === 'saved'));
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveSection(id)}
+              className="flex flex-col items-center gap-0.5 py-1"
+            >
+              <span
+                className={cn(
+                  'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
+                  active ? 'bg-accent text-[#075E54] dark:text-[#25D366]' : 'text-muted-foreground',
+                )}
+              >
+                <Icon className="size-5" aria-hidden="true" />
+              </span>
+              <span
+                className={cn(
+                  'text-[10px] font-semibold',
+                  active ? 'text-[#075E54] dark:text-[#25D366]' : 'text-muted-foreground',
+                )}
+              >
+                {label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
       <NewChatDialog open={newChatOpen} onOpenChange={setNewChatOpen} />
       {newSecretOpen ? (
@@ -566,7 +792,7 @@ export function ConversationList() {
         onOpenChange={setNewChannelOpen}
         onCreated={(ch: ChannelDTO) => {
           void queryClient.invalidateQueries({ queryKey: ['channels'] });
-          setSidebarTab('channels');
+          setActiveSection('channels');
           router.push(`/channels/${ch.id}`);
         }}
       />
@@ -576,7 +802,7 @@ export function ConversationList() {
         onCreated={(comm: CommunityDTO) => {
           void queryClient.invalidateQueries({ queryKey: ['communities'] });
           void queryClient.invalidateQueries({ queryKey: ['conversations'] });
-          setSidebarTab('communities');
+          setActiveSection('communities');
           router.push(`/communities/${comm.id}`);
         }}
       />

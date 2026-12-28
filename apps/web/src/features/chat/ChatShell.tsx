@@ -10,6 +10,7 @@ import { IncomingCallModal } from '@/features/calls/IncomingCallModal';
 import { ensureDeviceKeyRegistered } from '@/features/e2ee/e2eeStore';
 import { useAuth } from '@/stores/auth';
 import { ConversationList } from './ConversationList';
+import { DesktopNavRail } from './DesktopNavRail';
 import { useRealtime } from './useRealtime';
 
 interface ChatShellProps {
@@ -56,15 +57,20 @@ export function ChatShell({ children }: ChatShellProps) {
       ) : null}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Column 1: Desktop Navigation Rail (Image 2) */}
+        <DesktopNavRail />
+
+        {/* Column 2: Active Section Panel (Chats / Calls / Communities / Channels / Updates / Apps / Saved / Settings / Profile) */}
         <aside
           className={cn(
-            'min-h-0 w-full shrink-0 flex-col border-r border-border bg-card md:flex md:w-[280px] lg:w-[340px]',
+            'min-h-0 w-full shrink-0 flex-col border-r border-border bg-card md:flex md:w-[300px] lg:w-[340px]',
             hasActiveConversation ? 'hidden' : 'flex',
           )}
         >
           <ConversationList />
         </aside>
 
+        {/* Column 3: Active Conversation Canvas */}
         <main
           className={cn(
             'min-h-0 min-w-0 flex-1 flex-col bg-background md:flex',

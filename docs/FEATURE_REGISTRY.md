@@ -87,10 +87,25 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 
 ---
 
+## Brand Redesign, Phone-First Auth & Contact Discovery
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Relay brand palette (`#075E54`, `#25D366`, `#E8F5EC`, `#FAFFFB`), `#DCF8C6` bubbles, wallpaper & Globe+Plane+Orbit+Sparkle logo | `VERIFIED` | Exact match to uploaded mobile & desktop mockups; dark mode contrast verified on Playwright screenshots |
+| 3-column desktop rail (`Chats`, `Calls`, `Communities`, `Channels`, `Apps`, `Saved`, `Settings`, `Profile`), mobile tabs (`Chats|Calls|Updates`) & bottom nav | `VERIFIED` | `DesktopNavRail.tsx`, `CallsPanel`, `UpdatesPanel`, `AppsPanel`, `SavedMessagesPanel`, `SettingsPanel`, `ProfilePanel` + Playwright E2E |
+| Phone-number-first signup/login (`+91` default country code selector + email toggle) & prefilled `?phone=` invites | `VERIFIED` | `normalizePhone`, placeholder email masking in `User.toPublic()`, `409 PHONE_TAKEN` + unit/integration & Playwright E2E |
+| Phone contact search, system phone contacts import (`navigator.contacts.select` + `.vcf` fallback) & non-user pending invite auto-connect | `VERIFIED` | `POST /api/contacts/by-phone`, `POST /api/contacts/lookup-phones`, `GET /api/contacts/invites` + Playwright E2E (Case 1 + Case 2) |
+| Google Sign-In endpoint (`GET /api/auth/providers`, `POST /api/auth/google`) | `VERIFIED` | Verifies `oauth2.googleapis.com/tokeninfo` (tested w/ mock); honestly returns `503 GOOGLE_AUTH_NOT_CONFIGURED` until `GOOGLE_CLIENT_ID` is set on Render |
+| Call history API & panel (`GET /api/calls/history`) | `VERIFIED` | Hydrates latest 50 call records with direction, duration & 1-click callback + integration test |
+
+---
+
 ## Externally Gated / Out-of-Free-Tier Scope
 
 | Feature | State | Blocker |
 | --- | --- | --- |
+| Live Google OAuth button sign-in | `BLOCKED` | Needs `GOOGLE_CLIENT_ID` env var set on Render (backend & UI wired cleanly) |
+| Automated server-side SMS invite delivery | `BLOCKED` | Needs Twilio/SMS provider credentials (honest `sms:` / Web Share / WhatsApp / copyable link live) |
 | Real RBI/NPCI/UPI/card payment checkout & paid subscriptions | `BLOCKED` | Requires merchant KYC + Razorpay/Stripe production credentials |
 | Managed >4-person SFU group video server (LiveKit / mediasoup) | `BLOCKED` | Requires dedicated paid SFU host/account (mesh ≤4 is live) |
 | Server-side antivirus malware scanning | `BLOCKED` | Requires external ClamAV/cloud scanner service |

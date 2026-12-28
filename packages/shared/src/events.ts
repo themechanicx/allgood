@@ -88,6 +88,8 @@ export interface PublicUser {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
+  websiteLink?: string | null;
   username?: string | null;
   avatarUrl: string | null;
   bio?: string | null;
@@ -97,6 +99,53 @@ export interface PublicUser {
   online?: boolean;
   isBot?: boolean;
   isGuest?: boolean;
+}
+
+export interface AuthProvidersDTO {
+  google: {
+    enabled: boolean;
+    clientId: string | null;
+  };
+}
+
+export interface PhoneInviteDTO {
+  id: string;
+  phone: string;
+  displayName: string | null;
+  inviteUrl: string;
+  status: 'pending' | 'accepted';
+  createdAt: string;
+}
+
+export type AddContactByPhoneResultDTO =
+  | {
+      exists: true;
+      user: PublicUser;
+      alreadyContact: boolean;
+    }
+  | {
+      exists: false;
+      phone: string;
+      invite: PhoneInviteDTO;
+    };
+
+export interface LookupPhonesResultDTO {
+  matched: PublicUser[];
+  unmatchedPhones: string[];
+}
+
+export interface CallHistoryItemDTO {
+  messageId: string;
+  callId: string;
+  conversationId: string;
+  conversationType: ConversationType;
+  conversationName: string | null;
+  peer: PublicUser | null;
+  kind: CallKind;
+  status: 'completed' | 'missed' | 'declined' | 'canceled';
+  direction: 'incoming' | 'outgoing';
+  durationSec: number;
+  createdAt: string;
 }
 
 export type MessageType =

@@ -41,6 +41,8 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
   const [tab, setTab] = useState<SettingsTab>('profile');
   const [name, setName] = useState(user?.name ?? '');
   const [username, setUsername] = useState(user?.username ?? '');
+  const [phone, setPhone] = useState(user?.phone ?? '');
+  const [websiteLink, setWebsiteLink] = useState(user?.websiteLink ?? '');
   const [bio, setBio] = useState(user?.bio ?? '');
   const [showLastSeen, setShowLastSeen] = useState<'everyone' | 'contacts' | 'nobody'>(
     user?.privacy?.showLastSeen ?? 'everyone',
@@ -62,11 +64,13 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
     if (!open) return;
     setName(user?.name ?? '');
     setUsername(user?.username ?? '');
+    setPhone(user?.phone ?? '');
+    setWebsiteLink(user?.websiteLink ?? '');
     setBio(user?.bio ?? '');
     setShowLastSeen(user?.privacy?.showLastSeen ?? 'everyone');
     setSendReadReceipts(user?.privacy?.sendReadReceipts ?? true);
     void getPushState().then(setPushStatus);
-  }, [open, user?.name, user?.username, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
+  }, [open, user?.name, user?.username, user?.phone, user?.websiteLink, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
 
   useEffect(() => {
     if (!open) return;
@@ -116,6 +120,8 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
         body: JSON.stringify({
           name: trimmed,
           username: cleanUsername || null,
+          phone: phone.trim() || null,
+          websiteLink: websiteLink.trim() || null,
           bio: bio.trim() || null,
         }),
       });
@@ -251,6 +257,8 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
   const dirty =
     name.trim() !== user.name ||
     username.trim().toLowerCase().replace(/^@/, '') !== (user.username ?? '') ||
+    phone.trim() !== (user.phone ?? '') ||
+    websiteLink.trim() !== (user.websiteLink ?? '') ||
     (bio.trim() || '') !== (user.bio ?? '');
 
   return (
@@ -366,6 +374,34 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
                   maxLength={160}
                   placeholder="Hey there, I'm on Relay"
                 />
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor="profile-phone" className="text-xs font-medium text-muted-foreground">
+                    Phone number
+                  </label>
+                  <Input
+                    id="profile-phone"
+                    name="phone"
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="profile-link" className="text-xs font-medium text-muted-foreground">
+                    Website / Link
+                  </label>
+                  <Input
+                    id="profile-link"
+                    name="websiteLink"
+                    type="url"
+                    value={websiteLink}
+                    onChange={(e) => setWebsiteLink(e.target.value)}
+                    placeholder="https://..."
+                  />
+                </div>
               </div>
               <div className="flex items-center justify-between gap-2">
                 {!user.isDemo && !user.isGuest ? (

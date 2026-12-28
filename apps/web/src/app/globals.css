@@ -5,72 +5,83 @@
 :root {
   color-scheme: light dark;
 
-  --bg: #f4f6f5;
+  /* Relay Brand Palette: Primary #075E54, Accent #25D366, Surface #E8F5EC, Background #FAFFFB */
+  --bg: #fafffb;
   --surface: #ffffff;
-  --surface-subtle: #edf1f0;
-  --surface-hover: #e5ebe9;
-  --border: #d0d8d5;
-  --border-strong: #7c8c87;
+  --surface-subtle: #f1f8f3;
+  --surface-hover: #e8f5ec;
+  --border: #d5e6da;
+  --border-strong: #6e8f7b;
 
-  --fg: #11181c;
-  --fg-muted: #4b5960;
-  --fg-subtle: #5b6970;
+  --fg: #111b21;
+  --fg-muted: #4a5d54;
+  --fg-subtle: #5d7067;
 
-  --primary: #0f766e;
-  --primary-hover: #0d665f;
+  --primary: #075e54;
+  --primary-hover: #054c44;
   --primary-fg: #ffffff;
-  --accent-dot: #0d9488;
-  --ring: #0f766e;
+  --brand-accent: #25d366;
+  --brand-accent-hover: #1ebc5a;
+  --accent-dot: #25d366;
+  --ring: #075e54;
 
-  --bubble-out: #0f766e;
-  --bubble-out-fg: #ffffff;
+  --bubble-out: #dcf8c6;
+  --bubble-out-fg: #111b21;
   --bubble-in: #ffffff;
-  --bubble-in-fg: #11181c;
-  --bubble-in-border: #d6dedb;
+  --bubble-in-fg: #111b21;
+  --bubble-in-border: #dce8df;
 
-  --tick-read: #a5f3fc;
-  --tick-read-on-surface: #0369a1;
+  --tick-read: #0284c7;
+  --tick-read-on-surface: #0284c7;
   --danger: #b42318;
   --danger-bg: #fef3f2;
   --danger-border: #f5c2be;
 
-  --scrollbar-track: #e8eeec;
-  --scrollbar-thumb: #6c7c77;
+  --wallpaper-bg: #eef5ef;
+  --wallpaper-ink: rgba(7, 94, 84, 0.055);
+
+  --scrollbar-track: #e8f5ec;
+  --scrollbar-thumb: #6f8f7b;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
-    --bg: #0b1114;
-    --surface: #121b20;
-    --surface-subtle: #182329;
-    --surface-hover: #1f2d35;
-    --border: #2a3942;
-    --border-strong: #5b7381;
+    --bg: #0b141a;
+    --surface: #111b21;
+    --surface-subtle: #152229;
+    --surface-hover: #14332a;
+    --border: #22333b;
+    --border-strong: #4e6b75;
 
-    --fg: #eef3f5;
-    --fg-muted: #a9b8bf;
-    --fg-subtle: #90a1aa;
+    --fg: #e9edef;
+    --fg-muted: #9eb0b8;
+    --fg-subtle: #8698a0;
 
-    --primary: #0d9488;
-    --primary-hover: #10a597;
-    --primary-fg: #041514;
-    --accent-dot: #10b981;
-    --ring: #2dd4bf;
+    --primary: #179c67;
+    --primary-hover: #1ab376;
+    --primary-fg: #041913;
+    --brand-accent: #25d366;
+    --brand-accent-hover: #22c15d;
+    --accent-dot: #25d366;
+    --ring: #25d366;
 
-    --bubble-out: #0f5c53;
-    --bubble-out-fg: #f0fdfa;
-    --bubble-in: #1a252b;
-    --bubble-in-fg: #eef3f5;
-    --bubble-in-border: #2c3d46;
+    --bubble-out: #005c4b;
+    --bubble-out-fg: #e9edef;
+    --bubble-in: #202c33;
+    --bubble-in-fg: #e9edef;
+    --bubble-in-border: #2a3942;
 
-    --tick-read: #7dd3fc;
-    --tick-read-on-surface: #38bdf8;
+    --tick-read: #53bdeb;
+    --tick-read-on-surface: #53bdeb;
     --danger: #fda29b;
     --danger-bg: #2b1414;
     --danger-border: #7a271a;
 
-    --scrollbar-track: #121b20;
-    --scrollbar-thumb: #677d88;
+    --wallpaper-bg: #0b141a;
+    --wallpaper-ink: rgba(37, 211, 102, 0.045);
+
+    --scrollbar-track: #111b21;
+    --scrollbar-thumb: #4b616b;
   }
 }
 
@@ -81,37 +92,42 @@ html.light {
 html.dark {
   color-scheme: dark;
 
-  --bg: #0b1114;
-  --surface: #121b20;
-  --surface-subtle: #182329;
-  --surface-hover: #1f2d35;
-  --border: #2a3942;
-  --border-strong: #5b7381;
+  --bg: #0b141a;
+  --surface: #111b21;
+  --surface-subtle: #152229;
+  --surface-hover: #14332a;
+  --border: #22333b;
+  --border-strong: #4e6b75;
 
-  --fg: #eef3f5;
-  --fg-muted: #a9b8bf;
-  --fg-subtle: #90a1aa;
+  --fg: #e9edef;
+  --fg-muted: #9eb0b8;
+  --fg-subtle: #8698a0;
 
-  --primary: #0d9488;
-  --primary-hover: #10a597;
-  --primary-fg: #041514;
-  --accent-dot: #10b981;
-  --ring: #2dd4bf;
+  --primary: #179c67;
+  --primary-hover: #1ab376;
+  --primary-fg: #041913;
+  --brand-accent: #25d366;
+  --brand-accent-hover: #22c15d;
+  --accent-dot: #25d366;
+  --ring: #25d366;
 
-  --bubble-out: #0f5c53;
-  --bubble-out-fg: #f0fdfa;
-  --bubble-in: #1a252b;
-  --bubble-in-fg: #eef3f5;
-  --bubble-in-border: #2c3d46;
+  --bubble-out: #005c4b;
+  --bubble-out-fg: #e9edef;
+  --bubble-in: #202c33;
+  --bubble-in-fg: #e9edef;
+  --bubble-in-border: #2a3942;
 
-  --tick-read: #7dd3fc;
-  --tick-read-on-surface: #38bdf8;
+  --tick-read: #53bdeb;
+  --tick-read-on-surface: #53bdeb;
   --danger: #fda29b;
   --danger-bg: #2b1414;
   --danger-border: #7a271a;
 
-  --scrollbar-track: #121b20;
-  --scrollbar-thumb: #677d88;
+  --wallpaper-bg: #0b141a;
+  --wallpaper-ink: rgba(37, 211, 102, 0.045);
+
+  --scrollbar-track: #111b21;
+  --scrollbar-thumb: #4b616b;
 }
 
 @theme inline {
@@ -128,6 +144,8 @@ html.dark {
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-fg);
+  --color-brand-accent: var(--brand-accent);
+  --color-brand-accent-hover: var(--brand-accent-hover);
   --color-accent-dot: var(--accent-dot);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
@@ -159,6 +177,25 @@ body {
   color: var(--fg);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle offline geometric chat wallpaper echoing Relay brand identity. */
+.relay-chat-wallpaper {
+  background-color: var(--wallpaper-bg);
+  background-image:
+    radial-gradient(circle at 22px 22px, var(--wallpaper-ink) 2px, transparent 2.4px),
+    radial-gradient(circle at 70px 66px, var(--wallpaper-ink) 1.6px, transparent 2px),
+    linear-gradient(135deg, transparent 47%, var(--wallpaper-ink) 47.6%, var(--wallpaper-ink) 48.2%, transparent 48.8%),
+    linear-gradient(45deg, transparent 48%, var(--wallpaper-ink) 48.5%, var(--wallpaper-ink) 49%, transparent 49.5%);
+  background-size: 92px 92px, 92px 92px, 64px 64px, 84px 84px;
+}
+
+/* Deep emerald atmospheric hero surface matching the Relay splash screen. */
+.relay-splash-bg {
+  background:
+    radial-gradient(60% 55% at 50% 10%, rgba(37, 211, 102, 0.24) 0%, rgba(7, 94, 84, 0.14) 45%, transparent 75%),
+    radial-gradient(90% 45% at 50% 100%, rgba(37, 211, 102, 0.22) 0%, rgba(7, 94, 84, 0.55) 42%, transparent 78%),
+    linear-gradient(180deg, #042b26 0%, #063d36 48%, #075e54 100%);
 }
 
 /* Accessible thin scrollbar without animating scrollbar-color (WebKit bug). */

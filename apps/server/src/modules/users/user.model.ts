@@ -12,6 +12,9 @@ export interface IPushSubscription {
 
 export interface IUser {
   email: string;
+  phone?: string;
+  googleId?: string;
+  websiteLink?: string;
   passwordHash: string;
   name: string;
   username?: string;
@@ -60,6 +63,23 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
       unique: true,
       lowercase: true,
       trim: true,
+    },
+    phone: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+    },
+    googleId: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+    },
+    websiteLink: {
+      type: String,
+      trim: true,
+      maxlength: 240,
     },
     passwordHash: {
       type: String,
@@ -160,10 +180,13 @@ userSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 24 * 60 * 60 });
 userSchema.method(
   'toPublic',
   function toPublic(this: UserDocument, avatarUrl: string | null = null): PublicUser {
+    const publicEmail = this.email.endsWith('@phone.relay.local') ? '' : this.email;
     return {
       id: this._id.toString(),
       name: this.name,
-      email: this.email,
+      email: publicEmail,
+      ...(this.phone ? { phone: this.phone } : {}),
+      ...(this.websiteLink ? { websiteLink: this.websiteLink } : {}),
       ...(this.username ? { username: this.username } : {}),
       avatarUrl,
       bio: this.bio ?? null,

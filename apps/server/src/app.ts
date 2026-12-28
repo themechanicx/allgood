@@ -66,6 +66,7 @@ export interface AppDeps {
   conversationService?: ConversationService;
   messageService?: MessageService;
   webOrigin?: string;
+  googleClientId?: string;
   logger?: Logger;
   jwtAccessSecret: string;
   jwtRefreshSecret: string;
@@ -111,15 +112,7 @@ export function createApp(deps: AppDeps): express.Express {
     refreshSecret: deps.jwtRefreshSecret,
     isProd,
   });
-  const authService = createAuthService(tokens, storage);
-  const requireAuth = createRequireAuth(tokens.verifyAccess);
   const messageService = deps.messageService ?? createMessageService({ storage, emitter });
-  const demoService = createDemoService({
-    redis: deps.redis,
-    tokens,
-    messageService,
-    webOrigin,
-  });
   const conversationService =
     deps.conversationService ??
     createConversationService({
@@ -128,6 +121,17 @@ export function createApp(deps: AppDeps): express.Express {
       presence,
       storage,
     });
+  const authService = createAuthService(tokens, storage, {
+    googleClientId: deps.googleClientId,
+    conversationService,
+  });
+  const requireAuth = createRequireAuth(tokens.verifyAccess);
+  const demoService = createDemoService({
+    redis: deps.redis,
+    tokens,
+    messageService,
+    webOrigin,
+  });
   const callService =
     deps.callService ??
     createCallService({
@@ -240,6 +244,7 @@ export function createApp(deps: AppDeps): express.Express {
       iceService,
       callService,
       conversationService,
+      storage,
     }),
   );
 
@@ -272,6 +277,7 @@ export function createApp(deps: AppDeps): express.Express {
       requireAuth,
       presence,
       storage,
+      webOrigin,
     }),
   );
 

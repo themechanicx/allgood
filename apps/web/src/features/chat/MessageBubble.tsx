@@ -13,7 +13,6 @@ import {
   Download,
   ExternalLink,
   Eye,
-  FileText,
   Flag,
   Flame,
   Forward,
@@ -55,6 +54,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function getFileExtBadge(name: string): string {
+  const idx = name.lastIndexOf('.');
+  if (idx <= 0 || idx === name.length - 1) return 'FILE';
+  return name.slice(idx + 1).toUpperCase().slice(0, 4);
+}
+
 interface StatusTicksProps {
   status: MessageDeliveryStatus;
   variant?: 'bubble' | 'list';
@@ -62,7 +67,7 @@ interface StatusTicksProps {
 
 export function StatusTicks({ status, variant = 'bubble' }: StatusTicksProps) {
   const isBubble = variant === 'bubble';
-  const mutedClass = isBubble ? 'text-bubble-out-foreground/90' : 'text-muted-foreground';
+  const mutedClass = isBubble ? 'text-bubble-out-foreground/70' : 'text-muted-foreground';
   const readClass = isBubble ? 'text-tick-read' : 'text-tick-read-on-surface';
 
   switch (status) {
@@ -295,7 +300,7 @@ export function MessageBubble({
           )}
         >
           {isGroup && !isOwn && showSenderName && senderName ? (
-            <p className="mb-0.5 text-xs font-semibold text-primary">{senderName}</p>
+            <p className="mb-0.5 text-xs font-semibold text-[#075E54] dark:text-[#25D366]">{senderName}</p>
           ) : null}
 
           {message.forwarded && !isDeleted ? (
@@ -314,7 +319,9 @@ export function MessageBubble({
             <div
               className={cn(
                 'mb-1 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[0.65rem] font-medium',
-                isOwn ? 'bg-white/15 text-amber-200' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                isOwn
+                  ? 'bg-black/10 text-amber-800 dark:bg-white/15 dark:text-amber-200'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
               )}
             >
               <Flame className="size-3" aria-hidden="true" />
@@ -329,7 +336,7 @@ export function MessageBubble({
               className={cn(
                 'mb-1.5 block w-full rounded-lg border-l-2 px-2.5 py-1 text-left text-xs transition-opacity hover:opacity-90',
                 isOwn
-                  ? 'border-white/70 bg-black/15 text-bubble-out-foreground/90'
+                  ? 'border-[#075E54]/60 bg-black/8 text-bubble-out-foreground/85 dark:border-white/70 dark:bg-black/20'
                   : 'border-primary bg-muted/70 text-muted-foreground',
               )}
             >
@@ -506,14 +513,18 @@ export function MessageBubble({
               {message.type === 'file' && message.attachment ? (
                 <div
                   className={cn(
-                    'mb-1 flex min-w-[210px] items-center gap-2.5 rounded-xl px-2.5 py-2',
-                    isOwn ? 'bg-black/15' : 'bg-muted/70',
+                    'mb-1 flex min-w-[220px] items-center gap-2.5 rounded-xl px-2.5 py-2',
+                    isOwn ? 'bg-black/8 dark:bg-black/20' : 'bg-muted/70',
                   )}
                 >
-                  <FileText className="size-5 shrink-0 opacity-85" aria-hidden="true" />
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#25D366] text-[10px] font-bold tracking-tight text-white shadow-2xs">
+                    {getFileExtBadge(message.attachment.name)}
+                  </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium">{message.attachment.name}</p>
-                    <p className="text-[0.6875rem] opacity-75">{formatBytes(message.attachment.size)}</p>
+                    <p className="truncate text-xs font-semibold">{message.attachment.name}</p>
+                    <p className="text-[0.6875rem] opacity-75">
+                      {formatBytes(message.attachment.size)} · {getFileExtBadge(message.attachment.name)}
+                    </p>
                   </div>
                   {message.attachment.mime === 'application/pdf' ? (
                     <button
@@ -587,7 +598,7 @@ export function MessageBubble({
           <div
             className={cn(
               'mt-0.5 flex items-center justify-end gap-1 text-[0.6875rem] leading-none tabular-nums select-none',
-              isOwn ? 'text-bubble-out-foreground/90' : 'text-muted-foreground',
+              isOwn ? 'text-bubble-out-foreground/70' : 'text-muted-foreground',
             )}
           >
             {message.silent ? (
@@ -767,7 +778,7 @@ export function MessageBubble({
                 aria-pressed={active}
                 onClick={() => onReact?.(message.id, r.emoji)}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.7rem] leading-none transition-colors',
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.7rem] leading-none shadow-2xs transition-colors',
                   active
                     ? 'border-primary/60 bg-primary/15 text-foreground'
                     : 'border-border bg-card text-muted-foreground hover:bg-accent',
