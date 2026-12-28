@@ -31,12 +31,29 @@ A full-stack WhatsApp/Discord-inspired messaging platform built with TypeScript 
 
 ---
 
+## Screenshots
+
+| Landing (Light) | Desktop Chat (Light) |
+| :---: | :---: |
+| ![Relay landing page](docs/screenshots/landing-light.png) | ![Desktop chat light mode](docs/screenshots/chat-light.png) |
+
+| Desktop Chat (Dark) | Mobile Chat |
+| :---: | :---: |
+| ![Desktop chat dark mode](docs/screenshots/chat-dark.png) | ![Mobile responsive chat](docs/screenshots/chat-mobile.png) |
+
+| Outgoing Call Ringing | Connected Video Call & Live P2P Whiteboard |
+| :---: | :---: |
+| ![Outgoing call ringing screen](docs/screenshots/call-ringing.png) | ![Video call with live P2P whiteboard](docs/screenshots/call-whiteboard.png) |
+
+---
+
 ## Architecture
 
 ```mermaid
 flowchart LR
   subgraph Client["Browser (Desktop & Mobile)"]
     WebUI["Next.js 15 App<br/>(Vercel)"]
+    SW["Service Worker<br/>(Web Push)"]
   end
 
   subgraph Backend["API & Realtime Server (Render)"]
@@ -49,9 +66,10 @@ flowchart LR
     Redis[("Upstash Redis<br/>(Presence, Adapter, Rate Limits, Demo Tokens)")]
   end
 
-  subgraph Future["Planned (Phases 2–3)"]
-    R2[("Cloudflare R2<br/>(Presigned Uploads)")]
-    TURN["WebRTC P2P /<br/>Metered.ca TURN"]
+  subgraph Integrations["Media, Calls & Push"]
+    Storage[("Cloudflare R2 /<br/>Signed Mongo Fallback")]
+    TURN["WebRTC P2P /<br/>STUN & Metered TURN"]
+    Push["Web Push<br/>(VAPID Service Worker)"]
   end
 
   WebUI -- "HTTPS /api/*<br/>(Next.js rewrite — first-party cookies)" --> API
@@ -60,8 +78,11 @@ flowchart LR
   API --> Redis
   WS --> Mongo
   WS --> Redis
-  WebUI -. "Phase 2: PUT/GET presigned URL" .-> R2
-  WebUI -. "Phase 3: P2P media / relay" .-> TURN
+  WebUI -- "PUT/GET presigned URL" --> Storage
+  API -- "Sign / serve fallback" --> Storage
+  WebUI -- "P2P media / relay" --> TURN
+  API -- "VAPID alerts" --> Push
+  Push --> SW
 ```
 
 ---
@@ -71,10 +92,12 @@ flowchart LR
 | Phase | Scope | Status |
 |-------|-------|--------|
 | **Phase 1** | Foundation, auth, 1:1 & group text chat, presence, typing, receipts, Try Demo, E2E tests | **Complete & Live** |
-| **Phase 2** | Image/file/voice sharing, avatars (R2 + signed fallback), reactions, replies, edits, polls, search, pin, star, scheduled messages | **Complete** |
-| **Phase 3** | 1:1 audio & video calls (WebRTC signaling + TURN) + live P2P Whiteboard / Code Pad | **Complete** |
-| **Phase 4** | Group mesh video calls (capped at 4) + screen sharing + call history logs | **Complete** |
-| **Phase 5** | Relay Rooms (zero-signup), Whisper & Silent Send, Web Push (VAPID), polish & E2E | **Complete** |
+| **Phase 2** | Image/file/voice sharing, avatars (R2 + signed fallback), reactions, replies, edits, polls, search, pin, star, scheduled messages | **Complete & Live** |
+| **Phase 3** | 1:1 audio & video calls (WebRTC signaling + TURN) + live P2P Whiteboard / Code Pad | **Complete & Live** |
+| **Phase 4** | Group mesh video calls (capped at 4) + screen sharing + call history logs | **Complete & Live** |
+| **Phase 5** | Relay Rooms (zero-signup), Whisper & Silent Send, Web Push (VAPID), polish, README screenshots & E2E | **Complete & Live** |
+
+> **Optional zero-code cloud upgrades (Render env vars only):** set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` to activate background Web Push alerts, `METERED_APP_NAME` / `METERED_API_KEY` for strict-NAT TURN relay across mobile networks, and `R2_*` credentials to lift the upload limit from the 10 MB signed fallback to 25 MB direct-to-R2 (10 GB free). See [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ---
 
@@ -94,6 +117,12 @@ flowchart LR
   Demo friend join tokens are consumed via an atomic Redis Lua script (`GET` + `DEL`) so concurrent requests can never redeem the same link twice (returning HTTP 410 `"already used or expired"` on reuse). Demo records carry `expiresAt`: an hourly `runCleanup(now)` job is the primary 24-hour cleanup (deleting conversations, messages, refresh tokens, and users), while a MongoDB TTL index (`expireAfterSeconds: 86400`, a +24h buffer) acts as a backup safety net.
 - **Multi-tab presence counting:**
   Redis tracks per-user socket connection counts in a single `presence:counts` hash (`HINCRBY`, `HDEL` at zero via Lua, and `HMGET` — no separate online user set). Closing one tab decrements the count without falsely marking the user offline; `lastSeen` is written to MongoDB only when the final socket disconnects.
+- **WebRTC mesh (≤4), `RTCDataChannel` collaboration & mobile AEC isolation:**
+  Deterministic offerer selection prevents SDP glare across 2–4 peers, `acceptCall` primes `activeCall` before ack so early offers/ICE are never dropped, and Whiteboard/Code Pad frames travel peer-to-peer over `RTCDataChannel` (with Socket.IO fallback). Video tiles strip audio tracks (`muted`, `volume = 0`) and ringtones use WAV `<audio>` elements instead of `AudioContext`, keeping Android Chrome in hardware acoustic echo cancellation mode (`MODE_IN_COMMUNICATION`).
+- **Direct-to-R2 presigned uploads with HMAC-signed fallback:**
+  MIME type and size are validated server-side before issuing owner-scoped upload keys. With Cloudflare R2 configured, clients upload up to 25 MB directly to the bucket; when unset, the server falls back seamlessly to HMAC-signed MongoDB `UploadBlob` storage (up to 10 MB) with orphan cleanup so the full app works out of the box.
+- **Zero-signup Relay Rooms & server-side Whisper burn redaction:**
+  Relay Rooms issue scoped, expiring guest sessions (with optional passcode lockout) so users can chat, drop files, and join calls with zero account creation. Whisper messages withhold plaintext until reveal (`message:reveal`), start the burn timer server-side, and are purged automatically by a 5-second burn sweep alongside room expiry cleanup.
 
 ---
 
