@@ -712,6 +712,49 @@ export function MessageBubble({
         ) : null}
       </div>
 
+      {!isDeleted && message.inlineButtons && message.inlineButtons.length > 0 ? (
+        <div className="mt-1 space-y-1">
+          {message.inlineButtons.map((row, rIdx) => (
+            <div key={rIdx} className="flex flex-wrap gap-1">
+              {row.map((btn, bIdx) =>
+                btn.url ? (
+                  <a
+                    key={bIdx}
+                    href={btn.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
+                  >
+                    {btn.text}
+                  </a>
+                ) : (
+                  <button
+                    key={bIdx}
+                    type="button"
+                    onClick={() => {
+                      if (!btn.callbackData) return;
+                      void apiFetch('/api/bots/callback', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          conversationId: message.conversationId,
+                          messageId: message.id,
+                          callbackData: btn.callbackData,
+                        }),
+                      })
+                        .then(() => toast.success(`Sent "${btn.text}"`))
+                        .catch(() => toast.error('Action failed'));
+                    }}
+                    className="rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
+                  >
+                    {btn.text}
+                  </button>
+                ),
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {!isDeleted && message.reactions && message.reactions.length > 0 ? (
         <div className={cn('mt-0.5 flex flex-wrap gap-1 px-1', isOwn ? 'justify-end' : 'justify-start')}>
           {message.reactions.map((r) => {

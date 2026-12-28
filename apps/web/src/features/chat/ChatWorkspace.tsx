@@ -13,6 +13,7 @@ import { useCallStore } from '@/features/calls/useCallStore';
 import { callManager } from '@/features/calls/webrtc';
 import { encryptForPeer, ensureDeviceKeyRegistered } from '@/features/e2ee/e2eeStore';
 import { SafetyNumberDialog } from '@/features/e2ee/SafetyNumberDialog';
+import { BusinessStorefrontDrawer } from '@/features/platform/BusinessStorefrontDrawer';
 import { RoomBanner } from '@/features/rooms/RoomBanner';
 import { apiFetch } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
@@ -59,6 +60,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
   const [searchResults, setSearchResults] = useState<MessageDTO[]>([]);
   const [jumpToId, setJumpToId] = useState<string | null>(null);
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [storeOpen, setStoreOpen] = useState(false);
   const activeCall = useCallStore((s) => s.activeCallsByConv[conversationId] ?? null);
 
   const { data: conversations, isLoading: isLoadingConversations } = useConversations();
@@ -273,6 +275,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
           });
         }}
         onVerifySafety={() => setSafetyOpen(true)}
+        onOpenStore={() => setStoreOpen(true)}
         onOpenGroupInfo={() => setGroupInfoOpen(true)}
       />
 
@@ -460,6 +463,17 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
             meId={meId}
             peerId={other.user.id}
             peerName={other.user.name}
+          />
+        ) : null;
+      })() : null}
+
+      {conversation.type === 'direct' ? (() => {
+        const other = getOtherMember(conversation, meId);
+        return other && !other.user.isBot ? (
+          <BusinessStorefrontDrawer
+            open={storeOpen}
+            onOpenChange={setStoreOpen}
+            businessUserId={other.user.id}
           />
         ) : null;
       })() : null}

@@ -3,6 +3,7 @@ import type {
   ContactCardDTO,
   EncryptedPayloadDTO,
   EventDTO,
+  InlineButtonDTO,
   LocationDTO,
   MessageDTO,
   MessageRevisionDTO,
@@ -97,6 +98,8 @@ export interface IMessage {
   sequence?: number;
   revisions?: MessageRevisionDTO[];
   encryptedPayload?: EncryptedPayloadDTO | null;
+  inlineButtons?: InlineButtonDTO[][] | null;
+  botId?: Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -294,6 +297,14 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
       type: Schema.Types.Mixed,
       default: null,
     },
+    inlineButtons: {
+      type: Schema.Types.Mixed,
+      default: null,
+    },
+    botId: {
+      type: Schema.Types.ObjectId,
+      default: null,
+    },
     contactCard: {
       type: new Schema<ContactCardDTO>(
         {
@@ -440,6 +451,8 @@ messageSchema.method(
           }
         : {}),
       ...(this.encryptedPayload ? { encryptedPayload: this.encryptedPayload } : {}),
+      ...(this.inlineButtons ? { inlineButtons: this.inlineButtons } : {}),
+      ...(this.botId ? { botId: this.botId.toString() } : {}),
       contactCard:
         !isDeleted && this.contactCard
           ? {

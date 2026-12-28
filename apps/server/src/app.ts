@@ -8,10 +8,17 @@ import { pinoHttp } from 'pino-http';
 import { errorHandler } from './lib/errors.js';
 import { createLogger, httpLogSerializers } from './lib/logger.js';
 import { createStorageService, type StorageService } from './lib/storage.js';
+import { createAiRouter } from './modules/ai/ai.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createRequireAuth } from './modules/auth/requireAuth.js';
 import { createTokenService } from './modules/auth/tokens.js';
+import {
+  createBotManagementRouter,
+  createExternalBotApiRouter,
+} from './modules/bots/bot.routes.js';
+import { createBotService } from './modules/bots/bot.service.js';
+import { createBusinessRouter } from './modules/business/business.routes.js';
 import { createCallRouter } from './modules/calls/call.routes.js';
 import { createCallService, type CallService } from './modules/calls/call.service.js';
 import { createIceService, type IceService } from './modules/calls/ice.service.js';
@@ -26,7 +33,9 @@ import {
 } from './modules/conversations/conversation.service.js';
 import { createDemoRouter } from './modules/demo/demo.routes.js';
 import { createDemoService } from './modules/demo/demo.service.js';
+import { openApiSpec } from './modules/docs/openapi.js';
 import { createKeyRouter } from './modules/keys/key.routes.js';
+import { createMiniAppRouter } from './modules/miniapps/miniApp.routes.js';
 import { createMessageRouter } from './modules/messages/message.routes.js';
 import { createMessageService, type MessageService } from './modules/messages/message.service.js';
 import { createPushRouter } from './modules/push/push.routes.js';
@@ -146,6 +155,11 @@ export function createApp(deps: AppDeps): express.Express {
     emitter,
     storage,
   });
+  const botService = createBotService({
+    conversationService,
+    messageService,
+    emitter,
+  });
 
   app.locals.messageService = messageService;
   app.locals.conversationService = conversationService;
@@ -187,6 +201,10 @@ export function createApp(deps: AppDeps): express.Express {
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ ok: true });
+  });
+
+  app.get('/api/docs', (_req, res) => {
+    res.status(200).json(openApiSpec);
   });
 
   app.use(
@@ -280,6 +298,42 @@ export function createApp(deps: AppDeps): express.Express {
       communityService,
     }),
   );
+
+  app.use(
+    '/api/bots',
+    createBotManagementRouter({
+      requireAuth,
+      botService,
+    }),
+  );
+
+  app.use(
+    '/api/bot/v1',
+    createExternalBotApiRouter({
+      redis: deps.redis,
+      botService,
+    }),
+  );
+
+  app.use(
+    '/api/miniapps',
+    createMiniAppRouter({
+      requireAuth,
+      signingSecret: deps.jwtRefreshSecret,
+    }),
+  );
+
+  app.use(
+    '/api/business',
+    createBusinessRouter({
+      requireAuth,
+      conversationService,
+      messageService,
+      emitter,
+    }),
+  );
+
+  app.use('/api/ai', createAiRouter({ requireAuth }));
 
   app.use(
     '/api/users',

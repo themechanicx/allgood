@@ -206,6 +206,112 @@ export interface AuditLogDTO {
   createdAt: string;
 }
 
+export interface InlineButtonDTO {
+  text: string;
+  callbackData?: string;
+  url?: string;
+}
+
+export interface BotCommandDTO {
+  command: string;
+  description: string;
+}
+
+export interface BotDTO {
+  id: string;
+  botUserId: string;
+  ownerId: string;
+  name: string;
+  username: string;
+  description: string;
+  webhookUrl: string | null;
+  commands: BotCommandDTO[];
+  permissions: string[];
+  isPublic: boolean;
+  isSuspended: boolean;
+  messagesSent: number;
+  createdAt: string;
+}
+
+export interface MiniAppDTO {
+  id: string;
+  slug: string;
+  ownerId: string | null;
+  name: string;
+  description: string;
+  url: string;
+  permissions: string[];
+  isBuiltIn: boolean;
+  launchesCount: number;
+  createdAt: string;
+}
+
+export interface MiniAppLaunchDTO {
+  app: MiniAppDTO;
+  launchUrl: string;
+  payload: {
+    appId: string;
+    userId: string;
+    name?: string;
+    theme: string;
+    exp: number;
+    sig: string;
+  };
+}
+
+export interface CatalogItemDTO {
+  id: string;
+  title: string;
+  description: string;
+  price: number;
+  currency: string;
+  inStock: boolean;
+}
+
+export interface QuickReplyDTO {
+  shortcut: string;
+  text: string;
+}
+
+export interface CustomerLabelDTO {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface AppointmentDTO {
+  id: string;
+  customerId: string;
+  customerName: string;
+  startsAt: string;
+  note: string;
+  status: 'requested' | 'confirmed' | 'cancelled';
+  createdAt: string;
+}
+
+export interface BusinessProfileDTO {
+  userId: string;
+  enabled: boolean;
+  businessName: string;
+  category: string;
+  description: string;
+  website: string;
+  hours: string;
+  greetingMessage: string;
+  awayMessage: string;
+  awayMode: boolean;
+  quickReplies: QuickReplyDTO[];
+  labels: CustomerLabelDTO[];
+  conversationLabels: Record<string, string[]>;
+  catalog: CatalogItemDTO[];
+  appointments: AppointmentDTO[];
+}
+
+export interface AiStatusDTO {
+  enabled: boolean;
+  provider: 'gemini';
+}
+
 export interface MessageDTO {
   id: string;
   conversationId: string;
@@ -233,6 +339,8 @@ export interface MessageDTO {
   sequence?: number;
   revisions?: MessageRevisionDTO[];
   encryptedPayload?: EncryptedPayloadDTO | null;
+  inlineButtons?: InlineButtonDTO[][] | null;
+  botId?: string | null;
 }
 
 export interface ScheduledMessageDTO {

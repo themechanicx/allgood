@@ -13,6 +13,7 @@ import {
   Search,
   ShieldBan,
   ShieldCheck,
+  ShoppingBag,
   Video,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -37,6 +38,7 @@ interface ChatHeaderProps {
   onToggleBlock?: () => void;
   onReport?: () => void;
   onVerifySafety?: () => void;
+  onOpenStore?: () => void;
   onOpenGroupInfo: () => void;
 }
 
@@ -51,6 +53,7 @@ export function ChatHeader({
   onToggleBlock,
   onReport,
   onVerifySafety,
+  onOpenStore,
   onOpenGroupInfo,
 }: ChatHeaderProps) {
   const isGroup = conversation.type === 'group';
@@ -208,6 +211,12 @@ export function ChatHeader({
                 <DropdownMenuItem onSelect={onMarkUnread}>
                   <Mail className="size-4" aria-hidden="true" />
                   Mark as unread
+                </DropdownMenuItem>
+              ) : null}
+              {!isGroup && !other?.user.isBot && onOpenStore ? (
+                <DropdownMenuItem onSelect={onOpenStore}>
+                  <ShoppingBag className="size-4" aria-hidden="true" />
+                  Storefront catalog
                 </DropdownMenuItem>
               ) : null}
               {!isGroup && !other?.user.isBot && onToggleBlock ? (

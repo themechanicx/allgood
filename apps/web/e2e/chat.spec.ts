@@ -345,4 +345,38 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await secretInput.press('Enter');
     await expect(pageA.locator('main').getByText('End-to-end secret ping!')).toBeVisible({ timeout: 10_000 });
   });
+
+  test('Milestone 4: create bot, launch sandboxed Mini App, and add Business catalog item', async () => {
+    await pageA.getByRole('button', { name: 'Account and settings' }).click();
+    await pageA.getByRole('menuitem', { name: /Apps, Bots & Business/i }).click();
+    const hub = pageA.getByRole('dialog', { name: /Apps, Bots & Business/i });
+    await expect(hub).toBeVisible();
+
+    // 1. Create Bot
+    await hub.getByPlaceholder('Display name').fill('Relay Ops Bot');
+    await hub.getByPlaceholder('bot_handle').fill(`ops_${Date.now().toString().slice(-6)}`);
+    await hub.getByRole('button', { name: /Create bot/i }).click();
+    await expect(hub.getByText(/shown once/i)).toBeVisible({ timeout: 10_000 });
+
+    // 2. Launch sandboxed Mini App & verify strict sandbox attribute
+    await hub.getByRole('tab', { name: /Mini Apps/i }).click();
+    await expect(hub.getByText('Bill Split')).toBeVisible({ timeout: 10_000 });
+    await hub.locator('li').filter({ hasText: 'Bill Split' }).getByRole('button', { name: /Launch/i }).click();
+    const iframe = pageA.locator('iframe[title="Bill Split"]');
+    await expect(iframe).toBeVisible();
+    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-forms');
+    await pageA.getByRole('dialog', { name: 'Bill Split' }).getByRole('button', { name: 'Close' }).click();
+
+    // 3. Business catalog item
+    if (!(await hub.isVisible())) {
+      await pageA.getByRole('button', { name: 'Account and settings' }).click();
+      await pageA.getByRole('menuitem', { name: /Apps, Bots & Business/i }).click();
+      await expect(hub).toBeVisible();
+    }
+    await hub.getByRole('tab', { name: /Business/i }).click();
+    await hub.getByPlaceholder('Item name').fill('Relay Pro Mug');
+    await hub.getByPlaceholder('₹').fill('399');
+    await hub.getByRole('button', { name: /^Add$/ }).click();
+    await expect(hub.getByText('Relay Pro Mug')).toBeVisible({ timeout: 10_000 });
+  });
 });

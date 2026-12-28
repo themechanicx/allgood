@@ -5,6 +5,7 @@ import type {
   ContactCardDTO,
   EncryptedPayloadDTO,
   EventInput,
+  InlineButtonDTO,
   LocationDTO,
   LocationInput,
   MessageDTO,
@@ -96,6 +97,8 @@ export interface CreateMessageInput {
   contactCard?: ContactCardDTO;
   sticker?: StickerDTO;
   encryptedPayload?: EncryptedPayloadDTO;
+  inlineButtons?: InlineButtonDTO[][];
+  botId?: string;
   forwarded?: boolean;
   skipOwnerCheck?: boolean;
   replyToId?: string;
@@ -362,6 +365,8 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         contactCard: input.contactCard ?? null,
         sticker: input.sticker ?? null,
         encryptedPayload: input.encryptedPayload ?? null,
+        inlineButtons: input.inlineButtons ?? null,
+        botId: input.botId ? parseObjectId(input.botId, 'bot ID') : null,
         ...(nextSequence !== undefined ? { sequence: nextSequence } : {}),
       });
     } catch (err) {

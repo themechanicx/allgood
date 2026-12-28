@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   deleteMessageSchema,
   editMessageSchema,
@@ -16,6 +17,9 @@ import type { Types } from 'mongoose';
 import type { Logger } from 'pino';
 import { HttpError } from '../../lib/errors.js';
 import { consumeRateLimit } from '../../lib/rateLimit.js';
+import { Bot } from '../../modules/bots/bot.model.js';
+import { BotUpdate } from '../../modules/bots/botUpdate.model.js';
+import { BusinessProfile } from '../../modules/business/business.model.js';
 import { Conversation } from '../../modules/conversations/conversation.model.js';
 import { Message } from '../../modules/messages/message.model.js';
 import { parseObjectId, type MessageService } from '../../modules/messages/message.service.js';
@@ -154,6 +158,61 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
           } else {
             emitter.toConversation(convId, 'message:new', message);
           }
+          // Non-blocking bot update & business greeting/away auto-reply hooks
+          void (async () => {
+            const convFull = await Conversation.findById(convId, {
+              type: 1,
+              members: 1,
+              isSecretChat: 1,
+            }).lean();
+            if (!convFull || convFull.isSecretChat) return;
+            const otherIds = convFull.members
+              .map((m) => m.userId.toString())
+              .filter((id) => id !== userId);
+            if (otherIds.length === 0) return;
+
+            const bots = await Bot.find({
+              botUserId: { $in: otherIds },
+              isSuspended: false,
+            }).lean();
+            for (const bot of bots) {
+              if (convFull.type === 'group' && !message.text.startsWith('/')) continue;
+              const last = await BotUpdate.findOne({ botId: bot._id }).sort({ updateSeq: -1 }).lean();
+              await BotUpdate.create({
+                botId: bot._id,
+                updateSeq: (last?.updateSeq ?? 0) + 1,
+                kind: 'message',
+                payload: {
+                  conversationId: convId,
+                  messageId: message.id,
+                  fromUserId: userId,
+                  text: message.text,
+                },
+              });
+            }
+
+            if (convFull.type === 'direct' && otherIds.length === 1) {
+              const peerId = otherIds[0]!;
+              const biz = await BusinessProfile.findOne({ userId: peerId, enabled: true }).lean();
+              const autoText = biz?.awayMode
+                ? biz.awayMessage
+                : biz?.greetingMessage;
+              if (biz && autoText) {
+                const cdKey = `biz:autoreply:${peerId}:${userId}`;
+                const claimed = await redis.set(cdKey, '1', 'EX', 12 * 60 * 60, 'NX');
+                if (claimed === 'OK') {
+                  const { message: autoMsg } = await messageService.create({
+                    conversationId: convId,
+                    senderId: peerId,
+                    clientId: crypto.randomUUID(),
+                    type: 'text',
+                    text: autoText,
+                  });
+                  emitter.toConversation(convId, 'message:new', autoMsg);
+                }
+              }
+            }
+          })().catch(() => undefined);
           if (onMessage) {
             Promise.resolve()
               .then(() => onMessage(convId, message))

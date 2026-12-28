@@ -612,5 +612,149 @@ export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
 export type CreateChannelPostInput = z.infer<typeof createChannelPostSchema>;
 export type CreateCommunityInput = z.infer<typeof createCommunitySchema>;
 export type CreateTopicInput = z.infer<typeof createTopicSchema>;
+export const inlineButtonSchema = z.object({
+  text: z.string().trim().min(1).max(40),
+  callbackData: z.string().trim().min(1).max(120).optional(),
+  url: z
+    .string()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), 'URL must use http or https')
+    .optional(),
+});
+
+export const createBotSchema = z.object({
+  name: z.string().trim().min(1).max(50),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_]{3,28}$/, 'Bot username must be 3-28 lowercase chars/numbers/_'),
+  description: z.string().trim().max(240).default(''),
+  webhookUrl: z.string().trim().max(512).nullable().optional(),
+  commands: z
+    .array(
+      z.object({
+        command: z.string().trim().toLowerCase().regex(/^[a-z0-9_]{1,24}$/),
+        description: z.string().trim().min(1).max(80),
+      }),
+    )
+    .max(20)
+    .default([]),
+  permissions: z.array(z.enum(['send_messages', 'read_commands', 'inline_buttons'])).default(['send_messages', 'read_commands']),
+  isPublic: z.boolean().default(true),
+});
+
+export const updateBotSchema = z.object({
+  name: z.string().trim().min(1).max(50).optional(),
+  description: z.string().trim().max(240).optional(),
+  webhookUrl: z.string().trim().max(512).nullable().optional(),
+  commands: z
+    .array(
+      z.object({
+        command: z.string().trim().toLowerCase().regex(/^[a-z0-9_]{1,24}$/),
+        description: z.string().trim().min(1).max(80),
+      }),
+    )
+    .max(20)
+    .optional(),
+  isPublic: z.boolean().optional(),
+  isSuspended: z.boolean().optional(),
+});
+
+export const botSendMessageSchema = z.object({
+  conversationId: nonEmptyId,
+  text: z.string().trim().min(1).max(4000),
+  inlineButtons: z.array(z.array(inlineButtonSchema).min(1).max(4)).max(5).optional(),
+});
+
+export const botCallbackSchema = z.object({
+  messageId: nonEmptyId,
+  conversationId: nonEmptyId,
+  callbackData: z.string().trim().min(1).max(120),
+});
+
+export const createMiniAppSchema = z.object({
+  name: z.string().trim().min(1).max(50),
+  description: z.string().trim().max(200).default(''),
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(512)
+    .refine(
+      (u) => u.startsWith('/mini-apps/') || /^https:\/\//i.test(u),
+      'Mini App URL must be https:// or a local /mini-apps/ path',
+    ),
+  permissions: z.array(z.enum(['profile', 'theme'])).default(['theme']),
+});
+
+export const businessProfileUpdateSchema = z.object({
+  enabled: z.boolean().optional(),
+  businessName: z.string().trim().max(80).optional(),
+  category: z.string().trim().max(60).optional(),
+  description: z.string().trim().max(300).optional(),
+  website: z.string().trim().max(200).optional(),
+  hours: z.string().trim().max(120).optional(),
+  greetingMessage: z.string().trim().max(400).optional(),
+  awayMessage: z.string().trim().max(400).optional(),
+  awayMode: z.boolean().optional(),
+  quickReplies: z
+    .array(
+      z.object({
+        shortcut: z.string().trim().min(1).max(24),
+        text: z.string().trim().min(1).max(400),
+      }),
+    )
+    .max(20)
+    .optional(),
+  labels: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(40),
+        name: z.string().trim().min(1).max(30),
+        color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+      }),
+    )
+    .max(12)
+    .optional(),
+});
+
+export const catalogItemInputSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(240).default(''),
+  price: z.number().finite().min(0).max(1_000_000),
+  currency: z.string().trim().min(3).max(4).default('INR'),
+  inStock: z.boolean().default(true),
+});
+
+export const orderInquirySchema = z.object({
+  items: z
+    .array(
+      z.object({
+        itemId: nonEmptyId,
+        qty: z.number().int().min(1).max(50),
+      }),
+    )
+    .min(1)
+    .max(20),
+  note: z.string().trim().max(300).default(''),
+});
+
+export const appointmentInputSchema = z.object({
+  startsAt: z.string().datetime(),
+  note: z.string().trim().max(240).default(''),
+});
+
+export const aiTextSchema = z.object({
+  text: z.string().trim().min(1).max(8000),
+  targetLang: z.string().trim().min(2).max(40).optional(),
+  instruction: z.string().trim().max(200).optional(),
+});
+
+export type CreateBotInput = z.infer<typeof createBotSchema>;
+export type UpdateBotInput = z.infer<typeof updateBotSchema>;
+export type CreateMiniAppInput = z.infer<typeof createMiniAppSchema>;
+export type BusinessProfileUpdateInput = z.infer<typeof businessProfileUpdateSchema>;
+export type CatalogItemInput = z.infer<typeof catalogItemInputSchema>;
 export type RegisterDeviceKeyInput = z.infer<typeof registerDeviceKeySchema>;
 export type EncryptedPayloadInput = z.infer<typeof encryptedPayloadSchema>;

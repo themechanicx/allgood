@@ -75,14 +75,15 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 
 ---
 
-## Milestone 4 — Bots, Mini Apps, Business & AI Hooks
+## Milestone 4 — Bots, Mini Apps, Business, OpenAPI & Optional AI Hooks
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Developer Bot API (hashed tokens, REST + webhooks, slash commands, inline buttons) | `NOT_STARTED` | Scheduled after M3 |
-| Sandboxed Mini Apps (`iframe` sandbox + HMAC signed launch params + registry) | `NOT_STARTED` | Scheduled after M3 |
-| Business Profiles, Product Catalogs, Shopping Cart & Quick/Greeting/Away replies | `NOT_STARTED` | Scheduled after M3 |
-| Optional AI helper hooks (translation, summarization, smart search via env API key) | `NOT_STARTED` | Requires external key when used |
+| Developer Bot API (hashed tokens, `/api/bot/v1/getMe`, `/getUpdates`, `/sendMessage`, SSRF-safe HMAC webhooks, slash commands, inline buttons, marketplace) | `VERIFIED` | `modules/bots/` + `PlatformHubDialog` + `milestone4-platform.test.ts` + Playwright E2E |
+| Sandboxed Mini Apps (`iframe sandbox="allow-scripts allow-forms"`, HMAC signed launch params, registry, built-in Bill Split & Focus Timer) | `VERIFIED` | `modules/miniapps/` + `/mini-apps/*` + Playwright E2E |
+| Business Profiles, Product Catalogs, Cart Order Inquiries, Customer Labels, Appointments, Greeting/Away Auto-Replies (12h Redis cooldown) | `VERIFIED` | `modules/business/` + `BusinessStorefrontDrawer` + Playwright E2E |
+| OpenAPI 3.0.3 API specification (`GET /api/docs`) | `VERIFIED` | `modules/docs/openapi.ts` + integration test |
+| Optional AI helper hooks (`GET /api/ai/status`, summarize, translate, assist via `GEMINI_API_KEY`) | `VERIFIED` | Honestly returns `503 AI_NOT_CONFIGURED` when key unset (zero fake AI) |
 
 ---
 

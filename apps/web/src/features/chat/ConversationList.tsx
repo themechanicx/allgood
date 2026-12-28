@@ -9,6 +9,7 @@ import {
   Bot,
   Building2,
   Check,
+  LayoutGrid,
   Lock,
   LogOut,
   Megaphone,
@@ -40,6 +41,7 @@ import { CreateChannelDialog } from '@/features/channels/CreateChannelDialog';
 import { CommunitiesSidebar } from '@/features/communities/CommunitiesSidebar';
 import { CreateCommunityDialog } from '@/features/communities/CreateCommunityDialog';
 import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
+import { PlatformHubDialog } from '@/features/platform/PlatformHubDialog';
 import { StoriesBar } from '@/features/stories/StoriesBar';
 import { apiFetch } from '@/lib/api';
 import { disconnectSocket } from '@/lib/socket';
@@ -250,6 +252,7 @@ export function ConversationList() {
   const [newCommunityOpen, setNewCommunityOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [starredOpen, setStarredOpen] = useState(false);
+  const [platformOpen, setPlatformOpen] = useState(false);
 
   const { data: conversations, isLoading, isError, refetch } = useConversations();
 
@@ -362,6 +365,10 @@ export function ConversationList() {
               <DropdownMenuItem onSelect={() => setStarredOpen(true)}>
                 <Star className="size-4" aria-hidden="true" />
                 Starred messages
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setPlatformOpen(true)}>
+                <LayoutGrid className="size-4" aria-hidden="true" />
+                Apps, Bots &amp; Business
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Theme</DropdownMenuLabel>
@@ -575,6 +582,7 @@ export function ConversationList() {
       />
       <ProfileSettingsDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <StarredMessagesDialog open={starredOpen} onOpenChange={setStarredOpen} />
+      <PlatformHubDialog open={platformOpen} onOpenChange={setPlatformOpen} />
     </div>
   );
 }
