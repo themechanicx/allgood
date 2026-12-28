@@ -61,6 +61,20 @@ export function createConversationRouter({
   );
 
   router.post(
+    '/secret',
+    validate(createDirectSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as CreateDirectInput;
+      const { conversation, created } = await conversationService.createDirect(
+        getActorId(req.userId),
+        body.userId,
+        { isSecretChat: true },
+      );
+      res.status(created ? 201 : 200).json(conversation);
+    }),
+  );
+
+  router.post(
     '/group',
     validate(createGroupSchema),
     asyncHandler(async (req, res) => {

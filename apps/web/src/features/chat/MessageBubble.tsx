@@ -17,6 +17,7 @@ import {
   Flag,
   Flame,
   Forward,
+  Lock,
   MapPin,
   MoreHorizontal,
   Pencil,
@@ -36,6 +37,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { decryptMessagePayload } from '@/features/e2ee/e2eeStore';
 import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { formatMessageTime } from './format';
@@ -159,6 +161,39 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [burnLeft, setBurnLeft] = useState<number | null>(null);
+  const [decryptedText, setDecryptedText] = useState<string | null>(null);
+  const [decryptError, setDecryptError] = useState(false);
+
+  useEffect(() => {
+    if (!message.encryptedPayload || !meId) {
+      setDecryptedText(null);
+      setDecryptError(false);
+      return;
+    }
+    let cancelled = false;
+    void decryptMessagePayload({
+      myUserId: meId,
+      senderId: message.senderId,
+      conversationId: message.conversationId,
+      clientId: message.clientId,
+      payload: message.encryptedPayload,
+    })
+      .then((plain) => {
+        if (!cancelled) {
+          setDecryptedText(plain);
+          setDecryptError(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDecryptedText(null);
+          setDecryptError(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [message.encryptedPayload, message.senderId, message.conversationId, message.clientId, meId]);
 
   useEffect(() => {
     const exp = message.ephemeral?.expiresAt;
@@ -528,7 +563,20 @@ export function MessageBubble({
                 />
               ) : null}
 
-              {message.text ? (
+              {message.encryptedPayload ? (
+                <span className="inline-flex items-start gap-1.5">
+                  <Lock className="mt-0.5 size-3 shrink-0 text-emerald-400" aria-hidden="true" />
+                  {decryptError ? (
+                    <span className="text-xs italic opacity-75">
+                      Encrypted message (sent for a different device key)
+                    </span>
+                  ) : decryptedText !== null ? (
+                    <RichText text={decryptedText} isOwn={isOwn} />
+                  ) : (
+                    <span className="text-xs italic opacity-75">Decrypting…</span>
+                  )}
+                </span>
+              ) : message.text ? (
                 <span>
                   <RichText text={message.text} isOwn={isOwn} />
                 </span>

@@ -245,6 +245,33 @@ export const pollInputSchema = z.object({
   allowMultiple: z.boolean().default(false),
 });
 
+export const publicEcJwkSchema = z
+  .object({
+    kty: z.literal('EC'),
+    crv: z.literal('P-256'),
+    x: z.string().min(10).max(200),
+    y: z.string().min(10).max(200),
+  })
+  .strict();
+
+export const registerDeviceKeySchema = z.object({
+  deviceId: z.string().trim().min(4).max(120),
+  deviceLabel: z.string().trim().min(1).max(80).default('Browser'),
+  publicKeyJwk: publicEcJwkSchema,
+});
+
+export const encryptedPayloadSchema = z.object({
+  version: z.literal(1),
+  alg: z.literal('ECDH-P256-HKDF-AES256GCM'),
+  senderDeviceId: z.string().trim().min(1).max(120),
+  senderPublicKeyJwk: publicEcJwkSchema,
+  recipientDeviceId: z.string().trim().min(1).max(120),
+  recipientPublicKeyJwk: publicEcJwkSchema,
+  saltB64: z.string().min(16).max(200),
+  ivB64: z.string().min(12).max(100),
+  ciphertextB64: z.string().min(16).max(60_000),
+});
+
 export const sendMessageSchema = z
   .object({
     conversationId: nonEmptyId,
@@ -270,12 +297,13 @@ export const sendMessageSchema = z
     location: locationInputSchema.optional(),
     contactCard: contactCardInputSchema.optional(),
     sticker: stickerInputSchema.optional(),
+    encryptedPayload: encryptedPayloadSchema.optional(),
     replyToId: nonEmptyId.optional(),
     ephemeralTtlSec: z.union([z.literal(30), z.literal(300)]).optional(),
     silent: z.boolean().optional(),
   })
   .superRefine((val, ctx) => {
-    if (val.type === 'text' && val.text.length === 0) {
+    if (val.type === 'text' && val.text.length === 0 && !val.encryptedPayload) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['text'],
@@ -584,3 +612,5 @@ export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
 export type CreateChannelPostInput = z.infer<typeof createChannelPostSchema>;
 export type CreateCommunityInput = z.infer<typeof createCommunitySchema>;
 export type CreateTopicInput = z.infer<typeof createTopicSchema>;
+export type RegisterDeviceKeyInput = z.infer<typeof registerDeviceKeySchema>;
+export type EncryptedPayloadInput = z.infer<typeof encryptedPayloadSchema>;

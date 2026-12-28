@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useCallStore } from '@/features/calls/useCallStore';
 import { callManager } from '@/features/calls/webrtc';
+import { encryptForPeer, ensureDeviceKeyRegistered } from '@/features/e2ee/e2eeStore';
+import { SafetyNumberDialog } from '@/features/e2ee/SafetyNumberDialog';
 import { RoomBanner } from '@/features/rooms/RoomBanner';
 import { apiFetch } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
@@ -56,6 +58,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<MessageDTO[]>([]);
   const [jumpToId, setJumpToId] = useState<string | null>(null);
+  const [safetyOpen, setSafetyOpen] = useState(false);
   const activeCall = useCallStore((s) => s.activeCallsByConv[conversationId] ?? null);
 
   const { data: conversations, isLoading: isLoadingConversations } = useConversations();
@@ -111,10 +114,13 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     setSearchQuery('');
     setSearchResults([]);
     setJumpToId(null);
+    if (meId) {
+      void ensureDeviceKeyRegistered(meId).catch(() => undefined);
+    }
     apiFetch<{ call: ActiveCallDTO | null }>(`/api/calls/active/${encodeURIComponent(conversationId)}`)
       .then((res) => useCallStore.getState().setConversationActiveCall(conversationId, res.call))
       .catch(() => useCallStore.getState().setConversationActiveCall(conversationId, null));
-  }, [conversationId]);
+  }, [conversationId, meId]);
 
   useEffect(() => {
     if (!searchOpen || !searchQuery.trim()) {
@@ -266,6 +272,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
             label: other ? other.user.name : 'conversation',
           });
         }}
+        onVerifySafety={() => setSafetyOpen(true)}
         onOpenGroupInfo={() => setGroupInfoOpen(true)}
       />
 
@@ -394,9 +401,68 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         onCancelReply={() => setReplyTo(null)}
         onCancelEdit={() => setEditingMessage(null)}
         onSaveEdit={editMessage}
-        onSend={sendMessage}
+        onSend={(text, opts) => {
+          if (conversation.isSecretChat) {
+            const other = getOtherMember(conversation, meId);
+            if (!other) {
+              toast.error('Recipient unavailable for encrypted chat');
+              return false;
+            }
+            const clientId = crypto.randomUUID();
+            void encryptForPeer({
+              myUserId: meId,
+              peerUserId: other.user.id,
+              conversationId,
+              clientId,
+              plaintext: text,
+            })
+              .then((encryptedPayload) => {
+                const socket = getSocket();
+                socket.emit(
+                  'message:send',
+                  {
+                    conversationId,
+                    clientId,
+                    type: 'text',
+                    text: '',
+                    encryptedPayload,
+                    replyToId: opts?.replyToId,
+                    silent: opts?.silent,
+                  },
+                  (ack) => {
+                    if (!ack.ok) {
+                      toast.error(`Encrypted send failed: ${ack.error}`);
+                    } else {
+                      queryClient.setQueryData<MessagesInfiniteData>(
+                        getMessagesQueryKey(conversationId),
+                        (old) => upsertMessageInPages(old, ack.message).data,
+                      );
+                    }
+                  },
+                );
+              })
+              .catch((err) =>
+                toast.error(err instanceof Error ? err.message : 'Encryption failed'),
+              );
+            return true;
+          }
+          return sendMessage(text, opts);
+        }}
         onSendRich={sendRichMessage}
       />
+
+      {conversation.isSecretChat ? (() => {
+        const other = getOtherMember(conversation, meId);
+        return other ? (
+          <SafetyNumberDialog
+            open={safetyOpen}
+            onOpenChange={setSafetyOpen}
+            meId={meId}
+            peerId={other.user.id}
+            peerName={other.user.name}
+          />
+        ) : null;
+      })() : null}
 
       <ForwardDialog
         open={Boolean(forwardMessage)}

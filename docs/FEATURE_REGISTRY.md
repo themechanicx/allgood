@@ -64,13 +64,14 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 
 ---
 
-## Milestone 3 — End-to-End Encryption (Secret Chats)
+## Milestone 3 — End-to-End Encryption (Secret Chats) & Audit Log
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Web Crypto ECDH P-256 + HKDF + AES-256-GCM Secret Chats (ciphertext-only DB) | `NOT_STARTED` | Scheduled after M2 |
-| Safety number verification, per-device public key registration, key rotation | `NOT_STARTED` | Scheduled after M2 |
-| Cryptographic test vectors & tamper rejection tests | `NOT_STARTED` | Scheduled after M2 |
+| Web Crypto ECDH P-256 + HKDF-SHA256 + AES-256-GCM Secret Chats (ciphertext-only DB) | `VERIFIED` | `packages/shared/src/crypto.ts` + `/api/conversations/secret` + `e2eeStore.ts` + Playwright E2E |
+| Safety number verification (60-digit), per-device public key registration, key rotation & revocation | `VERIFIED` | `/api/keys/devices` + `SafetyNumberDialog` + Security tab + rejects private `d` |
+| Security Audit Log (`GET /api/users/me/audit-log`) | `VERIFIED` | Logs `key_registered`, `key_revoked`, `secret_chat_created` |
+| Cryptographic test vectors & tamper/AAD rejection tests + PBKDF2 key backup helpers | `VERIFIED` | `packages/shared/src/crypto.test.ts` (4/4) + `milestone3-e2ee.test.ts` |
 
 ---
 

@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import type { DeviceSessionDTO, PublicUser } from '@chat/shared';
-import { Bell, BellOff, Camera, Laptop, Loader2, LogOut, ShieldBan, Trash2 } from 'lucide-react';
+import type { AuditLogDTO, DeviceSessionDTO, PublicUser } from '@chat/shared';
+import { Bell, BellOff, Camera, KeyRound, Laptop, Loader2, LogOut, ShieldBan, Trash2 } from 'lucide-react';
+import { ensureDeviceKeyRegistered, rotateDeviceKey } from '@/features/e2ee/e2eeStore';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,7 @@ import { ChatAvatar } from './ChatAvatar';
 import { uploadFile } from './upload';
 import { CONVERSATIONS_QUERY_KEY } from './useConversations';
 
-type SettingsTab = 'profile' | 'privacy' | 'devices';
+type SettingsTab = 'profile' | 'privacy' | 'devices' | 'security';
 
 interface ProfileSettingsDialogProps {
   open: boolean;
@@ -53,6 +54,8 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
   const [pushBusy, setPushBusy] = useState(false);
   const [blocks, setBlocks] = useState<PublicUser[]>([]);
   const [sessions, setSessions] = useState<DeviceSessionDTO[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogDTO[]>([]);
+  const [myFingerprint, setMyFingerprint] = useState<string | null>(null);
   const [loadingTab, setLoadingTab] = useState(false);
 
   useEffect(() => {
@@ -79,8 +82,19 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
         .then(setSessions)
         .catch(() => setSessions([]))
         .finally(() => setLoadingTab(false));
+    } else if (tab === 'security' && user) {
+      setLoadingTab(true);
+      Promise.all([
+        ensureDeviceKeyRegistered(user.id).catch(() => null),
+        apiFetch<AuditLogDTO[]>('/api/users/me/audit-log').catch(() => []),
+      ])
+        .then(([idInfo, logs]) => {
+          setMyFingerprint(idInfo?.fingerprint ?? null);
+          setAuditLogs(logs);
+        })
+        .finally(() => setLoadingTab(false));
     }
-  }, [open, tab]);
+  }, [open, tab, user]);
 
   if (!user) return null;
 
@@ -247,8 +261,8 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
           <DialogDescription>Manage your profile, privacy, notifications, and devices.</DialogDescription>
         </DialogHeader>
 
-        <div role="tablist" aria-label="Settings sections" className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
-          {(['profile', 'privacy', 'devices'] as const).map((t) => (
+        <div role="tablist" aria-label="Settings sections" className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-1">
+          {(['profile', 'privacy', 'devices', 'security'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -526,6 +540,59 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
                 Sign out other devices
               </Button>
             ) : null}
+          </div>
+        ) : null}
+        {tab === 'security' ? (
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-sm font-medium">
+                  <KeyRound className="size-4 text-emerald-500" aria-hidden="true" />
+                  Device E2EE key
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void rotateDeviceKey(user.id)
+                      .then((fresh) => {
+                        setMyFingerprint(fresh.fingerprint);
+                        toast.success('Encryption key rotated');
+                        return apiFetch<AuditLogDTO[]>('/api/users/me/audit-log');
+                      })
+                      .then(setAuditLogs)
+                      .catch(() => toast.error('Could not rotate key'));
+                  }}
+                >
+                  Rotate key
+                </Button>
+              </div>
+              <p className="truncate font-mono text-[11px] text-muted-foreground">
+                {myFingerprint ? `${myFingerprint.slice(0, 40)}…` : 'Web Crypto key active on supported browsers'}
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">Security audit log</p>
+              {loadingTab ? (
+                <p className="text-xs text-muted-foreground">Loading…</p>
+              ) : auditLogs.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+                  No security events recorded yet.
+                </p>
+              ) : (
+                <ul className="relay-scroll max-h-44 divide-y divide-border overflow-y-auto rounded-lg border border-border text-xs">
+                  {auditLogs.map((log) => (
+                    <li key={log.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <span className="font-mono text-foreground">{log.action}</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {new Date(log.createdAt).toLocaleString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         ) : null}
       </DialogContent>

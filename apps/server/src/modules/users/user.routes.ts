@@ -10,6 +10,7 @@ import { validate } from '../../lib/validate.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
+import { AuditLog } from '../safety/auditLog.model.js';
 import { User } from './user.model.js';
 
 export interface UserRouterDeps {
@@ -297,6 +298,20 @@ export function createUserRouter({
         .map((hex) => parseObjectId(hex, 'friend ID'));
       await User.updateOne({ _id: actorOid }, { $set: { closeFriendIds: uniqueOids } });
       res.status(200).json({ ok: true, count: uniqueOids.length });
+    }),
+  );
+
+  router.get(
+    '/me/audit-log',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const logs = await AuditLog.find({ userId: actorOid })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .exec();
+      res.status(200).json(logs.map((l) => l.toDTO()));
     }),
   );
 

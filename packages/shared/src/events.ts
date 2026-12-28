@@ -161,6 +161,51 @@ export interface EphemeralDTO {
   expiresAt: string | null;
 }
 
+export interface DeviceKeyDTO {
+  id: string;
+  userId: string;
+  deviceId: string;
+  deviceLabel: string;
+  publicKeyJwk: {
+    kty: 'EC';
+    crv: 'P-256';
+    x: string;
+    y: string;
+  };
+  fingerprint: string;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface EncryptedPayloadDTO {
+  version: 1;
+  alg: 'ECDH-P256-HKDF-AES256GCM';
+  senderDeviceId: string;
+  senderPublicKeyJwk: {
+    kty: 'EC';
+    crv: 'P-256';
+    x: string;
+    y: string;
+  };
+  recipientDeviceId: string;
+  recipientPublicKeyJwk: {
+    kty: 'EC';
+    crv: 'P-256';
+    x: string;
+    y: string;
+  };
+  saltB64: string;
+  ivB64: string;
+  ciphertextB64: string;
+}
+
+export interface AuditLogDTO {
+  id: string;
+  action: string;
+  meta: Record<string, string | number | boolean | null>;
+  createdAt: string;
+}
+
 export interface MessageDTO {
   id: string;
   conversationId: string;
@@ -187,6 +232,7 @@ export interface MessageDTO {
   event?: EventDTO | null;
   sequence?: number;
   revisions?: MessageRevisionDTO[];
+  encryptedPayload?: EncryptedPayloadDTO | null;
 }
 
 export interface ScheduledMessageDTO {
@@ -233,6 +279,8 @@ export interface ConversationDTO {
   pendingMembers?: PublicUser[];
   communityId?: string | null;
   topicName?: string | null;
+  isSecretChat?: boolean;
+  encryptionMode?: 'cloud' | 'e2ee';
 }
 
 export type StoryKind = 'text' | 'image' | 'video';

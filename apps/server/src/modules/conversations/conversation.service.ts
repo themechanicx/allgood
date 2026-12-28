@@ -17,6 +17,7 @@ import {
   type MessageService,
 } from '../messages/message.service.js';
 import { areUsersBlocked } from '../safety/blocks.js';
+import { recordAuditLog } from '../safety/auditLog.model.js';
 import { User, type IUser, type UserDocument } from '../users/user.model.js';
 import { Conversation, type ConversationDocument } from './conversation.model.js';
 
@@ -42,7 +43,11 @@ export interface ConversationService {
   toDTO(conv: ConversationDocument, viewerUserId: string): Promise<ConversationDTO>;
   listForUser(userId: string): Promise<ConversationDTO[]>;
   getPeerUserIds(userId: string): Promise<string[]>;
-  createDirect(actorId: string, targetUserId: string): Promise<CreateDirectResult>;
+  createDirect(
+    actorId: string,
+    targetUserId: string,
+    opts?: { isSecretChat?: boolean },
+  ): Promise<CreateDirectResult>;
   createGroup(
     actorId: string,
     input: { name: string; memberIds: string[] },
@@ -302,6 +307,8 @@ export function createConversationService({
       ...(isViewerAdmin ? { pendingMembers } : {}),
       communityId: conv.communityId ? conv.communityId.toString() : null,
       topicName: conv.topicName ?? null,
+      isSecretChat: Boolean(conv.isSecretChat),
+      encryptionMode: conv.isSecretChat ? 'e2ee' : 'cloud',
     };
   }
 
@@ -448,7 +455,12 @@ export function createConversationService({
     return Array.from(peers);
   }
 
-  async function createDirect(actorId: string, targetUserId: string): Promise<CreateDirectResult> {
+  async function createDirect(
+    actorId: string,
+    targetUserId: string,
+    opts?: { isSecretChat?: boolean },
+  ): Promise<CreateDirectResult> {
+    const isSecretChat = Boolean(opts?.isSecretChat);
     const actorOid = parseObjectId(actorId, 'user ID');
     const targetOid = parseObjectId(targetUserId, 'user ID');
     const actorHex = actorOid.toString();
@@ -479,7 +491,7 @@ export function createConversationService({
     }
 
     const [first, second] = [actorHex, targetHex].sort();
-    const directKey = `${first}:${second}`;
+    const directKey = isSecretChat ? `secret:${first}:${second}` : `${first}:${second}`;
 
     const existing = await Conversation.findOne({ directKey }).exec();
     if (existing) {
@@ -492,6 +504,7 @@ export function createConversationService({
       created = await Conversation.create({
         type: 'direct',
         directKey,
+        isSecretChat,
         members: [
           { userId: actorOid, role: 'member', joinedAt: now },
           { userId: targetOid, role: 'member', joinedAt: now },
@@ -505,6 +518,10 @@ export function createConversationService({
         }
       }
       throw err;
+    }
+
+    if (isSecretChat) {
+      await recordAuditLog(actorOid, 'secret_chat_created', { peerId: targetHex });
     }
 
     const convId = created._id.toString();

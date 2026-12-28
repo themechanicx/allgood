@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils';
 import { DemoBanner } from '@/features/demo/DemoBanner';
 import { CallOverlay } from '@/features/calls/CallOverlay';
 import { IncomingCallModal } from '@/features/calls/IncomingCallModal';
+import { ensureDeviceKeyRegistered } from '@/features/e2ee/e2eeStore';
+import { useAuth } from '@/stores/auth';
 import { ConversationList } from './ConversationList';
 import { useRealtime } from './useRealtime';
 
@@ -16,7 +18,14 @@ interface ChatShellProps {
 
 export function ChatShell({ children }: ChatShellProps) {
   useRealtime();
+  const meId = useAuth((s) => s.user?.id ?? '');
   const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    if (meId) {
+      void ensureDeviceKeyRegistered(meId).catch(() => undefined);
+    }
+  }, [meId]);
 
   useEffect(() => {
     const sync = () => setOffline(typeof navigator !== 'undefined' ? !navigator.onLine : false);

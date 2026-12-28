@@ -2,7 +2,19 @@
 
 import Link from 'next/link';
 import type { ActiveCallDTO, CallKind, ConversationDTO } from '@chat/shared';
-import { ArrowLeft, Flag, Info, Mail, MoreVertical, Phone, Search, ShieldBan, Video } from 'lucide-react';
+import {
+  ArrowLeft,
+  Flag,
+  Info,
+  Lock,
+  Mail,
+  MoreVertical,
+  Phone,
+  Search,
+  ShieldBan,
+  ShieldCheck,
+  Video,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -24,6 +36,7 @@ interface ChatHeaderProps {
   onMarkUnread?: () => void;
   onToggleBlock?: () => void;
   onReport?: () => void;
+  onVerifySafety?: () => void;
   onOpenGroupInfo: () => void;
 }
 
@@ -37,6 +50,7 @@ export function ChatHeader({
   onMarkUnread,
   onToggleBlock,
   onReport,
+  onVerifySafety,
   onOpenGroupInfo,
 }: ChatHeaderProps) {
   const isGroup = conversation.type === 'group';
@@ -76,8 +90,17 @@ export function ChatHeader({
         />
 
         <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold leading-tight text-foreground sm:text-[0.9375rem]">
-            {title}
+          <h1 className="flex items-center gap-1.5 truncate text-sm font-semibold leading-tight text-foreground sm:text-[0.9375rem]">
+            <span className="truncate">{title}</span>
+            {conversation.isSecretChat ? (
+              <span
+                title="End-to-End Encrypted Secret Chat"
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                <Lock className="size-2.5" aria-hidden="true" />
+                E2EE
+              </span>
+            ) : null}
           </h1>
           <p
             aria-live="polite"
@@ -126,6 +149,19 @@ export function ChatHeader({
               <Video className="size-4.5" aria-hidden="true" />
             </Button>
           </>
+        ) : null}
+
+        {conversation.isSecretChat && onVerifySafety ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onVerifySafety}
+            aria-label="Verify safety number"
+            title="Verify safety number"
+            className="size-10 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+          >
+            <ShieldCheck className="size-4.5" aria-hidden="true" />
+          </Button>
         ) : null}
 
         {onToggleSearch ? (

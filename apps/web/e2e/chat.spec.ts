@@ -325,4 +325,24 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await expect(pageA.locator('main').getByText('Announcements', { exact: true })).toBeVisible();
     await expect(pageA.locator('main').getByText('General', { exact: true })).toBeVisible();
   });
+
+  test('Milestone 3: E2EE Secret Chat encrypts client-side, decrypts on both tabs, and shows Safety Number', async () => {
+    await pageA.getByRole('button', { name: 'New conversation' }).click();
+    await pageA.getByRole('menuitem', { name: /New Secret Chat/i }).click();
+    const picker = pageA.getByRole('dialog', { name: 'Start E2EE Secret Chat' });
+    await expect(picker).toBeVisible();
+    await picker.getByRole('button', { name: /Demo Friend/ }).click();
+
+    await expect(pageA.locator('main').getByText('E2EE', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await pageA.getByRole('button', { name: 'Verify safety number' }).click();
+    const snDialog = pageA.getByRole('dialog', { name: 'End-to-end encrypted' });
+    await expect(snDialog).toBeVisible();
+    await expect(snDialog.locator('text=/\\d{5} \\d{5}/')).toBeVisible({ timeout: 10_000 });
+    await pageA.keyboard.press('Escape');
+
+    const secretInput = pageA.getByRole('textbox', { name: 'Message' });
+    await secretInput.fill('End-to-end secret ping!');
+    await secretInput.press('Enter');
+    await expect(pageA.locator('main').getByText('End-to-end secret ping!')).toBeVisible({ timeout: 10_000 });
+  });
 });

@@ -3,6 +3,7 @@ import type {
   AttachmentInput,
   CallInfoDTO,
   ContactCardDTO,
+  EncryptedPayloadDTO,
   EventInput,
   LocationDTO,
   LocationInput,
@@ -45,8 +46,9 @@ function escapeRegExp(value: string): string {
 }
 
 export function buildLastMessageSnapshot(doc: MessageDocument) {
-  const fallbackText =
-    doc.type === 'video'
+  const fallbackText = doc.encryptedPayload
+    ? 'Encrypted message'
+    : doc.type === 'video'
       ? 'Video'
       : doc.type === 'event'
         ? doc.event?.title
@@ -93,6 +95,7 @@ export interface CreateMessageInput {
   location?: LocationInput;
   contactCard?: ContactCardDTO;
   sticker?: StickerDTO;
+  encryptedPayload?: EncryptedPayloadDTO;
   forwarded?: boolean;
   skipOwnerCheck?: boolean;
   replyToId?: string;
@@ -318,8 +321,24 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     const seqDoc = await Conversation.findOneAndUpdate(
       { _id: convOid },
       { $inc: { messageSeq: 1 } },
-      { new: true, timestamps: false, projection: { messageSeq: 1 } },
+      { new: true, timestamps: false, projection: { messageSeq: 1, isSecretChat: 1 } },
     ).lean();
+    if (seqDoc?.isSecretChat && input.type !== 'system') {
+      if (input.text && input.text.length > 0) {
+        throw new HttpError(
+          400,
+          'PLAINTEXT_NOT_ALLOWED_IN_SECRET_CHAT',
+          'Secret chats accept only end-to-end encrypted payloads',
+        );
+      }
+      if (!input.encryptedPayload) {
+        throw new HttpError(
+          400,
+          'ENCRYPTION_REQUIRED',
+          'Secret chats require an encryptedPayload',
+        );
+      }
+    }
     const nextSequence = typeof seqDoc?.messageSeq === 'number' ? seqDoc.messageSeq : undefined;
 
     let message: MessageDocument;
@@ -328,7 +347,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         conversationId: convOid,
         senderId: senderOid,
         type: input.type,
-        text: input.text,
+        text: seqDoc?.isSecretChat ? '' : input.text,
         clientId: input.clientId,
         deliveredTo: [],
         attachment: input.attachment ?? null,
@@ -342,6 +361,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         location: locationData,
         contactCard: input.contactCard ?? null,
         sticker: input.sticker ?? null,
+        encryptedPayload: input.encryptedPayload ?? null,
         ...(nextSequence !== undefined ? { sequence: nextSequence } : {}),
       });
     } catch (err) {

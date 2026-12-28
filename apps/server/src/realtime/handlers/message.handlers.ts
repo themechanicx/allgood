@@ -121,6 +121,7 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             location: parsed.data.location,
             contactCard: parsed.data.contactCard,
             sticker: parsed.data.sticker,
+            encryptedPayload: parsed.data.encryptedPayload,
             replyToId: parsed.data.replyToId,
             ephemeralTtlSec: parsed.data.ephemeralTtlSec,
             silent: parsed.data.silent,

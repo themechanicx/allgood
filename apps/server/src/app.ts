@@ -26,6 +26,7 @@ import {
 } from './modules/conversations/conversation.service.js';
 import { createDemoRouter } from './modules/demo/demo.routes.js';
 import { createDemoService } from './modules/demo/demo.service.js';
+import { createKeyRouter } from './modules/keys/key.routes.js';
 import { createMessageRouter } from './modules/messages/message.routes.js';
 import { createMessageService, type MessageService } from './modules/messages/message.service.js';
 import { createPushRouter } from './modules/push/push.routes.js';
@@ -229,6 +230,13 @@ export function createApp(deps: AppDeps): express.Express {
     createPushRouter({
       requireAuth,
       pushService,
+    }),
+  );
+
+  app.use(
+    '/api/keys',
+    createKeyRouter({
+      requireAuth,
     }),
   );
 

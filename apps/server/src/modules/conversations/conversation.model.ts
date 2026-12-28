@@ -61,6 +61,7 @@ export interface IConversation {
   pendingMemberIds?: Types.ObjectId[];
   communityId?: Types.ObjectId;
   topicName?: string;
+  isSecretChat?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -228,6 +229,10 @@ const conversationSchema = new Schema<IConversation, ConversationModel>(
     topicName: {
       type: String,
       trim: true,
+    },
+    isSecretChat: {
+      type: Boolean,
+      default: false,
     },
   },
   {

@@ -9,6 +9,7 @@ import {
   Bot,
   Building2,
   Check,
+  Lock,
   LogOut,
   Megaphone,
   MessageSquarePlus,
@@ -159,6 +160,9 @@ function ConversationRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
+            {conversation.isSecretChat ? (
+              <Lock className="size-3 shrink-0 text-emerald-500" aria-label="End-to-end encrypted" />
+            ) : null}
             <span className="truncate text-sm font-semibold text-foreground">{title}</span>
             {!isGroup && other?.user.isBot ? (
               <span
@@ -240,6 +244,7 @@ export function ConversationList() {
   const [filter, setFilter] = useState('');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newSecretOpen, setNewSecretOpen] = useState(false);
   const [newRoomOpen, setNewRoomOpen] = useState(false);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newCommunityOpen, setNewCommunityOpen] = useState(false);
@@ -304,6 +309,10 @@ export function ConversationList() {
               <DropdownMenuItem onSelect={() => setNewChatOpen(true)}>
                 <MessageSquarePlus className="size-4 text-primary" aria-hidden="true" />
                 New chat
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setNewSecretOpen(true)}>
+                <Lock className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                New Secret Chat (E2EE)
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setNewGroupOpen(true)}>
                 <Users className="size-4 text-primary" aria-hidden="true" />
@@ -491,6 +500,58 @@ export function ConversationList() {
       </nav>
 
       <NewChatDialog open={newChatOpen} onOpenChange={setNewChatOpen} />
+      {newSecretOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Start E2EE Secret Chat"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="w-full max-w-sm space-y-3 rounded-xl border border-border bg-card p-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Lock className="size-4 text-emerald-500" />
+                Start Secret Chat (E2EE)
+              </h2>
+              <Button variant="ghost" size="sm" onClick={() => setNewSecretOpen(false)}>
+                Close
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Choose a contact to start a ciphertext-only ECDH + AES-256-GCM conversation.
+            </p>
+            <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+              {(conversations ?? [])
+                .filter((c) => c.type === 'direct' && !c.isSecretChat)
+                .map((c) => {
+                  const peer = getOtherMember(c, meId);
+                  if (!peer || peer.user.isBot) return null;
+                  return (
+                    <li key={peer.user.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void apiFetch<ConversationDTO>('/api/conversations/secret', {
+                            method: 'POST',
+                            body: JSON.stringify({ userId: peer.user.id }),
+                          }).then((conv) => {
+                            void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+                            setNewSecretOpen(false);
+                            router.push(`/chat/${conv.id}`);
+                          });
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm hover:bg-accent"
+                      >
+                        <ChatAvatar name={peer.user.name} seed={peer.user.id} avatarUrl={peer.user.avatarUrl} size="sm" />
+                        <span className="truncate font-medium">{peer.user.name}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+            </ul>
+          </div>
+        </div>
+      ) : null}
       <NewGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />
       <CreateRoomDialog open={newRoomOpen} onOpenChange={setNewRoomOpen} />
       <CreateChannelDialog

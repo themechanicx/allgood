@@ -1,6 +1,7 @@
 import type {
   CallKind,
   ContactCardDTO,
+  EncryptedPayloadDTO,
   EventDTO,
   LocationDTO,
   MessageDTO,
@@ -95,6 +96,7 @@ export interface IMessage {
   event?: EventDTO | null;
   sequence?: number;
   revisions?: MessageRevisionDTO[];
+  encryptedPayload?: EncryptedPayloadDTO | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -288,6 +290,10 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
       ],
       default: [],
     },
+    encryptedPayload: {
+      type: Schema.Types.Mixed,
+      default: null,
+    },
     contactCard: {
       type: new Schema<ContactCardDTO>(
         {
@@ -433,6 +439,7 @@ messageSchema.method(
             })),
           }
         : {}),
+      ...(this.encryptedPayload ? { encryptedPayload: this.encryptedPayload } : {}),
       contactCard:
         !isDeleted && this.contactCard
           ? {
