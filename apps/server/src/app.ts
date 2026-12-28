@@ -35,6 +35,7 @@ import { createDemoRouter } from './modules/demo/demo.routes.js';
 import { createDemoService } from './modules/demo/demo.service.js';
 import { openApiSpec } from './modules/docs/openapi.js';
 import { createKeyRouter } from './modules/keys/key.routes.js';
+import { createLinkPreviewRouter } from './modules/links/linkPreview.routes.js';
 import { createMiniAppRouter } from './modules/miniapps/miniApp.routes.js';
 import { createMessageRouter } from './modules/messages/message.routes.js';
 import { createMessageService, type MessageService } from './modules/messages/message.service.js';
@@ -112,7 +113,8 @@ export function createApp(deps: AppDeps): express.Express {
     refreshSecret: deps.jwtRefreshSecret,
     isProd,
   });
-  const messageService = deps.messageService ?? createMessageService({ storage, emitter });
+  const messageService =
+    deps.messageService ?? createMessageService({ storage, emitter, pushService });
   const conversationService =
     deps.conversationService ??
     createConversationService({
@@ -245,6 +247,7 @@ export function createApp(deps: AppDeps): express.Express {
       callService,
       conversationService,
       storage,
+      pushSigningSecret: deps.jwtRefreshSecret,
     }),
   );
 
@@ -340,6 +343,7 @@ export function createApp(deps: AppDeps): express.Express {
   );
 
   app.use('/api/ai', createAiRouter({ requireAuth }));
+  app.use('/api/link-preview', createLinkPreviewRouter({ requireAuth, redis: deps.redis }));
 
   app.use(
     '/api/users',

@@ -25,8 +25,11 @@ A full-stack WhatsApp/Discord-inspired messaging platform built with TypeScript 
 - **Whisper (Burn-After-Read) & Silent Send** — send blurred messages/photos that self-destruct 30 s or 5 m after reveal, or deliver messages quietly without ringing notifications
 - **Interactive Try Demo** — one click provisions an isolated pair (`You (demo)` + `Demo Friend` + `Echo Bot`) with a single-use friend invite link and 24-hour cleanup
 
-### Notifications & UX
-- **Web Push notifications (VAPID service worker)** for offline/backgrounded messages and incoming calls
+### Notifications, Privacy & Power Upgrades
+- **Always-on background call Web Push (VAPID service worker)** with `urgency: 'high'`, 60 s ring timeout, HMAC-authenticated **Decline** (`POST /api/calls/:callId/reject-push`), **Answer** auto-answer deep links, missed-call replacement, and VAPID rotation resync
+- **Chat management & privacy:** **Delete Chat** (1:1 hide+clear with auto-unhide / group leave), **Clear Chat**, **Unsend for everyone**, **Delete for me**, custom **Chat Folders**, **Pin Chat**, **Swipe/Menu Archive**, and local **Chat Lock** (PBKDF2-SHA256 PIN + WebAuthn biometrics)
+- **Smart productivity & zero-key tools:** **Collaborative Checklists**, **View-Once Photo/Video** (atomic single-open), **Message Reminders** (15 s sweep + push), SSRF-safe DNS-pinned **Link Previews**, **8 Offline Chat Wallpapers**, browser **Voice-to-Text Dictation**, and an **On-Device Zero-Key AI Bar** (extractive summary, action items, English/Hinglish smart replies, draft polish, Chrome Built-in AI detection)
+- **Nearby Drop (Offline Share):** Web Audio FSK **Sound-Wave** contact/note sharing, zero-STUN/TURN same-Wi-Fi **Offline P2P** chat with QR handshake, and an honest **Web NFC Tag** tab (noting India's Motorola Edge 60 Fusion omits NFC and Web NFC is tag-only)
 - **Minimal light/dark UI** with zero clutter, PC/tablet/mobile responsive layout, and PWA installability
 
 ---
@@ -97,7 +100,7 @@ flowchart LR
 | **Phase 4** | Group mesh video calls (capped at 4) + screen sharing + call history logs | **Complete & Live** |
 | **Phase 5** | Relay Rooms (zero-signup), Whisper & Silent Send, Web Push (VAPID), polish, README screenshots & E2E | **Complete & Live** |
 
-> **Optional zero-code cloud upgrades (Render env vars only):** set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` to activate background Web Push alerts, `METERED_APP_NAME` / `METERED_API_KEY` for strict-NAT TURN relay across mobile networks, and `R2_*` credentials to lift the upload limit from the 10 MB signed fallback to 25 MB direct-to-R2 (10 GB free). See [docs/DEPLOY.md](docs/DEPLOY.md).
+> **Optional zero-code cloud upgrades (Render env vars only):** set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` to activate background Web Push alerts, `METERED_APP_NAME` / `METERED_API_KEY` for strict-NAT TURN relay across mobile networks, `GOOGLE_CLIENT_ID` (free Google Cloud OAuth 2.0 Web Client ID) to enable **Continue with Google**, and `R2_*` credentials to lift the upload limit from the 10 MB signed fallback to 25 MB direct-to-R2 (10 GB free). See [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ---
 

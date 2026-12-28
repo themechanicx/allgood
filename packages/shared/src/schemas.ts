@@ -151,7 +151,13 @@ export const restoreBackupSchema = z.object({
     .object({
       name: z.string().trim().min(1).max(50).optional(),
       bio: z.string().trim().max(160).nullable().optional(),
-      websiteLink: z.string().trim().max(240).nullable().optional(),
+      websiteLink: z
+        .string()
+        .trim()
+        .max(240)
+        .refine((u) => u === '' || /^https?:\/\//i.test(u), 'Website link must use http:// or https://')
+        .nullable()
+        .optional(),
       privacy: privacySettingsSchema.optional(),
     })
     .optional(),
@@ -402,6 +408,54 @@ export const pollInputSchema = z.object({
   allowMultiple: z.boolean().default(false),
 });
 
+export const checklistInputSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  items: z.array(z.string().trim().min(1).max(140)).min(1).max(30),
+});
+
+export const checklistActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('toggle'),
+    itemId: nonEmptyId,
+  }),
+  z.object({
+    action: z.literal('add'),
+    text: z.string().trim().min(1).max(140),
+  }),
+  z.object({
+    action: z.literal('remove'),
+    itemId: nonEmptyId,
+  }),
+]);
+
+export const conversationMetaSchema = z
+  .object({
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+    folder: z.preprocess(
+      (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+      z.string().trim().min(1).max(24).nullable().optional(),
+    ),
+    locked: z.boolean().optional(),
+  })
+  .refine(
+    (v) =>
+      v.pinned !== undefined ||
+      v.archived !== undefined ||
+      v.folder !== undefined ||
+      v.locked !== undefined,
+    { message: 'Provide at least one conversation meta field to update' },
+  );
+
+export const updateFoldersSchema = z.object({
+  folders: z.array(z.string().trim().min(1).max(24)).max(10),
+});
+
+export const createReminderSchema = z.object({
+  remindAt: z.string().datetime(),
+  note: z.string().trim().max(160).default(''),
+});
+
 export const publicEcJwkSchema = z
   .object({
     kty: z.literal('EC'),
@@ -441,6 +495,7 @@ export const sendMessageSchema = z
         'file',
         'audio',
         'poll',
+        'checklist',
         'event',
         'location',
         'contact',
@@ -450,6 +505,8 @@ export const sendMessageSchema = z
     text: z.string().trim().max(4000).default(''),
     attachment: attachmentInputSchema.optional(),
     poll: pollInputSchema.optional(),
+    checklist: checklistInputSchema.optional(),
+    viewOnce: z.boolean().optional(),
     event: eventInputSchema.optional(),
     location: locationInputSchema.optional(),
     contactCard: contactCardInputSchema.optional(),
@@ -482,6 +539,20 @@ export const sendMessageSchema = z
         code: z.ZodIssueCode.custom,
         path: ['poll'],
         message: 'Poll payload is required for poll messages',
+      });
+    }
+    if (val.type === 'checklist' && !val.checklist) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['checklist'],
+        message: 'Checklist payload is required for checklist messages',
+      });
+    }
+    if (val.viewOnce && val.type !== 'image' && val.type !== 'video') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['viewOnce'],
+        message: 'View-once is only supported for image and video messages',
       });
     }
     if (val.type === 'event' && !val.event) {
@@ -671,14 +742,23 @@ export const pushSubscriptionSchema = z.object({
       try {
         const parsed = new URL(u);
         if (parsed.protocol !== 'https:') return false;
-        const h = parsed.hostname.toLowerCase();
+        const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
         if (
+          !h ||
           h === 'localhost' ||
+          h.endsWith('.local') ||
+          h.endsWith('.internal') ||
           h === '::1' ||
+          h === '::' ||
+          h.startsWith('fc') ||
+          h.startsWith('fd') ||
+          /^fe[89ab]/.test(h) ||
+          h.startsWith('0.') ||
           h.startsWith('127.') ||
           h.startsWith('10.') ||
           h.startsWith('192.168.') ||
           h.startsWith('169.254.') ||
+          /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) ||
           /^172\.(1[6-9]|2\d|3[01])\./.test(h)
         ) {
           return false;
@@ -717,6 +797,11 @@ export type UploadKind = z.infer<typeof uploadKindSchema>;
 export type PresignUploadInput = z.infer<typeof presignUploadSchema>;
 export type AttachmentInput = z.infer<typeof attachmentInputSchema>;
 export type PollInput = z.infer<typeof pollInputSchema>;
+export type ChecklistInput = z.infer<typeof checklistInputSchema>;
+export type ChecklistActionInput = z.infer<typeof checklistActionSchema>;
+export type ConversationMetaInput = z.infer<typeof conversationMetaSchema>;
+export type UpdateFoldersInput = z.infer<typeof updateFoldersSchema>;
+export type CreateReminderInput = z.infer<typeof createReminderSchema>;
 export type SendMessageInput = z.input<typeof sendMessageSchema>;
 export type EditMessageInput = z.infer<typeof editMessageSchema>;
 export type DeleteMessageInput = z.infer<typeof deleteMessageSchema>;

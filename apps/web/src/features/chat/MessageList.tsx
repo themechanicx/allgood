@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ConversationDTO, MessageDTO } from '@chat/shared';
 import { ArrowDown, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWallpaperStore } from '@/stores/wallpaper';
 import { cn } from '@/lib/utils';
 import { formatDateSeparator, getSenderName, isSameLocalDay } from './format';
 import { MessageBubble } from './MessageBubble';
@@ -25,6 +26,8 @@ interface MessageListProps {
   onReply?: (message: MessageDTO) => void;
   onEdit?: (message: MessageDTO) => void;
   onDelete?: (messageId: string) => void;
+  onDeleteForMe?: (messageId: string) => void;
+  onRemind?: (message: MessageDTO) => void;
   onReact?: (messageId: string, emoji: string) => void;
   onVotePoll?: (messageId: string, optionId: string) => void;
   onReveal?: (messageId: string) => void;
@@ -54,6 +57,8 @@ export function MessageList({
   onReply,
   onEdit,
   onDelete,
+  onDeleteForMe,
+  onRemind,
   onReact,
   onVotePoll,
   onReveal,
@@ -74,6 +79,15 @@ export function MessageList({
   const restoreScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
 
   const [showNewPill, setShowNewPill] = useState(false);
+  const hydrateWallpaper = useWallpaperStore((s) => s.hydrate);
+  const wallpaperClass = useWallpaperStore((s) => {
+    const chosen = s.byConv[conversation.id] ?? s.globalWallpaper;
+    return `relay-wp-${chosen}`;
+  });
+
+  useEffect(() => {
+    hydrateWallpaper();
+  }, [hydrateWallpaper]);
 
   // Reset scroll tracking when switching conversations.
   useEffect(() => {
@@ -201,7 +215,7 @@ export function MessageList({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col relay-chat-wallpaper">
+    <div className={cn('relative flex min-h-0 flex-1 flex-col', wallpaperClass)}>
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -303,6 +317,8 @@ export function MessageList({
                     onReply={onReply}
                     onEdit={onEdit}
                     onDelete={onDelete}
+                    onDeleteForMe={onDeleteForMe}
+                    onRemind={onRemind}
                     onReact={onReact}
                     onVotePoll={onVotePoll}
                     onReveal={onReveal}

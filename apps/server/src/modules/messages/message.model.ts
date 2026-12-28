@@ -19,6 +19,7 @@ const MESSAGE_TYPES: MessageType[] = [
   'file',
   'audio',
   'poll',
+  'checklist',
   'event',
   'location',
   'contact',
@@ -74,6 +75,18 @@ export interface IMessageEphemeral {
   expiresAt?: Date | null;
 }
 
+export interface IMessageChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+  doneBy?: Types.ObjectId | null;
+}
+
+export interface IMessageChecklist {
+  title: string;
+  items: IMessageChecklistItem[];
+}
+
 export interface IMessage {
   conversationId: Types.ObjectId;
   senderId: Types.ObjectId | null;
@@ -81,12 +94,16 @@ export interface IMessage {
   text: string;
   clientId: string;
   deliveredTo: Types.ObjectId[];
+  deletedFor?: Types.ObjectId[];
   attachment?: IMessageAttachment | null;
   replyTo?: IMessageReplyTo | null;
   reactions: IMessageReaction[];
   editedAt?: Date | null;
   deletedAt?: Date | null;
   poll?: IMessagePoll | null;
+  checklist?: IMessageChecklist | null;
+  viewOnce?: boolean;
+  viewedBy?: Types.ObjectId[];
   callInfo?: IMessageCallInfo | null;
   ephemeral?: IMessageEphemeral | null;
   silent?: boolean;
@@ -140,6 +157,10 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
       type: [Schema.Types.ObjectId],
       default: [],
       required: true,
+    },
+    deletedFor: {
+      type: [Schema.Types.ObjectId],
+      default: [],
     },
     attachment: {
       type: new Schema<IMessageAttachment>(
@@ -210,6 +231,37 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
         { _id: false },
       ),
       default: null,
+    },
+    checklist: {
+      type: new Schema<IMessageChecklist>(
+        {
+          title: { type: String, required: true },
+          items: {
+            type: [
+              new Schema<IMessageChecklistItem>(
+                {
+                  id: { type: String, required: true },
+                  text: { type: String, required: true },
+                  done: { type: Boolean, default: false },
+                  doneBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+                },
+                { _id: false },
+              ),
+            ],
+            default: [],
+          },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    viewOnce: {
+      type: Boolean,
+      default: false,
+    },
+    viewedBy: {
+      type: [Schema.Types.ObjectId],
+      default: [],
     },
     callInfo: {
       type: new Schema<IMessageCallInfo>(
@@ -400,6 +452,24 @@ messageSchema.method(
               })),
             }
           : null,
+      checklist:
+        !isDeleted && this.checklist
+          ? {
+              title: this.checklist.title,
+              items: this.checklist.items.map((item) => ({
+                id: item.id,
+                text: item.text,
+                done: Boolean(item.done),
+                doneBy: item.doneBy ? item.doneBy.toString() : null,
+              })),
+            }
+          : null,
+      ...(this.viewOnce
+        ? {
+            viewOnce: true,
+            viewedBy: (this.viewedBy ?? []).map((id) => id.toString()),
+          }
+        : {}),
       callInfo: this.callInfo
         ? {
             callId: this.callInfo.callId,

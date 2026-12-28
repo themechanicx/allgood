@@ -1,5 +1,6 @@
 import {
   addMembersSchema,
+  conversationMetaSchema,
   createDirectSchema,
   createGroupSchema,
   groupSettingsSchema,
@@ -7,6 +8,7 @@ import {
   pinMessageSchema,
   updateGroupSchema,
   type AddMembersInput,
+  type ConversationMetaInput,
   type CreateDirectInput,
   type CreateGroupInput,
   type GroupSettingsInput,
@@ -172,6 +174,39 @@ export function createConversationRouter({
         body.unread,
       );
       res.status(200).json(conversation);
+    }),
+  );
+
+  router.patch(
+    '/:id/meta',
+    validate(conversationMetaSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as ConversationMetaInput;
+      const conversation = await conversationService.updateMemberMeta(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        body,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.post(
+    '/:id/clear',
+    asyncHandler(async (req, res) => {
+      const conversation = await conversationService.clearChat(
+        getActorId(req.userId),
+        req.params.id ?? '',
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.delete(
+    '/:id',
+    asyncHandler(async (req, res) => {
+      await conversationService.deleteChat(getActorId(req.userId), req.params.id ?? '');
+      res.status(204).send();
     }),
   );
 

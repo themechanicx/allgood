@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { CallHistoryItemDTO } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
@@ -16,6 +17,28 @@ export interface CallRouterDeps {
   callService: CallService;
   conversationService: ConversationService;
   storage?: StorageService;
+  pushSigningSecret?: string;
+}
+
+export function signCallRejectToken(callId: string, userId: string, secret: string, expSec: number): string {
+  const hmac = crypto
+    .createHmac('sha256', secret)
+    .update(`call-reject:${callId}:${userId}:${expSec}`)
+    .digest('base64url');
+  return `${expSec}.${hmac}`;
+}
+
+export function verifyCallRejectToken(callId: string, userId: string, token: string, secret: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [expRaw, sig] = parts;
+  if (!expRaw || !sig || !/^\d+$/.test(expRaw)) return false;
+  const expSec = Number.parseInt(expRaw, 10);
+  if (!Number.isFinite(expSec) || expSec < Math.floor(Date.now() / 1000)) return false;
+  const expected = signCallRejectToken(callId, userId, secret, expSec);
+  const a = Buffer.from(token);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 export function createCallRouter({
@@ -24,8 +47,29 @@ export function createCallRouter({
   callService,
   conversationService,
   storage,
+  pushSigningSecret,
 }: CallRouterDeps): Router {
   const router = Router();
+
+  // Dedicated HMAC-authenticated endpoint so Service Worker "Decline" works without Bearer token.
+  router.post(
+    '/:callId/reject-push',
+    asyncHandler(async (req, res) => {
+      const callId = req.params.callId ?? '';
+      const body = (req.body ?? {}) as { userId?: string; rejectToken?: string };
+      if (
+        !pushSigningSecret ||
+        typeof body.userId !== 'string' ||
+        typeof body.rejectToken !== 'string' ||
+        !verifyCallRejectToken(callId, body.userId, body.rejectToken, pushSigningSecret)
+      ) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Invalid reject token');
+      }
+      await callService.reject(body.userId, callId);
+      res.status(200).json({ ok: true });
+    }),
+  );
+
   router.use(requireAuth);
 
   router.get(
@@ -56,7 +100,16 @@ export function createCallRouter({
       const actorOid = parseObjectId(req.userId, 'user ID');
       const actorHex = actorOid.toString();
 
-      const convs = await Conversation.find({ 'members.userId': actorOid })
+      const now = new Date();
+      const convs = await Conversation.find({
+        members: {
+          $elemMatch: {
+            userId: actorOid,
+            $or: [{ hiddenAt: null }, { hiddenAt: { $exists: false } }],
+          },
+        },
+        $or: [{ isEphemeralRoom: { $ne: true } }, { expiresAt: { $gt: now } }],
+      })
         .select({ _id: 1, type: 1, name: 1, members: 1 })
         .lean();
       if (convs.length === 0) {
@@ -71,13 +124,22 @@ export function createCallRouter({
         conversationId: { $in: convIds },
         type: 'call',
         callInfo: { $ne: null },
+        deletedFor: { $ne: actorOid },
       })
         .sort({ createdAt: -1 })
-        .limit(50)
+        .limit(80)
         .lean();
 
+      const visibleMessages = messages
+        .filter((m) => {
+          const conv = convMap.get(m.conversationId.toString());
+          const mem = conv?.members.find((x) => x.userId.toString() === actorHex);
+          return !mem?.clearedBefore || m.createdAt.getTime() > mem.clearedBefore.getTime();
+        })
+        .slice(0, 50);
+
       const peerIds = new Set<string>();
-      for (const m of messages) {
+      for (const m of visibleMessages) {
         const conv = convMap.get(m.conversationId.toString());
         if (conv?.type === 'direct') {
           const other = conv.members.find((mem) => mem.userId.toString() !== actorHex);
@@ -103,7 +165,7 @@ export function createCallRouter({
         ]),
       );
 
-      const items: CallHistoryItemDTO[] = messages
+      const items: CallHistoryItemDTO[] = visibleMessages
         .filter((m) => m.callInfo != null)
         .map((m) => {
           const conv = convMap.get(m.conversationId.toString());
@@ -131,6 +193,17 @@ export function createCallRouter({
         });
 
       res.status(200).json(items);
+    }),
+  );
+
+  router.post(
+    '/:callId/reject',
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      await callService.reject(req.userId, req.params.callId ?? '');
+      res.status(200).json({ ok: true });
     }),
   );
 

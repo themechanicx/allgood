@@ -22,7 +22,7 @@ import { BotUpdate } from '../../modules/bots/botUpdate.model.js';
 import { BusinessProfile } from '../../modules/business/business.model.js';
 import { Conversation } from '../../modules/conversations/conversation.model.js';
 import { Message } from '../../modules/messages/message.model.js';
-import { parseObjectId, type MessageService } from '../../modules/messages/message.service.js';
+import { parseObjectId, redactUnrevealedWhisper, type MessageService } from '../../modules/messages/message.service.js';
 import { areUsersBlocked } from '../../modules/safety/blocks.js';
 import { User } from '../../modules/users/user.model.js';
 import type { SocketHandlerContext } from '../io.js';
@@ -121,6 +121,8 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             type: parsed.data.type,
             attachment: parsed.data.attachment,
             poll: parsed.data.poll,
+            checklist: parsed.data.checklist,
+            viewOnce: parsed.data.viewOnce,
             event: parsed.data.event,
             location: parsed.data.location,
             contactCard: parsed.data.contactCard,
@@ -149,11 +151,21 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             { timestamps: false },
           ).catch(() => undefined);
           if (message.ephemeral && !message.ephemeral.expiresAt) {
-            const redacted: MessageDTO = { ...message, text: '', attachment: null };
+            const redacted = redactUnrevealedWhisper(message);
             const conv = await Conversation.findById(convId, { 'members.userId': 1 }).lean();
             for (const m of conv?.members ?? []) {
               const mid = m.userId.toString();
               emitter.toUser(mid, 'message:new', mid === userId ? message : redacted);
+            }
+          } else if (message.viewOnce) {
+            const conv = await Conversation.findById(convId, { 'members.userId': 1 }).lean();
+            for (const m of conv?.members ?? []) {
+              const mid = m.userId.toString();
+              emitter.toUser(mid, 'message:new', {
+                ...message,
+                attachment: message.attachment ? { ...message.attachment, url: '' } : null,
+                viewOnceState: mid === userId ? 'sent' : 'unopened',
+              });
             }
           } else {
             emitter.toConversation(convId, 'message:new', message);
@@ -165,7 +177,7 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
               members: 1,
               isSecretChat: 1,
             }).lean();
-            if (!convFull || convFull.isSecretChat) return;
+            if (!convFull || convFull.isSecretChat || message.ephemeral) return;
             const otherIds = convFull.members
               .map((m) => m.userId.toString())
               .filter((id) => id !== userId);
@@ -361,7 +373,9 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
           parsed.data.conversationId,
           parsed.data.messageId,
         );
-        emitter.toConversation(updated.conversationId, 'message:updated', updated);
+        if (updated.newlyRevealed) {
+          emitter.toConversation(updated.conversationId, 'message:updated', updated);
+        }
         safeAck({ ok: true, message: updated });
       } catch (err) {
         safeAck({ ok: false, error: err instanceof HttpError ? err.code : 'INTERNAL_ERROR' });

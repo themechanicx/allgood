@@ -1,13 +1,18 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useParams, usePathname, useRouter } from 'next/navigation';
-import { WifiOff } from 'lucide-react';
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import type { ActiveCallDTO } from '@chat/shared';
+import { Bell, WifiOff, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { apiFetch } from '@/lib/api';
+import { getPushState, subscribeWebPush, syncPushSubscriptionIfGranted } from '@/lib/push';
 import { cn } from '@/lib/utils';
 import { DemoBanner } from '@/features/demo/DemoBanner';
 import { CallOverlay } from '@/features/calls/CallOverlay';
 import { IncomingCallModal } from '@/features/calls/IncomingCallModal';
+import { useCallStore } from '@/features/calls/useCallStore';
+import { callManager } from '@/features/calls/webrtc';
 import { ensureDeviceKeyRegistered } from '@/features/e2ee/e2eeStore';
 import { useAuth } from '@/stores/auth';
 import { useNavStore } from '@/stores/nav';
@@ -19,14 +24,56 @@ interface ChatShellProps {
   children: ReactNode;
 }
 
+function CallDeepLinkWatcher({ meId, pathname }: { meId: string; pathname: string | null }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const handledCallParamRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const incomingCallId = searchParams?.get('incomingCall');
+    if (!incomingCallId || !meId) return;
+    const autoAnswer = searchParams?.get('autoAnswer') === '1';
+    const marker = `${incomingCallId}:${autoAnswer ? '1' : '0'}`;
+    if (handledCallParamRef.current === marker) return;
+    handledCallParamRef.current = marker;
+
+    void apiFetch<{ calls: ActiveCallDTO[] }>('/api/calls/incoming')
+      .then((res) => {
+        const match = res.calls.find((c) => c.callId === incomingCallId);
+        if (match) {
+          if (autoAnswer) {
+            if (useCallStore.getState().activeCall) {
+              toast.info('Already in a call — end it before answering another');
+            } else {
+              void callManager.acceptCall(match);
+            }
+          } else {
+            useCallStore.getState().setIncomingCall(match);
+          }
+        } else {
+          toast.info('This call has already ended');
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        router.replace(pathname || '/chat');
+      });
+  }, [searchParams, meId, pathname, router]);
+
+  return null;
+}
+
 export function ChatShell({ children }: ChatShellProps) {
   useRealtime();
   const router = useRouter();
   const pathname = usePathname();
   const meId = useAuth((s) => s.user?.id ?? '');
+  const isDemo = useAuth((s) => Boolean(s.user?.isDemo));
   const activeSection = useNavStore((s) => s.activeSection);
   const markVisitedChatList = useNavStore((s) => s.markVisitedChatList);
   const [offline, setOffline] = useState(false);
+  const [showPushPrompt, setShowPushPrompt] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
 
   const lastBackPressRef = useRef(0);
   const pushedRootSentinelRef = useRef(false);
@@ -36,7 +83,41 @@ export function ChatShell({ children }: ChatShellProps) {
     if (meId) {
       void ensureDeviceKeyRegistered(meId).catch(() => undefined);
     }
-  }, [meId]);
+    if (meId && !isDemo) {
+      void syncPushSubscriptionIfGranted().then((status) => {
+        if (status === 'disabled') {
+          const dismissed =
+            typeof window !== 'undefined' &&
+            window.sessionStorage.getItem('relay_push_banner_dismissed') === '1';
+          if (!dismissed) {
+            void getPushState().then((st) => {
+              if (st === 'disabled') setShowPushPrompt(true);
+            });
+          }
+        }
+      });
+    }
+  }, [meId, isDemo]);
+
+  const handleEnablePush = async () => {
+    setEnablingPush(true);
+    try {
+      const next = await subscribeWebPush();
+      if (next === 'enabled') {
+        setShowPushPrompt(false);
+        toast.success('Call & message alerts enabled');
+      } else if (next === 'denied') {
+        setShowPushPrompt(false);
+        toast.error('Notifications blocked — allow them in browser settings');
+      } else {
+        toast.error('Push notifications unavailable in this browser');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not enable notifications');
+    } finally {
+      setEnablingPush(false);
+    }
+  };
 
   useEffect(() => {
     const sync = () => setOffline(typeof navigator !== 'undefined' ? !navigator.onLine : false);
@@ -126,7 +207,41 @@ export function ChatShell({ children }: ChatShellProps) {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
+      <Suspense fallback={null}>
+        <CallDeepLinkWatcher meId={meId} pathname={pathname} />
+      </Suspense>
       <DemoBanner />
+      {showPushPrompt && !offline ? (
+        <div
+          role="region"
+          aria-label="Enable call notifications"
+          className="flex shrink-0 items-center justify-center gap-2.5 border-b border-[#25D366]/30 bg-[#E8F5EC] px-3 py-1.5 text-xs text-[#075E54] dark:bg-[#14332a] dark:text-[#b7f7cc]"
+        >
+          <Bell className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate font-medium">
+            Turn on call &amp; message alerts when Relay is closed
+          </span>
+          <button
+            type="button"
+            disabled={enablingPush}
+            onClick={() => void handleEnablePush()}
+            className="shrink-0 rounded-full bg-[#075E54] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#054c44] dark:bg-[#25D366] dark:text-[#04241a]"
+          >
+            {enablingPush ? 'Enabling…' : 'Enable'}
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss notification prompt"
+            onClick={() => {
+              setShowPushPrompt(false);
+              window.sessionStorage.setItem('relay_push_banner_dismissed', '1');
+            }}
+            className="rounded-full p-0.5 opacity-70 hover:opacity-100"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
       {offline ? (
         <div
           role="status"

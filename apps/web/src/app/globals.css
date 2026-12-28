@@ -180,7 +180,8 @@ body {
 }
 
 /* Subtle offline geometric chat wallpaper echoing Relay brand identity. */
-.relay-chat-wallpaper {
+.relay-chat-wallpaper,
+.relay-wp-default {
   background-color: var(--wallpaper-bg);
   background-image:
     radial-gradient(circle at 22px 22px, var(--wallpaper-ink) 2px, transparent 2.4px),
@@ -188,6 +189,62 @@ body {
     linear-gradient(135deg, transparent 47%, var(--wallpaper-ink) 47.6%, var(--wallpaper-ink) 48.2%, transparent 48.8%),
     linear-gradient(45deg, transparent 48%, var(--wallpaper-ink) 48.5%, var(--wallpaper-ink) 49%, transparent 49.5%);
   background-size: 92px 92px, 92px 92px, 64px 64px, 84px 84px;
+}
+
+.relay-wp-sage {
+  background-color: #e4f3ea;
+  background-image: radial-gradient(circle at 18px 18px, rgba(7, 94, 84, 0.08) 1.5px, transparent 2px);
+  background-size: 36px 36px;
+}
+html.dark .relay-wp-sage {
+  background-color: #0d211b;
+  background-image: radial-gradient(circle at 18px 18px, rgba(37, 211, 102, 0.08) 1.5px, transparent 2px);
+}
+
+.relay-wp-ocean {
+  background: linear-gradient(160deg, #e7f4fb 0%, #dceef7 50%, #e9f6f3 100%);
+}
+html.dark .relay-wp-ocean {
+  background: linear-gradient(160deg, #0b1a24 0%, #0d2230 55%, #0c211f 100%);
+}
+
+.relay-wp-sand {
+  background: linear-gradient(160deg, #f8f1e6 0%, #f1e6d3 100%);
+}
+html.dark .relay-wp-sand {
+  background: linear-gradient(160deg, #211c15 0%, #1a1611 100%);
+}
+
+.relay-wp-grid {
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(to right, rgba(7, 94, 84, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(7, 94, 84, 0.07) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+html.dark .relay-wp-grid {
+  background-color: #0b141a;
+  background-image:
+    linear-gradient(to right, rgba(37, 211, 102, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(37, 211, 102, 0.07) 1px, transparent 1px);
+}
+
+.relay-wp-minimal {
+  background-color: var(--bg);
+  background-image: none;
+}
+
+.relay-wp-midnight {
+  background: linear-gradient(180deg, #09352f 0%, #062521 100%);
+}
+
+.relay-wp-starlight {
+  background-color: #102027;
+  background-image:
+    radial-gradient(circle at 20px 30px, rgba(255, 255, 255, 0.14) 1px, transparent 1.5px),
+    radial-gradient(circle at 70px 15px, rgba(37, 211, 102, 0.2) 1.2px, transparent 1.8px),
+    radial-gradient(circle at 48px 62px, rgba(255, 255, 255, 0.1) 1px, transparent 1.5px);
+  background-size: 96px 84px;
 }
 
 /* Deep emerald atmospheric hero surface matching the Relay splash screen. */

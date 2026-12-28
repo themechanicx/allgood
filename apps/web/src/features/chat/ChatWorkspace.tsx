@@ -15,12 +15,23 @@ import { encryptForPeer, ensureDeviceKeyRegistered } from '@/features/e2ee/e2eeS
 import { SafetyNumberDialog } from '@/features/e2ee/SafetyNumberDialog';
 import { BusinessStorefrontDrawer } from '@/features/platform/BusinessStorefrontDrawer';
 import { RoomBanner } from '@/features/rooms/RoomBanner';
+import { WallpaperPickerDialog } from '@/features/settings/WallpaperPickerDialog';
 import { apiFetch } from '@/lib/api';
+import { useChatLockStore } from '@/lib/chatLock';
 import { getSocket } from '@/lib/socket';
 import { useAuth } from '@/stores/auth';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { ChatAiBar } from './ChatAiBar';
 import { ChatHeader } from './ChatHeader';
+import { ChatLockGate } from './ChatLockGate';
 import { Composer } from './Composer';
-import { formatTypingText, getOtherMember } from './format';
+import { formatTypingText, getConversationTitle, getOtherMember, getSenderName } from './format';
 import { ForwardDialog } from './ForwardDialog';
 import { GroupInfoSheet } from './GroupInfoSheet';
 import { upsertMessageInPages, type MessagesInfiniteData } from './messageCache';
@@ -30,10 +41,13 @@ import { ReportDialog } from './ReportDialog';
 import {
   CONVERSATIONS_QUERY_KEY,
   getMessagesQueryKey,
+  useClearChat,
   useConversations,
   useCreateDirectConversation,
+  useDeleteChat,
   useMarkUnread,
   usePinMessage,
+  useUpdateConversationMeta,
 } from './useConversations';
 import { useMessages } from './useMessages';
 import { selectTypingUsers, useTypingStore } from './useTypingStore';
@@ -61,14 +75,24 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
   const [jumpToId, setJumpToId] = useState<string | null>(null);
   const [safetyOpen, setSafetyOpen] = useState(false);
   const [storeOpen, setStoreOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'clear' | 'delete' | null>(null);
+  const [remindTarget, setRemindTarget] = useState<MessageDTO | null>(null);
+  const [remindCustom, setRemindCustom] = useState('');
   const activeCall = useCallStore((s) => s.activeCallsByConv[conversationId] ?? null);
+  const unlockedConv = useChatLockStore((s) => Boolean(s.unlockedConvIds[conversationId]));
 
   const { data: conversations, isLoading: isLoadingConversations } = useConversations();
   const pinMutation = usePinMessage(conversationId);
   const markUnreadMutation = useMarkUnread(conversationId);
+  const metaMutation = useUpdateConversationMeta(conversationId);
+  const clearMutation = useClearChat(conversationId);
+  const deleteMutation = useDeleteChat(conversationId);
   const createDirectMutation = useCreateDirectConversation();
 
   const conversation = conversations?.find((conv) => conv.id === conversationId) ?? null;
+  const isChatLocked = Boolean(conversation?.locked && !unlockedConv);
 
   const contacts = useMemo<ContactCardDTO[]>(() => {
     const map = new Map<string, ContactCardDTO>();
@@ -99,11 +123,26 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     sendRichMessage,
     editMessage,
     deleteMessage,
+    deleteMessageForMe,
     reactMessage,
     votePoll,
     revealMessage,
     retryMessage,
-  } = useMessages(conversationId);
+  } = useMessages(conversationId, { enabled: !isChatLocked });
+
+  const aiMessages = useMemo(
+    () =>
+      conversation
+        ? messages
+            .filter((m) => !m.deletedAt && m.type === 'text' && m.text.trim())
+            .map((m) => ({
+              senderName: getSenderName(m.senderId, conversation),
+              text: m.text,
+              isOwn: m.senderId === meId,
+            }))
+        : [],
+    [conversation, messages, meId],
+  );
 
   const typingUserIds = useTypingStore(selectTypingUsers(conversationId));
   const typingLabel = conversation ? formatTypingText(typingUserIds, conversation, meId) : null;
@@ -140,19 +179,19 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
   }, [conversationId, searchOpen, searchQuery]);
 
   useEffect(() => {
-    if (!meId || messages.length === 0) return;
+    if (!meId || isChatLocked || messages.length === 0) return;
     flushDeliveredReceipts(getSocket(), conversationId, messages, meId);
-  }, [conversationId, meId, messages]);
+  }, [conversationId, isChatLocked, meId, messages]);
 
   useEffect(() => {
-    if (!meId || !conversation || !latestConfirmedId) return;
+    if (!meId || isChatLocked || !conversation || !latestConfirmedId) return;
     if (!isDocumentActive()) return;
     if (!shouldEmitReadReceipt(conversation, meId, latestConfirmedId)) return;
 
     const socket = getSocket();
     if (!socket.connected) return;
     socket.emit('message:read', { conversationId, messageId: latestConfirmedId });
-  }, [conversation, conversationId, latestConfirmedId, meId]);
+  }, [conversation, conversationId, isChatLocked, latestConfirmedId, meId]);
 
   const handleToggleStar = async (messageId: string, nextStarred: boolean) => {
     try {
@@ -209,6 +248,89 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     }
   };
 
+  const handleTogglePinChat = () => {
+    if (!conversation) return;
+    const nextPinned = !conversation.pinnedAt;
+    metaMutation.mutate(
+      { pinned: nextPinned },
+      {
+        onSuccess: () => toast.success(nextPinned ? 'Chat pinned' : 'Chat unpinned'),
+        onError: () => toast.error('Could not update pin'),
+      },
+    );
+  };
+
+  const handleToggleArchiveChat = () => {
+    if (!conversation) return;
+    const nextArchived = !conversation.archived;
+    metaMutation.mutate(
+      { archived: nextArchived },
+      {
+        onSuccess: () => {
+          toast.success(nextArchived ? 'Chat archived' : 'Chat unarchived');
+          if (nextArchived) router.push('/chat');
+        },
+        onError: () => toast.error('Could not update archive'),
+      },
+    );
+  };
+
+  const handleToggleLockChat = () => {
+    if (!conversation) return;
+    const nextLocked = !conversation.locked;
+    metaMutation.mutate(
+      { locked: nextLocked },
+      {
+        onSuccess: () => {
+          if (nextLocked) {
+            useChatLockStore.getState().lockConversation(conversationId);
+          }
+          toast.success(nextLocked ? 'Chat locked' : 'Chat unlocked');
+        },
+        onError: () => toast.error('Could not update chat lock'),
+      },
+    );
+  };
+
+  const handleConfirmChatAction = () => {
+    if (confirmAction === 'clear') {
+      clearMutation.mutate(undefined, {
+        onSuccess: () => {
+          setConfirmAction(null);
+          toast.success('Chat history cleared for you');
+        },
+        onError: () => toast.error('Could not clear chat'),
+      });
+    } else if (confirmAction === 'delete') {
+      deleteMutation.mutate(undefined, {
+        onSuccess: () => {
+          setConfirmAction(null);
+          toast.success('Chat deleted');
+          router.replace('/chat');
+        },
+        onError: () => toast.error('Could not delete chat'),
+      });
+    }
+  };
+
+  const handleScheduleReminder = async (remindAtIso: string) => {
+    if (!remindTarget) return;
+    try {
+      await apiFetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(remindTarget.id)}/remind`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ remindAt: remindAtIso }),
+        },
+      );
+      setRemindTarget(null);
+      setRemindCustom('');
+      toast.success('Reminder saved — we’ll alert you when it’s due');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not set reminder');
+    }
+  };
+
   const handleMessageContact = async (targetUserId: string) => {
     try {
       const conv = await createDirectMutation.mutateAsync({ userId: targetUserId });
@@ -247,6 +369,16 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     );
   }
 
+  if (conversation.locked && !unlockedConv) {
+    return (
+      <ChatLockGate
+        userId={meId}
+        conversationId={conversationId}
+        conversationTitle={getConversationTitle(conversation, meId)}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {conversation.isEphemeralRoom && conversation.roomCode ? (
@@ -264,7 +396,14 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
           setSearchQuery('');
           setSearchResults([]);
         }}
+        onToggleAi={() => setAiOpen((v) => !v)}
         onMarkUnread={handleMarkUnread}
+        onTogglePin={handleTogglePinChat}
+        onToggleArchive={handleToggleArchiveChat}
+        onToggleLock={handleToggleLockChat}
+        onOpenWallpaper={() => setWallpaperOpen(true)}
+        onClearChat={() => setConfirmAction('clear')}
+        onDeleteChat={() => setConfirmAction('delete')}
         onToggleBlock={() => void handleToggleBlock()}
         onReport={() => {
           const other = conversation.type === 'direct' ? getOtherMember(conversation, meId) : null;
@@ -327,6 +466,27 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         </div>
       ) : null}
 
+      {aiOpen ? (
+        <ChatAiBar
+          messages={aiMessages}
+          lastIncomingText={
+            [...messages]
+              .reverse()
+              .find((m) => !m.deletedAt && m.type === 'text' && m.senderId !== meId)?.text ?? ''
+          }
+          onUseReply={(reply) => {
+            if (!conversation.isSecretChat) {
+              sendMessage(reply);
+              setAiOpen(false);
+            } else {
+              toast.info('Smart reply copied — paste in secret chat');
+              void navigator.clipboard?.writeText(reply).catch(() => undefined);
+            }
+          }}
+          onClose={() => setAiOpen(false)}
+        />
+      ) : null}
+
       {conversation.pinnedMessage ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3 py-1.5 text-xs sm:px-4">
           <button
@@ -375,6 +535,8 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
           setEditingMessage(msg);
         }}
         onDelete={deleteMessage}
+        onDeleteForMe={(id) => void deleteMessageForMe(id)}
+        onRemind={(msg) => setRemindTarget(msg)}
         onReact={reactMessage}
         onVotePoll={votePoll}
         onReveal={revealMessage}
@@ -507,6 +669,99 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
           meId={meId}
         />
       ) : null}
+
+      <WallpaperPickerDialog
+        open={wallpaperOpen}
+        onOpenChange={setWallpaperOpen}
+        conversationId={conversationId}
+      />
+
+      <Dialog open={Boolean(confirmAction)} onOpenChange={(o) => { if (!o) setConfirmAction(null); }}>
+        <DialogContent className="sm:max-w-xs">
+          <DialogHeader>
+            <DialogTitle>{confirmAction === 'clear' ? 'Clear chat?' : 'Delete chat?'}</DialogTitle>
+            <DialogDescription>
+              {confirmAction === 'clear'
+                ? 'This clears message history only for you. The other person keeps their copy.'
+                : conversation.type === 'group'
+                  ? 'You will leave this group and remove it from your chat list.'
+                  : 'This hides and clears this chat from your list. The other person keeps their copy, and new messages will reopen it.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setConfirmAction(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={clearMutation.isPending || deleteMutation.isPending}
+              onClick={handleConfirmChatAction}
+            >
+              {confirmAction === 'clear' ? 'Clear chat' : 'Delete chat'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(remindTarget)} onOpenChange={(o) => { if (!o) setRemindTarget(null); }}>
+        <DialogContent className="sm:max-w-xs">
+          <DialogHeader>
+            <DialogTitle>Remind me</DialogTitle>
+            <DialogDescription>Pick when Relay should send you a reminder alert.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleScheduleReminder(new Date(Date.now() + 15 * 60_000).toISOString())}
+            >
+              In 15 minutes
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleScheduleReminder(new Date(Date.now() + 60 * 60_000).toISOString())}
+            >
+              In 1 hour
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const tomorrow = new Date();
+                tomorrow.setDate(tomorrow.getDate() + 1);
+                tomorrow.setHours(9, 0, 0, 0);
+                void handleScheduleReminder(tomorrow.toISOString());
+              }}
+            >
+              Tomorrow · 9:00 AM
+            </Button>
+            <div className="flex gap-1.5 pt-1">
+              <input
+                type="datetime-local"
+                value={remindCustom}
+                onChange={(e) => setRemindCustom(e.target.value)}
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs"
+              />
+              <Button
+                size="sm"
+                disabled={!remindCustom}
+                onClick={() => {
+                  const parsed = new Date(remindCustom);
+                  if (Number.isNaN(parsed.getTime())) {
+                    toast.error('Enter a valid date and time');
+                    return;
+                  }
+                  void handleScheduleReminder(parsed.toISOString());
+                }}
+              >
+                Set
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

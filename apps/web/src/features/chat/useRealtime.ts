@@ -11,6 +11,7 @@ import type {
   CallSdpInput,
   ConversationDTO,
   MessageDTO,
+  MessageReminderDTO,
   PublicUser,
 } from '@chat/shared';
 import { useQueryClient } from '@tanstack/react-query';
@@ -58,6 +59,8 @@ const CONTENT_TYPES = new Set([
   'file',
   'audio',
   'poll',
+  'checklist',
+  'event',
   'location',
   'contact',
   'sticker',
@@ -493,6 +496,19 @@ export function useRealtime(): void {
       if (openId) {
         markOpenConversationRead(openId);
       }
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        syncPendingIncomingCalls();
+      }
+    };
+
+    const onReminderDue = (reminder: MessageReminderDTO) => {
+      toast.info(`Reminder: ${reminder.note || reminder.messagePreview}`, {
+        duration: 10_000,
+        action: {
+          label: 'Open chat',
+          onClick: () => router.push(`/chat/${reminder.conversationId}`),
+        },
+      });
     };
 
     socket.on('connect', onConnect);
@@ -518,6 +534,7 @@ export function useRealtime(): void {
     socket.on('call:collab', onCallCollab);
     socket.on('call:full', onCallFull);
     socket.on('call:ended', onCallEnded);
+    socket.on('reminder:due', onReminderDue);
 
     const onOnline = () => {
       flushOutbox();
@@ -552,6 +569,7 @@ export function useRealtime(): void {
       socket.off('call:collab', onCallCollab);
       socket.off('call:full', onCallFull);
       socket.off('call:ended', onCallEnded);
+      socket.off('reminder:due', onReminderDue);
 
       window.removeEventListener('focus', onFocusOrVisibility);
       window.removeEventListener('online', onOnline);

@@ -8,6 +8,7 @@ import { connectDb as defaultConnectDb, disconnectDb as defaultDisconnectDb } fr
 import { createLogger } from './lib/logger.js';
 import { createStorageService, type StorageService } from './lib/storage.js';
 import { createTokenService } from './modules/auth/tokens.js';
+import { signCallRejectToken } from './modules/calls/call.routes.js';
 import { createCallService, type CallService } from './modules/calls/call.service.js';
 import { createIceService } from './modules/calls/ice.service.js';
 import { Conversation } from './modules/conversations/conversation.model.js';
@@ -143,6 +144,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   let stopCleanup: (() => void) | undefined;
   let ephemeralTimer: ReturnType<typeof setInterval> | undefined;
   let scheduledTimer: ReturnType<typeof setInterval> | undefined;
+  let reminderTimer: ReturnType<typeof setInterval> | undefined;
   let storage: StorageService | undefined;
 
   try {
@@ -199,7 +201,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       },
     };
 
-    const messageService = createMessageService({ storage, emitter });
+    const messageService = createMessageService({ storage, emitter, pushService });
 
     const conversationService = createConversationService({
       messageService,
@@ -217,16 +219,46 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       onCallInvite: async (call, recipientIds) => {
         if (!pushService.enabled) return;
         const initiator = call.participants.find((p) => p.userId === call.initiatorId);
-        const onlineMap = await presence.isOnline(recipientIds);
-        for (const recipientId of recipientIds) {
-          if (onlineMap[recipientId]) continue;
-          await pushService.notifyUser(recipientId, {
-            title: `Incoming ${call.kind} call`,
-            body: `${initiator?.name ?? 'Someone'} is calling you on Relay`,
-            url: `/chat/${call.conversationId}`,
-            tag: `call-${call.callId}`,
-          });
-        }
+        const expSec = Math.floor(Date.now() / 1000) + 120;
+        // Always send high-priority push even if presence says online, so phones whose background
+        // WebSocket hasn't timed out yet still ring reliably when data is active.
+        await Promise.allSettled(
+          recipientIds.map((recipientId) =>
+            pushService.notifyUser(recipientId, {
+              title: `Incoming ${call.kind} call`,
+              body: `${initiator?.name ?? 'Someone'} is calling you on Relay`,
+              url: `/chat/${call.conversationId}?incomingCall=${encodeURIComponent(call.callId)}`,
+              tag: `call-${call.callId}`,
+              urgency: 'high',
+              ttl: 60,
+              callId: call.callId,
+              kind: call.kind,
+              userId: recipientId,
+              rejectToken: signCallRejectToken(
+                call.callId,
+                recipientId,
+                config.JWT_REFRESH_SECRET,
+                expSec,
+              ),
+            }),
+          ),
+        );
+      },
+      onCallEnded: async (call, _reason, missedRecipientIds) => {
+        if (!pushService.enabled) return;
+        const initiator = call.participants.find((p) => p.userId === call.initiatorId);
+        await Promise.allSettled(
+          missedRecipientIds.map((recipientId) =>
+            pushService.notifyUser(recipientId, {
+              title: 'Missed call',
+              body: `Missed ${call.kind} call from ${initiator?.name ?? 'Someone'}`,
+              url: `/chat/${call.conversationId}`,
+              tag: `call-${call.callId}`,
+              urgency: 'normal',
+              ttl: 3600,
+            }),
+          ),
+        );
       },
     });
 
@@ -252,27 +284,62 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         presence.isOnline(recipientIds),
         User.findById(message.senderId, { name: 1 }).lean(),
       ]);
-      const body = message.ephemeral
-        ? 'Sent a whisper message'
-        : message.type === 'image'
-          ? 'Sent a photo'
-          : message.type === 'audio'
-            ? 'Sent a voice message'
-            : message.type === 'file'
-              ? `Sent ${message.attachment?.name ?? 'a file'}`
-              : message.type === 'poll'
-                ? `Poll: ${message.poll?.question ?? ''}`
-                : message.text.slice(0, 120);
+      const body = message.encryptedPayload
+        ? 'Encrypted message'
+        : message.viewOnce
+          ? message.type === 'video'
+            ? 'Sent a view-once video'
+            : 'Sent a view-once photo'
+          : message.ephemeral
+            ? 'Sent a whisper message'
+            : message.type === 'image'
+              ? 'Sent a photo'
+              : message.type === 'video'
+                ? 'Sent a video'
+                : message.type === 'audio'
+                  ? 'Sent a voice message'
+                  : message.type === 'file'
+                    ? `Sent ${message.attachment?.name ?? 'a file'}`
+                    : message.type === 'poll'
+                      ? `Poll: ${message.poll?.question ?? ''}`
+                      : message.type === 'checklist'
+                        ? `Checklist: ${message.checklist?.title ?? ''}`
+                        : message.type === 'event'
+                          ? `Event: ${message.event?.title ?? ''}`
+                          : message.type === 'location'
+                            ? 'Shared a location'
+                            : message.type === 'contact'
+                              ? `Shared contact: ${message.contactCard?.name ?? ''}`
+                              : message.type === 'sticker'
+                                ? `${message.sticker?.emoji ?? ''} Sticker`
+                                : message.text.slice(0, 120) || 'New message';
 
-      for (const recipientId of recipientIds) {
-        if (onlineMap[recipientId]) continue;
-        await pushService.notifyUser(recipientId, {
-          title: conv.type === 'group' ? (conv.name ?? 'Relay group') : (sender?.name ?? 'Relay'),
-          body: conv.type === 'group' ? `${sender?.name ?? 'Member'}: ${body}` : body,
-          url: `/chat/${conversationId}`,
-          tag: `conv-${conversationId}`,
-        });
-      }
+      const memberLockMap = new Map(
+        conv.members.map((m) => [m.userId.toString(), Boolean(m.locked)]),
+      );
+
+      await Promise.allSettled(
+        recipientIds.map(async (recipientId) => {
+          if (onlineMap[recipientId]) return;
+          const isLocked = memberLockMap.get(recipientId) === true;
+          await pushService.notifyUser(recipientId, {
+            title: isLocked
+              ? 'Relay'
+              : conv.type === 'group'
+                ? (conv.name ?? 'Relay group')
+                : (sender?.name ?? 'Relay'),
+            body: isLocked
+              ? 'New message'
+              : conv.type === 'group'
+                ? `${sender?.name ?? 'Member'}: ${body}`
+                : body,
+            url: `/chat/${conversationId}`,
+            tag: `conv-${conversationId}`,
+            urgency: conv.type === 'direct' ? 'high' : 'normal',
+            ttl: 3600,
+          });
+        }),
+      );
     };
 
     const app = createApp({
@@ -286,6 +353,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       conversationService,
       messageService,
       webOrigin: config.WEB_ORIGIN,
+      googleClientId: config.GOOGLE_CLIENT_ID,
       logger,
       jwtAccessSecret: config.JWT_ACCESS_SECRET,
       jwtRefreshSecret: config.JWT_REFRESH_SECRET,
@@ -350,6 +418,13 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     }, 10_000);
     scheduledTimer.unref?.();
 
+    reminderTimer = setInterval(() => {
+      void messageService.processDueReminders().catch((err: unknown) => {
+        logger.error({ err }, 'Reminder sweep failed');
+      });
+    }, 15_000);
+    reminderTimer.unref?.();
+
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Relay server listening');
   } catch (err) {
     bot?.stop();
@@ -357,6 +432,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     stopCleanup?.();
     if (ephemeralTimer) clearInterval(ephemeralTimer);
     if (scheduledTimer) clearInterval(scheduledTimer);
+    if (reminderTimer) clearInterval(reminderTimer);
     if (io) {
       await closeIO(io).catch((closeErr: unknown) => {
         logger.error({ err: closeErr }, 'Error closing Socket.IO after startup failure');
@@ -384,6 +460,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       stopCleanup?.();
       if (ephemeralTimer) clearInterval(ephemeralTimer);
       if (scheduledTimer) clearInterval(scheduledTimer);
+      if (reminderTimer) clearInterval(reminderTimer);
       if (io) {
         await closeIO(io);
       } else {

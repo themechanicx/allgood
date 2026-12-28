@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { MessageDTO } from '@chat/shared';
 import {
+  AlarmClock,
   AlertCircle,
   BellOff,
   Calendar,
@@ -13,6 +14,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  EyeOff,
   Flag,
   Flame,
   Forward,
@@ -28,6 +30,7 @@ import {
   Trash2,
   UserRound,
   Video,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -39,7 +42,9 @@ import {
 import { decryptMessagePayload } from '@/features/e2ee/e2eeStore';
 import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { ChecklistCard } from './ChecklistCard';
 import { formatMessageTime } from './format';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { MediaLightbox } from './MediaLightbox';
 import { PollCard } from './PollCard';
 import { RichText } from './RichText';
@@ -128,6 +133,8 @@ interface MessageBubbleProps {
   onReply?: (message: MessageDTO) => void;
   onEdit?: (message: MessageDTO) => void;
   onDelete?: (messageId: string) => void;
+  onDeleteForMe?: (messageId: string) => void;
+  onRemind?: (message: MessageDTO) => void;
   onReact?: (messageId: string, emoji: string) => void;
   onVotePoll?: (messageId: string, optionId: string) => void;
   onReveal?: (messageId: string) => void;
@@ -153,6 +160,8 @@ export function MessageBubble({
   onReply,
   onEdit,
   onDelete,
+  onDeleteForMe,
+  onRemind,
   onReact,
   onVotePoll,
   onReveal,
@@ -165,6 +174,18 @@ export function MessageBubble({
   onCallBack,
 }: MessageBubbleProps) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [viewOnceViewer, setViewOnceViewer] = useState<{ url: string; mime: string; name: string } | null>(null);
+  const [viewOnceOpenedLocally, setViewOnceOpenedLocally] = useState(false);
+  const [openingViewOnce, setOpeningViewOnce] = useState(false);
+
+  useEffect(() => {
+    if (!viewOnceViewer) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setViewOnceViewer(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewOnceViewer]);
   const [burnLeft, setBurnLeft] = useState<number | null>(null);
   const [decryptedText, setDecryptedText] = useState<string | null>(null);
   const [decryptError, setDecryptError] = useState(false);
@@ -349,7 +370,84 @@ export function MessageBubble({
           ) : null}
 
           {isDeleted ? (
-            <p className="text-xs">This message was deleted</p>
+            <p className="text-xs">Message unsent</p>
+          ) : message.viewOnce ? (
+            <div className="mb-1">
+              {message.viewOnceState === 'opened' || viewOnceOpenedLocally ? (
+                <div className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-black/5 px-3 py-1.5 text-xs italic opacity-75 dark:bg-white/10">
+                  <EyeOff className="size-3.5" aria-hidden="true" />
+                  <span>{isOwn ? 'Opened' : 'View-once opened'}</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={openingViewOnce}
+                  onClick={() => {
+                    setOpeningViewOnce(true);
+                    void apiFetch<{ url: string; mime: string; name: string }>(
+                      `/api/conversations/${encodeURIComponent(message.conversationId)}/messages/${encodeURIComponent(message.id)}/view-once`,
+                      { method: 'POST' },
+                    )
+                      .then((res) => {
+                        setViewOnceOpenedLocally(true);
+                        setViewOnceViewer(res);
+                      })
+                      .catch((err) =>
+                        toast.error(err instanceof Error ? err.message : 'Already opened'),
+                      )
+                      .finally(() => setOpeningViewOnce(false));
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#075E54]/30 bg-[#E8F5EC] px-3 py-1.5 text-xs font-semibold text-[#075E54] hover:opacity-90 dark:border-[#25D366]/40 dark:bg-[#14332a] dark:text-[#25D366]"
+                >
+                  <span className="inline-flex size-5 items-center justify-center rounded-full border border-current text-[10px] font-bold">
+                    1
+                  </span>
+                  <span>
+                    {message.type === 'video' ? 'Video' : 'Photo'}
+                    {isOwn ? ' · View once sent' : ' · Tap to view once'}
+                  </span>
+                </button>
+              )}
+              {viewOnceViewer ? (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="View-once media"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setViewOnceViewer(null);
+                  }}
+                  className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/95 p-4"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewOnceViewer(null)}
+                    aria-label="Close view-once media"
+                    className="absolute top-4 right-4 inline-flex size-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                  >
+                    <X className="size-5" aria-hidden="true" />
+                  </button>
+                  <p className="mb-3 rounded-full bg-white/10 px-3 py-1 text-xs text-white/90">
+                    View-once media · closing removes access
+                  </p>
+                  {viewOnceViewer.mime.startsWith('video/') ? (
+                    <video
+                      src={viewOnceViewer.url}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="max-h-[78vh] max-w-full rounded-xl"
+                    />
+                  ) : (
+                    <img
+                      src={viewOnceViewer.url}
+                      alt={viewOnceViewer.name}
+                      className="max-h-[78vh] max-w-full rounded-xl object-contain select-none"
+                      onContextMenu={(e) => e.preventDefault()}
+                    />
+                  )}
+                </div>
+              ) : null}
+            </div>
           ) : isLockedWhisper ? (
             <button
               type="button"
@@ -574,6 +672,15 @@ export function MessageBubble({
                 />
               ) : null}
 
+              {message.type === 'checklist' && message.checklist ? (
+                <ChecklistCard
+                  conversationId={message.conversationId}
+                  messageId={message.id}
+                  checklist={message.checklist}
+                  isOwn={isOwn}
+                />
+              ) : null}
+
               {message.encryptedPayload ? (
                 <span className="inline-flex items-start gap-1.5">
                   <Lock className="mt-0.5 size-3 shrink-0 text-emerald-400" aria-hidden="true" />
@@ -588,9 +695,14 @@ export function MessageBubble({
                   )}
                 </span>
               ) : message.text ? (
-                <span>
-                  <RichText text={message.text} isOwn={isOwn} />
-                </span>
+                <>
+                  <span>
+                    <RichText text={message.text} isOwn={isOwn} />
+                  </span>
+                  {message.type === 'text' && !message.ephemeral ? (
+                    <LinkPreviewCard text={message.text} isOwn={isOwn} />
+                  ) : null}
+                </>
               ) : null}
             </div>
           )}
@@ -663,11 +775,12 @@ export function MessageBubble({
                     ))}
                   </div>
                 ) : null}
-                {message.text ? (
+                {message.text || decryptedText ? (
                   <DropdownMenuItem
                     onSelect={() => {
+                      const copyVal = decryptedText ?? message.text;
                       void navigator.clipboard
-                        ?.writeText(message.text)
+                        ?.writeText(copyVal)
                         .then(() => toast.success('Copied'))
                         .catch(() => toast.error('Could not copy'));
                     }}
@@ -696,6 +809,12 @@ export function MessageBubble({
                     Pin message
                   </DropdownMenuItem>
                 ) : null}
+                {onRemind ? (
+                  <DropdownMenuItem onSelect={() => onRemind(message)}>
+                    <AlarmClock className="size-4" aria-hidden="true" />
+                    Remind me
+                  </DropdownMenuItem>
+                ) : null}
                 {canEdit && onEdit ? (
                   <DropdownMenuItem onSelect={() => onEdit(message)}>
                     <Pencil className="size-4" aria-hidden="true" />
@@ -708,13 +827,22 @@ export function MessageBubble({
                     Report
                   </DropdownMenuItem>
                 ) : null}
+                {onDeleteForMe ? (
+                  <DropdownMenuItem
+                    onSelect={() => onDeleteForMe(message.id)}
+                    className="text-danger focus:text-danger"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    Delete for me
+                  </DropdownMenuItem>
+                ) : null}
                 {isOwn && onDelete ? (
                   <DropdownMenuItem
                     onSelect={() => onDelete(message.id)}
                     className="text-danger focus:text-danger"
                   >
                     <Trash2 className="size-4" aria-hidden="true" />
-                    Delete
+                    Unsend for everyone
                   </DropdownMenuItem>
                 ) : null}
               </DropdownMenuContent>

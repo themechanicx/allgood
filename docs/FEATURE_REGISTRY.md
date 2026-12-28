@@ -104,6 +104,23 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 
 ---
 
+## Power & Background-Call Upgrade Pack
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Always-on high-priority Web Push call alerts (`urgency: 'high'`, 60s ring timeout, viewer-aware caller name) | `VERIFIED` | Sends high-priority push even if Socket.IO presence looks online; missed-call tag replacement & VAPID key-rotation resync (`push.service.ts`, `call.service.ts`, `push.ts`) |
+| Service Worker Decline (`POST /api/calls/:callId/reject-push` HMAC token) & Answer (`?incomingCall=...&autoAnswer=1`) | `VERIFIED` | Unauthenticated short-lived HMAC `timingSafeEqual` endpoint for SW Decline; skips duplicate OS banner when Relay tab is focused (`sw.js`, `call.routes.ts`, `power-features.test.ts`) |
+| Delete Chat (`DELETE /api/conversations/:id`), Clear Chat (`POST .../clear`), Unsend for everyone & Delete for me (`DELETE .../for-me`) | `VERIFIED` | Direct deletes hide+clear for actor only (auto-unhide on new message); group deletes leave group (`conversation.service.ts`, `message.service.ts`, E2E #11) |
+| Custom Chat Folders (`PUT /api/users/me/folders`), Pin Chat, Swipe/Menu Archive & collapsible `Archived (N)` drawer | `VERIFIED` | `PATCH /api/conversations/:id/meta`, pinned-first sorting, swipe-left archive (`ConversationList.tsx`, E2E #11) |
+| Local Chat Lock (PBKDF2-SHA256 PIN + WebAuthn biometrics) | `VERIFIED` | Gates `useMessages`, delivered/read receipts until unlocked; clears on sign-out (`chatLock.ts`, `ChatLockGate.tsx`, `chatLock.test.ts`, E2E #11) |
+| Collaborative Checklists, View-Once Photo/Video (`410 ALREADY_VIEWED`, forward blocked) & Message Reminders | `VERIFIED` | Atomic `findOneAndUpdate` checklists, single-open view-once w/ Esc/backdrop close, 15s reminder sweep + high-priority push + Saved tab (`ChecklistCard.tsx`, `reminder.model.ts`, `power-features.test.ts`, E2E #11) |
+| SSRF-safe DNS-pinned Link Previews (`/api/link-preview`) | `VERIFIED` | Blocks private/IPv4/IPv6/NAT64/CGNAT/loopback hosts, DNS-pinned `http`/`https` `lookup` prevents rebinding TOCTOU, Redis cache, 200 KB cap (`linkPreview.routes.ts`, `LinkPreviewCard.tsx`, `power-features.test.ts`) |
+| 8 Offline Chat Wallpapers, Voice-to-Text Dictation (`SpeechRecognition`) & On-Device Zero-Key AI Bar | `VERIFIED` | CSS wallpapers (light/dark), `resultIndex` dictation, extractive summary/action items/English+Hinglish smart replies/draft polish/Chrome AI check (`localAi.ts`, `ChatAiBar.tsx`, `localAi.test.ts`, E2E #11) |
+| Nearby Drop (Sound-Wave FSK, Offline P2P DataChannel w/ QR & Web NFC Tag tab) | `VERIFIED` | Pure Web Audio FSK codec (`acousticModem.test.ts`), zero-STUN/TURN LAN WebRTC (`offlineP2p.ts`, strict offer/answer validation + copy-paste hint), honest NFC tag-only note noting Motorola Edge 60 Fusion India omits NFC (`NearbyDropDialog.tsx`, E2E #11) |
+| Typed `GOOGLE_CLIENT_ID` config passthrough for Google Sign-In | `VERIFIED` | Wired in `config.ts` & `bootstrap.ts`; live button remains honestly gated (`503 GOOGLE_AUTH_NOT_CONFIGURED`) until free OAuth Web Client ID is set on Render |
+
+---
+
 ## Externally Gated / Out-of-Free-Tier Scope
 
 | Feature | State | Blocker |

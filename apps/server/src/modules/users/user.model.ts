@@ -24,6 +24,7 @@ export interface IUser {
   blockedUserIds: Types.ObjectId[];
   contactUserIds: Types.ObjectId[];
   closeFriendIds: Types.ObjectId[];
+  chatFolders: string[];
   lastSeen?: Date;
   isDemo: boolean;
   isBot: boolean;
@@ -134,6 +135,10 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
       type: [Schema.Types.ObjectId],
       default: [],
     },
+    chatFolders: {
+      type: [String],
+      default: () => ['Work', 'Family', 'Personal'],
+    },
     lastSeen: {
       type: Date,
     },
@@ -194,6 +199,10 @@ userSchema.method(
         showLastSeen: this.privacy?.showLastSeen ?? 'everyone',
         sendReadReceipts: this.privacy?.sendReadReceipts ?? true,
       },
+      chatFolders:
+        Array.isArray(this.chatFolders) && this.chatFolders.length > 0
+          ? this.chatFolders
+          : ['Work', 'Family', 'Personal'],
       lastSeen: this.lastSeen ? this.lastSeen.toISOString() : null,
       isDemo: this.isDemo,
       isBot: this.isBot,

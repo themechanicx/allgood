@@ -1,10 +1,12 @@
 'use client';
 
+import { useState } from 'react';
 import {
   Bell,
   ChevronRight,
   CloudUpload,
   Database,
+  Image as ImageIcon,
   KeyRound,
   Laptop,
   Lock,
@@ -12,6 +14,7 @@ import {
   MessageSquare,
   Moon,
   QrCode,
+  ShieldCheck,
   Sun,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
@@ -19,6 +22,9 @@ import { toast } from 'sonner';
 import { useAuth } from '@/stores/auth';
 import { useNavStore } from '@/stores/nav';
 import { ChatAvatar } from '../chat/ChatAvatar';
+import { NearbyDropDialog } from '../nearby/NearbyDropDialog';
+import { ChatLockSettingsDialog } from './ChatLockSettingsDialog';
+import { WallpaperPickerDialog } from './WallpaperPickerDialog';
 
 export function SettingsPanel({
   onOpenProfileDialog,
@@ -32,15 +38,14 @@ export function SettingsPanel({
   const user = useAuth((s) => s.user);
   const setActiveSection = useNavStore((s) => s.setActiveSection);
   const { theme, setTheme } = useTheme();
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [chatLockOpen, setChatLockOpen] = useState(false);
+  const [nearbyOpen, setNearbyOpen] = useState(false);
 
   if (!user) return null;
 
   const handleQrClick = () => {
-    const shareText = user.phone || (user.username ? `@${user.username}` : user.email);
-    void navigator.clipboard
-      ?.writeText(shareText)
-      .then(() => toast.success(`Copied ${shareText}`))
-      .catch(() => toast.info(shareText));
+    setNearbyOpen(true);
   };
 
   const rows = [
@@ -55,6 +60,18 @@ export function SettingsPanel({
       title: 'Privacy',
       subtitle: 'Last seen, read receipts, blocked users',
       onClick: onOpenProfileDialog,
+    },
+    {
+      icon: ShieldCheck,
+      title: 'Chat Lock',
+      subtitle: 'PIN & Fingerprint / Face unlock',
+      onClick: () => setChatLockOpen(true),
+    },
+    {
+      icon: ImageIcon,
+      title: 'Wallpaper',
+      subtitle: 'Offline chat background themes',
+      onClick: () => setWallpaperOpen(true),
     },
     {
       icon: MessageSquare,
@@ -150,6 +167,15 @@ export function SettingsPanel({
         <LogOut className="size-4" aria-hidden="true" />
         Sign out
       </button>
+
+      <WallpaperPickerDialog open={wallpaperOpen} onOpenChange={setWallpaperOpen} />
+      <ChatLockSettingsDialog
+        open={chatLockOpen}
+        onOpenChange={setChatLockOpen}
+        userId={user.id}
+        userName={user.name}
+      />
+      <NearbyDropDialog open={nearbyOpen} onOpenChange={setNearbyOpen} />
     </div>
   );
 }

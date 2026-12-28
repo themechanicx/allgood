@@ -477,4 +477,112 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await ctxB.close();
     }
   });
+
+  test('Power upgrades: checklist, unsend/delete-for-me, folders/pin/archive, AI bar, chat lock, wallpaper, Nearby Drop & delete chat', async () => {
+    // Close any dialog left open by Milestone 4 and return to the Chats rail section.
+    await pageA.keyboard.press('Escape');
+    await pageA.keyboard.press('Escape');
+    await pageA.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: /Chats/ }).click();
+    const convListA = pageA.getByRole('navigation', { name: 'Conversations' });
+    const stdDemoLink = convListA.getByRole('link', { name: /^(?!.*End-to-end encrypted).*Demo Friend/ }).first();
+    const stdHref = await stdDemoLink.getAttribute('href');
+    await stdDemoLink.click();
+    if (stdHref) await expect(pageA).toHaveURL(new RegExp(`${stdHref}$`));
+    await expect(pageA.locator('main header h1')).not.toContainText('E2EE');
+    await expect(pageA.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+
+    // 1. Collaborative checklist + live toggle
+    await pageA.getByRole('button', { name: 'More message options' }).click();
+    await pageA.getByRole('menuitem', { name: 'Create checklist' }).click();
+    const chkDlg = pageA.getByRole('dialog', { name: 'Create checklist' });
+    await chkDlg.getByLabel('Checklist title').fill('Weekend Trip');
+    await chkDlg.getByLabel('Checklist items').fill('Tickets\nCharger');
+    await chkDlg.getByRole('button', { name: 'Send checklist' }).click();
+    const chkBubble = pageA.locator('main [data-message-id]').filter({ hasText: 'Weekend Trip' }).first();
+    await expect(chkBubble).toBeVisible({ timeout: 10_000 });
+    await expect(chkBubble.getByRole('button', { name: 'Message actions' })).toBeVisible({ timeout: 10_000 });
+    await chkBubble.getByRole('button', { name: 'Check Tickets' }).click();
+    await expect(chkBubble.getByRole('button', { name: 'Uncheck Tickets' })).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // 2. Unsend for everyone & Delete for me
+    const composer = pageA.getByRole('textbox', { name: 'Message' });
+    await composer.fill('Oops unsend me');
+    await composer.press('Enter');
+    const unsendBubble = pageA
+      .locator('main [data-message-id]')
+      .filter({ has: pageA.getByText('Oops unsend me', { exact: true }) })
+      .first();
+    await expect(unsendBubble).toBeVisible();
+    await expect(unsendBubble.getByRole('button', { name: 'Message actions' })).toBeVisible({ timeout: 10_000 });
+    await unsendBubble.hover();
+    await unsendBubble.getByRole('button', { name: 'Message actions' }).click();
+    await pageA.getByRole('menuitem', { name: 'Unsend for everyone' }).click();
+    await expect(pageA.locator('main').getByText('Message unsent').first()).toBeVisible({ timeout: 10_000 });
+
+    await composer.fill('Delete just for me');
+    await composer.press('Enter');
+    const delMeBubble = pageA
+      .locator('main [data-message-id]')
+      .filter({ has: pageA.getByText('Delete just for me', { exact: true }) })
+      .first();
+    await expect(delMeBubble).toBeVisible();
+    await expect(delMeBubble.getByRole('button', { name: 'Message actions' })).toBeVisible({ timeout: 10_000 });
+    await delMeBubble.hover();
+    await delMeBubble.getByRole('button', { name: 'Message actions' }).click();
+    await pageA.getByRole('menuitem', { name: 'Delete for me' }).click();
+    await expect(delMeBubble).toBeHidden({ timeout: 10_000 });
+
+    // 3. On-device AI assistant bar (zero API key)
+    await pageA.getByRole('button', { name: 'On-device AI assistant' }).click();
+    await expect(pageA.getByText(/On-Device AI|Chrome Built-in AI/i)).toBeVisible();
+    await pageA.getByRole('button', { name: 'Close AI assistant' }).click();
+
+    // 4. Wallpaper picker
+    await pageA.getByRole('button', { name: 'Chat options' }).click();
+    await pageA.getByRole('menuitem', { name: 'Chat wallpaper' }).click();
+    const wpDlg = pageA.getByRole('dialog', { name: 'Chat Wallpaper' });
+    await expect(wpDlg).toBeVisible();
+    await wpDlg.getByRole('button', { name: /Mint Sage/ }).click();
+    await pageA.keyboard.press('Escape');
+
+    // 5. Chat Lock PIN setup & unlock gate
+    await pageA.getByRole('button', { name: 'Chat options' }).click();
+    await pageA.getByRole('menuitem', { name: 'Lock chat' }).click();
+    await expect(pageA.getByRole('heading', { name: 'Set Chat Lock PIN' })).toBeVisible({ timeout: 10_000 });
+    await pageA.getByLabel('New chat lock PIN').fill('1234');
+    await pageA.getByLabel('Confirm chat lock PIN').fill('1234');
+    await pageA.getByRole('button', { name: /Save PIN & Unlock/i }).click();
+    await expect(pageA.getByRole('textbox', { name: 'Message' })).toBeVisible({ timeout: 10_000 });
+    // Unlock stays clean — now unlock chat so subsequent check works seamlessly
+    await pageA.getByRole('button', { name: 'Chat options' }).click();
+    await pageA.getByRole('menuitem', { name: 'Unlock chat' }).click();
+
+    // 6. Nearby Drop dialog (Sound-Wave, Offline P2P & honest NFC note)
+    await pageA.getByRole('button', { name: 'New conversation' }).click();
+    await pageA.getByRole('menuitem', { name: /Nearby Drop/i }).click();
+    const dropDlg = pageA.getByRole('dialog', { name: /Nearby Drop/i });
+    await expect(dropDlg).toBeVisible();
+    await expect(dropDlg.getByText(/Speaker-to-Mic Drop/i)).toBeVisible();
+    await dropDlg.getByRole('tab', { name: /Offline P2P/i }).click();
+    await expect(dropDlg.getByRole('button', { name: /Create Offline Offer/i })).toBeVisible();
+    await dropDlg.getByRole('tab', { name: /NFC Tag/i }).click();
+    await expect(dropDlg.getByText(/Motorola Edge 60 Fusion/i)).toBeVisible();
+    await pageA.keyboard.press('Escape');
+
+    // 7. Folder chip + Archive + Archived drawer toggle + Delete Chat
+    await expect(pageA.getByRole('button', { name: 'Work', exact: true })).toBeVisible();
+    await pageA.getByRole('button', { name: 'Chat options' }).click();
+    await pageA.getByRole('menuitem', { name: 'Archive chat' }).click();
+    await expect(convListA.getByRole('button', { name: /Archived \(1\)/i })).toBeVisible({ timeout: 10_000 });
+    await convListA.getByRole('button', { name: /Archived \(1\)/i }).click();
+    await convListA.getByRole('link', { name: /^(?!.*End-to-end encrypted).*Demo Friend/ }).first().click();
+    await pageA.getByRole('button', { name: 'Chat options' }).click();
+    await pageA.getByRole('menuitem', { name: 'Delete chat' }).click();
+    const confirmDlg = pageA.getByRole('dialog', { name: 'Delete chat?' });
+    await expect(confirmDlg).toBeVisible();
+    await confirmDlg.getByRole('button', { name: 'Delete chat' }).click();
+    await expect(pageA).toHaveURL(/\/chat$/);
+  });
 });

@@ -52,6 +52,7 @@ describe('auth routes', () => {
         showLastSeen: 'everyone',
         sendReadReceipts: true,
       },
+      chatFolders: ['Work', 'Family', 'Personal'],
       lastSeen: null,
       isDemo: false,
       isBot: false,

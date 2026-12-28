@@ -1,8 +1,12 @@
 import {
+  checklistActionSchema,
+  createReminderSchema,
   forwardMessageSchema,
   liveLocationUpdateSchema,
   rsvpSchema,
   scheduleMessageSchema,
+  type ChecklistActionInput,
+  type CreateReminderInput,
   type ForwardMessageInput,
   type LiveLocationUpdateInput,
   type RsvpInput,
@@ -112,6 +116,72 @@ export function createMessageRouter({
         body.targetConversationIds,
       );
       res.status(201).json({ messages });
+    }),
+  );
+
+  router.delete(
+    '/:id/messages/:messageId/for-me',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      await messageService.deleteMessageForMe(req.userId, conversationId, messageId);
+      res.status(204).send();
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/checklist',
+    requireAuth,
+    validate(checklistActionSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const body = req.body as ChecklistActionInput;
+      const message = await messageService.updateChecklist(
+        req.userId,
+        conversationId,
+        messageId,
+        body,
+      );
+      res.status(200).json(message);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/view-once',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const result = await messageService.openViewOnce(req.userId, conversationId, messageId);
+      res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/remind',
+    requireAuth,
+    validate(createReminderSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const body = req.body as CreateReminderInput;
+      const reminder = await messageService.createReminder(
+        req.userId,
+        conversationId,
+        messageId,
+        body,
+      );
+      res.status(201).json(reminder);
     }),
   );
 

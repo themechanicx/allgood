@@ -36,6 +36,14 @@ export async function getPushState(): Promise<PushStatus> {
   }
 }
 
+function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export async function subscribeWebPush(): Promise<PushStatus> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
     return 'unsupported';
@@ -51,10 +59,21 @@ export async function subscribeWebPush(): Promise<PushStatus> {
 
   const reg = await navigator.serviceWorker.register('/sw.js');
   await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: urlBase64ToUint8Array(cfg.publicKey) as unknown as BufferSource,
-  });
+  const targetKey = urlBase64ToUint8Array(cfg.publicKey);
+  let sub = await reg.pushManager.getSubscription();
+  if (sub?.options?.applicationServerKey) {
+    const existingKey = new Uint8Array(sub.options.applicationServerKey);
+    if (!uint8ArraysEqual(existingKey, targetKey)) {
+      await sub.unsubscribe().catch(() => undefined);
+      sub = null;
+    }
+  }
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: targetKey as unknown as BufferSource,
+    });
+  }
   const json = sub.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
     throw new Error('Browser returned an incomplete push subscription');
@@ -84,4 +103,64 @@ export async function unsubscribeWebPush(): Promise<void> {
     method: 'DELETE',
     body: JSON.stringify({ endpoint }),
   }).catch(() => undefined);
+}
+
+/**
+ * Re-registers the existing browser PushSubscription with the server whenever
+ * Notifications are already granted so rotated endpoints/keys never silently drop calls.
+ */
+export async function syncPushSubscriptionIfGranted(): Promise<PushStatus> {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    typeof Notification === 'undefined'
+  ) {
+    return 'unsupported';
+  }
+  if (Notification.permission === 'denied') return 'denied';
+  if (Notification.permission !== 'granted') return 'disabled';
+
+  try {
+    const cfg = await apiFetch<{ enabled: boolean; publicKey: string | null }>(
+      '/api/push/vapid-public-key',
+      { skipAuthRefresh: true },
+    );
+    if (!cfg.enabled || !cfg.publicKey) return 'unconfigured';
+
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    const targetKey = urlBase64ToUint8Array(cfg.publicKey);
+    let sub = await reg.pushManager.getSubscription();
+    if (sub?.options?.applicationServerKey) {
+      const existingKey = new Uint8Array(sub.options.applicationServerKey);
+      if (!uint8ArraysEqual(existingKey, targetKey)) {
+        await sub.unsubscribe().catch(() => undefined);
+        sub = null;
+      }
+    }
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: targetKey as unknown as BufferSource,
+      });
+    }
+    const json = sub.toJSON();
+    if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
+      await apiFetch('/api/push/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: {
+            p256dh: json.keys.p256dh,
+            auth: json.keys.auth,
+          },
+        }),
+      });
+      return 'enabled';
+    }
+    return 'disabled';
+  } catch {
+    return 'disabled';
+  }
 }

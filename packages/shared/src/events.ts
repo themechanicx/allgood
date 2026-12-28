@@ -94,6 +94,7 @@ export interface PublicUser {
   avatarUrl: string | null;
   bio?: string | null;
   privacy?: PrivacySettingsDTO;
+  chatFolders?: string[];
   lastSeen: string | null;
   isDemo: boolean;
   online?: boolean;
@@ -222,12 +223,44 @@ export type MessageType =
   | 'file'
   | 'audio'
   | 'poll'
+  | 'checklist'
   | 'event'
   | 'location'
   | 'contact'
   | 'sticker'
   | 'call'
   | 'system';
+
+export interface ChecklistItemDTO {
+  id: string;
+  text: string;
+  done: boolean;
+  doneBy?: string | null;
+}
+
+export interface ChecklistDTO {
+  title: string;
+  items: ChecklistItemDTO[];
+}
+
+export interface LinkPreviewDTO {
+  url: string;
+  title: string;
+  description?: string | null;
+  image?: string | null;
+  siteName?: string | null;
+}
+
+export interface MessageReminderDTO {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  messagePreview: string;
+  note: string;
+  remindAt: string;
+  status: 'pending' | 'sent' | 'cancelled';
+  createdAt: string;
+}
 
 export interface AttachmentDTO {
   key: string;
@@ -443,6 +476,10 @@ export interface MessageDTO {
   editedAt?: string | null;
   deletedAt?: string | null;
   poll?: PollDTO | null;
+  checklist?: ChecklistDTO | null;
+  viewOnce?: boolean;
+  viewOnceState?: 'unopened' | 'opened' | 'sent' | null;
+  viewedBy?: string[];
   callInfo?: CallInfoDTO | null;
   ephemeral?: EphemeralDTO | null;
   silent?: boolean;
@@ -505,6 +542,10 @@ export interface ConversationDTO {
   topicName?: string | null;
   isSecretChat?: boolean;
   encryptionMode?: 'cloud' | 'e2ee';
+  pinnedAt?: string | null;
+  archived?: boolean;
+  folder?: string | null;
+  locked?: boolean;
 }
 
 export type StoryKind = 'text' | 'image' | 'video';
@@ -757,4 +798,5 @@ export interface ServerToClientEvents {
     conversationId: string;
     reason: 'ended' | 'declined' | 'missed' | 'canceled';
   }) => void;
+  'reminder:due': (payload: MessageReminderDTO) => void;
 }

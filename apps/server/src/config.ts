@@ -69,6 +69,9 @@ const configSchema = z
     VAPID_PUBLIC_KEY: optionalNonEmptyString,
     VAPID_PRIVATE_KEY: optionalNonEmptyString,
     VAPID_SUBJECT: optionalNonEmptyString,
+
+    // Optional Google OAuth 2.0 Web Client ID (Google Sign-In returns 503 honestly when unset).
+    GOOGLE_CLIENT_ID: optionalNonEmptyString,
   })
   .superRefine((val, ctx) => {
     if (val.USE_IN_MEMORY_DB && val.NODE_ENV === 'production') {

@@ -3,6 +3,7 @@
 import type {
   AddMembersInput,
   ConversationDTO,
+  ConversationMetaInput,
   CreateDirectInput,
   CreateGroupInput,
   UpdateGroupInput,
@@ -167,6 +168,60 @@ export function useMarkUnread(conversationId: string) {
       queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
         upsertConversation(prev, conversation),
       );
+    },
+  });
+}
+
+export function useUpdateConversationMeta(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ConversationMetaInput) =>
+      apiFetch<ConversationDTO>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/meta`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+    },
+  });
+}
+
+export function useClearChat(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<ConversationDTO>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/clear`,
+        { method: 'POST' },
+      ),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        upsertConversation(prev, conversation),
+      );
+      queryClient.setQueryData(getMessagesQueryKey(conversationId), undefined);
+      void queryClient.invalidateQueries({ queryKey: getMessagesQueryKey(conversationId) });
+    },
+  });
+}
+
+export function useDeleteChat(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<void>(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+        removeConversationFromList(prev, conversationId),
+      );
+      queryClient.removeQueries({ queryKey: getMessagesQueryKey(conversationId) });
+      useTypingStore.getState().clearConversation(conversationId);
     },
   });
 }

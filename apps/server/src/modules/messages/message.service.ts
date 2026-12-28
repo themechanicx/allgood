@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import type {
   AttachmentInput,
   CallInfoDTO,
+  ChecklistActionInput,
+  ChecklistInput,
   ContactCardDTO,
   EncryptedPayloadDTO,
   EventInput,
@@ -9,6 +11,7 @@ import type {
   LocationDTO,
   LocationInput,
   MessageDTO,
+  MessageReminderDTO,
   MessageType,
   PollInput,
   ScheduledMessageDTO,
@@ -19,9 +22,11 @@ import { HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
+import type { PushService } from '../push/push.service.js';
 import { areUsersBlocked } from '../safety/blocks.js';
 import { User } from '../users/user.model.js';
 import { Message, type IMessageReplyTo, type MessageDocument } from './message.model.js';
+import { MessageReminder } from './reminder.model.js';
 import { ScheduledMessage } from './scheduledMessage.model.js';
 
 const HEX_OBJECT_ID = /^[a-fA-F0-9]{24}$/;
@@ -49,21 +54,29 @@ function escapeRegExp(value: string): string {
 export function buildLastMessageSnapshot(doc: MessageDocument) {
   const fallbackText = doc.encryptedPayload
     ? 'Encrypted message'
-    : doc.type === 'video'
-      ? 'Video'
-      : doc.type === 'event'
-        ? doc.event?.title
-          ? `Event: ${doc.event.title}`
-          : 'Event'
-        : doc.type === 'location'
-          ? doc.location?.label || 'Location'
-          : doc.type === 'contact'
-            ? doc.contactCard?.name
-              ? `Contact: ${doc.contactCard.name}`
-              : 'Contact'
-            : doc.type === 'sticker'
-              ? doc.sticker?.emoji || 'Sticker'
-              : '';
+    : doc.viewOnce
+      ? doc.type === 'video'
+        ? 'View-once video'
+        : 'View-once photo'
+      : doc.type === 'checklist'
+        ? doc.checklist?.title
+          ? `Checklist: ${doc.checklist.title}`
+          : 'Checklist'
+        : doc.type === 'video'
+          ? 'Video'
+          : doc.type === 'event'
+            ? doc.event?.title
+              ? `Event: ${doc.event.title}`
+              : 'Event'
+            : doc.type === 'location'
+              ? doc.location?.label || 'Location'
+              : doc.type === 'contact'
+                ? doc.contactCard?.name
+                  ? `Contact: ${doc.contactCard.name}`
+                  : 'Contact'
+                : doc.type === 'sticker'
+                  ? doc.sticker?.emoji || 'Sticker'
+                  : '';
   return {
     id: doc._id,
     senderId: doc.senderId,
@@ -92,6 +105,8 @@ export interface CreateMessageInput {
   type: MessageType;
   attachment?: AttachmentInput;
   poll?: PollInput;
+  checklist?: ChecklistInput;
+  viewOnce?: boolean;
   event?: EventInput;
   location?: LocationInput;
   contactCard?: ContactCardDTO;
@@ -126,6 +141,22 @@ export interface ListMessagesResult {
 export interface MessageServiceDeps {
   storage?: StorageService;
   emitter?: RealtimeEmitter;
+  pushService?: PushService;
+}
+
+export function redactUnrevealedWhisper(dto: MessageDTO): MessageDTO {
+  return {
+    ...dto,
+    text: '',
+    attachment: null,
+    poll: null,
+    checklist: null,
+    event: null,
+    location: null,
+    contactCard: null,
+    sticker: null,
+    encryptedPayload: null,
+  };
 }
 
 export interface MessageService {
@@ -137,6 +168,27 @@ export interface MessageService {
   hydrateMessages(docs: MessageDocument[], viewerUserId?: string): Promise<MessageDTO[]>;
   editMessage(actorId: string, conversationId: string, messageId: string, text: string): Promise<MessageDTO>;
   deleteMessage(actorId: string, conversationId: string, messageId: string): Promise<MessageDTO>;
+  deleteMessageForMe(actorId: string, conversationId: string, messageId: string): Promise<void>;
+  updateChecklist(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    action: ChecklistActionInput,
+  ): Promise<MessageDTO>;
+  openViewOnce(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<{ url: string; mime: string; name: string; message: MessageDTO }>;
+  createReminder(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    input: { remindAt: string; note?: string },
+  ): Promise<MessageReminderDTO>;
+  listReminders(actorId: string): Promise<MessageReminderDTO[]>;
+  cancelReminder(actorId: string, reminderId: string): Promise<void>;
+  processDueReminders(now?: Date): Promise<number>;
   toggleReaction(
     actorId: string,
     conversationId: string,
@@ -161,7 +213,11 @@ export interface MessageService {
     messageId: string,
     coords: { latitude: number; longitude: number },
   ): Promise<MessageDTO>;
-  revealEphemeral(actorId: string, conversationId: string, messageId: string): Promise<MessageDTO>;
+  revealEphemeral(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<MessageDTO & { newlyRevealed?: boolean }>;
   forwardMessage(
     actorId: string,
     sourceConversationId: string,
@@ -182,7 +238,7 @@ export interface MessageService {
 }
 
 export function createMessageService(deps: MessageServiceDeps = {}): MessageService {
-  const { storage, emitter } = deps;
+  const { storage, emitter, pushService } = deps;
 
   async function hydrateMessages(
     docs: MessageDocument[],
@@ -191,7 +247,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     if (docs.length === 0) return [];
 
     const keys = docs
-      .filter((d) => !d.deletedAt && d.attachment?.key)
+      .filter((d) => !d.deletedAt && !d.viewOnce && d.attachment?.key)
       .map((d) => d.attachment!.key);
 
     const [urlMap, starredSet] = await Promise.all([
@@ -209,18 +265,32 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         Boolean(doc.ephemeral) &&
         !doc.ephemeral?.expiresAt &&
         doc.senderId?.toString() !== viewerUserId;
+      const isViewOnce = Boolean(doc.viewOnce) && !doc.deletedAt;
+      const isSender = Boolean(viewerUserId) && doc.senderId?.toString() === viewerUserId;
       const attachmentUrl =
-        !doc.deletedAt && !isLockedForViewer && doc.attachment?.key
+        !doc.deletedAt && !isLockedForViewer && !isViewOnce && doc.attachment?.key
           ? (urlMap.get(doc.attachment.key) ?? '')
           : null;
       const dto = doc.toDTO({
         attachmentUrl,
         starredByMe: viewerUserId ? starredSet.has(doc._id.toString()) : undefined,
       });
-      // Redact unrevealed whisper content server-side so recipients cannot sniff it before reveal.
+      // Redact unrevealed whisper content server-side so recipients cannot sniff any payload before reveal.
       if (isLockedForViewer) {
-        dto.text = '';
-        dto.attachment = null;
+        return redactUnrevealedWhisper(dto);
+      }
+      if (isViewOnce) {
+        if (dto.attachment) {
+          dto.attachment = { ...dto.attachment, url: '' };
+        }
+        const viewedIds = (doc.viewedBy ?? []).map((id) => id.toString());
+        if (isSender) {
+          dto.viewOnceState = viewedIds.length > 0 ? 'opened' : 'sent';
+        } else if (viewerUserId) {
+          dto.viewOnceState = viewedIds.includes(viewerUserId) ? 'opened' : 'unopened';
+        } else {
+          dto.viewOnceState = 'unopened';
+        }
       }
       return dto;
     });
@@ -268,6 +338,18 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
             id: `opt_${idx}_${crypto.randomBytes(3).toString('hex')}`,
             text,
             voterIds: [],
+          })),
+        }
+      : null;
+
+    const checklistData = input.checklist
+      ? {
+          title: input.checklist.title,
+          items: input.checklist.items.map((text, idx) => ({
+            id: `chk_${idx}_${crypto.randomBytes(3).toString('hex')}`,
+            text,
+            done: false,
+            doneBy: null,
           })),
         }
       : null;
@@ -356,6 +438,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         attachment: input.attachment ?? null,
         replyTo,
         poll: pollData,
+        checklist: checklistData,
+        viewOnce: Boolean(input.viewOnce && (input.type === 'image' || input.type === 'video')),
+        viewedBy: [],
         event: eventData,
         callInfo: callInfoData,
         ephemeral: ephemeralData,
@@ -399,6 +484,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         $set: {
           lastMessage: buildLastMessageSnapshot(message),
           updatedAt: message.createdAt,
+          ...(input.type !== 'system' ? { 'members.$[].hiddenAt': null } : {}),
         },
       },
       { timestamps: false },
@@ -418,6 +504,16 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     return result.message;
   }
 
+  async function getClearedBeforeForViewer(
+    convOid: Types.ObjectId,
+    viewerUserId?: string,
+  ): Promise<Date | null> {
+    if (!viewerUserId || !HEX_OBJECT_ID.test(viewerUserId)) return null;
+    const conv = await Conversation.findById(convOid, { members: 1 }).lean();
+    const member = conv?.members.find((m) => m.userId.toString() === viewerUserId);
+    return member?.clearedBefore ?? null;
+  }
+
   async function listMessages(
     conversationId: string,
     options: ListMessagesOptions = {},
@@ -428,9 +524,23 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot specify both before and after');
     }
 
+    const viewerOid =
+      options.viewerUserId && HEX_OBJECT_ID.test(options.viewerUserId)
+        ? parseObjectId(options.viewerUserId, 'user ID')
+        : null;
+    const clearedBefore = await getClearedBeforeForViewer(convOid, options.viewerUserId);
+
+    const baseFilter: Record<string, unknown> = { conversationId: convOid };
+    if (viewerOid) {
+      baseFilter.deletedFor = { $ne: viewerOid };
+    }
+    if (clearedBefore) {
+      baseFilter.createdAt = { $gt: clearedBefore };
+    }
+
     if (options.after !== undefined) {
       const afterOid = parseObjectId(options.after, 'after cursor');
-      const docs = await Message.find({ conversationId: convOid, _id: { $gt: afterOid } })
+      const docs = await Message.find({ ...baseFilter, _id: { $gt: afterOid } })
         .sort({ _id: 1 })
         .limit(AFTER_PAGE_CAP + 1)
         .exec();
@@ -444,25 +554,17 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     }
 
     const now = new Date();
-    const filter =
-      options.before !== undefined
-        ? {
-            conversationId: convOid,
-            _id: { $lt: parseObjectId(options.before, 'before cursor') },
-            $or: [
-              { ephemeral: null },
-              { 'ephemeral.expiresAt': null },
-              { 'ephemeral.expiresAt': { $gt: now } },
-            ],
-          }
-        : {
-            conversationId: convOid,
-            $or: [
-              { ephemeral: null },
-              { 'ephemeral.expiresAt': null },
-              { 'ephemeral.expiresAt': { $gt: now } },
-            ],
-          };
+    const filter: Record<string, unknown> = {
+      ...baseFilter,
+      $or: [
+        { ephemeral: null },
+        { 'ephemeral.expiresAt': null },
+        { 'ephemeral.expiresAt': { $gt: now } },
+      ],
+    };
+    if (options.before !== undefined) {
+      filter._id = { $lt: parseObjectId(options.before, 'before cursor') };
+    }
 
     const docs = await Message.find(filter)
       .sort({ _id: -1 })
@@ -486,13 +588,30 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     const trimmed = query.trim().slice(0, 100);
     if (!trimmed) return [];
 
+    const viewerOid =
+      viewerUserId && HEX_OBJECT_ID.test(viewerUserId) ? parseObjectId(viewerUserId, 'user ID') : null;
+    const clearedBefore = await getClearedBeforeForViewer(convOid, viewerUserId);
+
     const regex = new RegExp(escapeRegExp(trimmed), 'i');
-    const docs = await Message.find({
+    const filter: Record<string, unknown> = {
       conversationId: convOid,
       deletedAt: null,
       ephemeral: null,
-      $or: [{ text: regex }, { 'attachment.name': regex }, { 'poll.question': regex }],
-    })
+      $or: [
+        { text: regex },
+        { 'attachment.name': regex },
+        { 'poll.question': regex },
+        { 'checklist.title': regex },
+      ],
+    };
+    if (viewerOid) {
+      filter.deletedFor = { $ne: viewerOid };
+    }
+    if (clearedBefore) {
+      filter.createdAt = { $gt: clearedBefore };
+    }
+
+    const docs = await Message.find(filter)
       .sort({ _id: -1 })
       .limit(SEARCH_LIMIT)
       .exec();
@@ -525,6 +644,13 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     }
     if (msg.type !== 'text' || msg.deletedAt) {
       throw new HttpError(400, 'BAD_REQUEST', 'Only active text messages can be edited');
+    }
+    if (msg.ephemeral && !msg.ephemeral.expiresAt) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Unrevealed whisper messages cannot be edited');
+    }
+    const convCheck = await Conversation.findById(convOid, { isSecretChat: 1 }).lean();
+    if (convCheck?.isSecretChat) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Encrypted secret chat messages cannot be edited');
     }
     if (Date.now() - msg.createdAt.getTime() > EDIT_WINDOW_MS) {
       throw new HttpError(400, 'EDIT_WINDOW_EXPIRED', 'Messages can only be edited within 15 minutes');
@@ -566,6 +692,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     msg.text = '';
     msg.attachment = null;
     msg.poll = null;
+    msg.checklist = null;
     msg.reactions = [];
     await msg.save();
     await Promise.all([
@@ -577,6 +704,271 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       ).exec(),
     ]);
     return hydrateMessage(msg);
+  }
+
+  async function deleteMessageForMe(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<void> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const res = await Message.updateOne(
+      { _id: msgOid, conversationId: convOid },
+      { $addToSet: { deletedFor: actorOid } },
+    ).exec();
+    if (res.matchedCount === 0) {
+      throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+    }
+  }
+
+  async function updateChecklist(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    action: ChecklistActionInput,
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg || msg.type !== 'checklist' || !msg.checklist || msg.deletedAt) {
+      throw new HttpError(404, 'NOT_FOUND', 'Checklist not found');
+    }
+
+    if (action.action === 'toggle') {
+      const updated = await Message.findOneAndUpdate(
+        {
+          _id: msgOid,
+          conversationId: convOid,
+          type: 'checklist',
+          deletedAt: null,
+          'checklist.items.id': action.itemId,
+        },
+        [
+          {
+            $set: {
+              'checklist.items': {
+                $map: {
+                  input: '$checklist.items',
+                  as: 'it',
+                  in: {
+                    $cond: [
+                      { $eq: ['$$it.id', action.itemId] },
+                      {
+                        id: '$$it.id',
+                        text: '$$it.text',
+                        done: { $not: ['$$it.done'] },
+                        doneBy: { $cond: ['$$it.done', null, actorOid] },
+                      },
+                      '$$it',
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+        { new: true },
+      ).exec();
+      if (!updated) throw new HttpError(404, 'NOT_FOUND', 'Checklist item not found');
+      const dto = await hydrateMessage(updated, actorId);
+      emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+      return dto;
+    }
+
+    if (action.action === 'add') {
+      const newItem = {
+        id: `chk_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        text: action.text,
+        done: false,
+        doneBy: null,
+      };
+      const updated = await Message.findOneAndUpdate(
+        {
+          _id: msgOid,
+          conversationId: convOid,
+          type: 'checklist',
+          deletedAt: null,
+          $expr: { $lt: [{ $size: '$checklist.items' }, 30] },
+        },
+        { $push: { 'checklist.items': newItem } },
+        { new: true },
+      ).exec();
+      if (!updated) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Checklist can have at most 30 items');
+      }
+      const dto = await hydrateMessage(updated, actorId);
+      emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+      return dto;
+    }
+
+    // Atomic remove keeping at least 1 item.
+    const existsItem = msg.checklist.items.some((it) => it.id === action.itemId);
+    if (!existsItem) throw new HttpError(404, 'NOT_FOUND', 'Checklist item not found');
+    const updated = await Message.findOneAndUpdate(
+      {
+        _id: msgOid,
+        conversationId: convOid,
+        type: 'checklist',
+        deletedAt: null,
+        'checklist.items.id': action.itemId,
+        $expr: { $gt: [{ $size: '$checklist.items' }, 1] },
+      },
+      { $pull: { 'checklist.items': { id: action.itemId } } },
+      { new: true },
+    ).exec();
+    if (!updated) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Checklist must keep at least 1 item');
+    }
+    const dto = await hydrateMessage(updated, actorId);
+    emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+    return dto;
+  }
+
+  async function openViewOnce(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<{ url: string; mime: string; name: string; message: MessageDTO }> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid }).exec();
+    if (!msg || !msg.viewOnce || msg.deletedAt || !msg.attachment?.key) {
+      throw new HttpError(404, 'NOT_FOUND', 'View-once media not found');
+    }
+
+    const isSender = msg.senderId?.toString() === actorHex;
+    let updatedDoc = msg;
+    if (!isSender) {
+      const atomicallyMarked = await Message.findOneAndUpdate(
+        { _id: msgOid, conversationId: convOid, viewedBy: { $ne: actorOid } },
+        { $addToSet: { viewedBy: actorOid } },
+        { new: true },
+      ).exec();
+      if (!atomicallyMarked) {
+        throw new HttpError(410, 'ALREADY_VIEWED', 'This view-once media has already been opened');
+      }
+      updatedDoc = atomicallyMarked;
+    }
+
+    const url = storage ? await storage.getDownloadUrl(updatedDoc.attachment!.key) : '';
+    const dtoForActor = await hydrateMessage(updatedDoc, actorHex);
+    if (!isSender && updatedDoc.senderId) {
+      const dtoForSender = await hydrateMessage(updatedDoc, updatedDoc.senderId.toString());
+      emitter?.toUser(updatedDoc.senderId.toString(), 'message:updated', dtoForSender);
+      emitter?.toUser(actorHex, 'message:updated', dtoForActor);
+    }
+
+    return {
+      url,
+      mime: updatedDoc.attachment!.mime,
+      name: updatedDoc.attachment!.name,
+      message: dtoForActor,
+    };
+  }
+
+  async function createReminder(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    input: { remindAt: string; note?: string },
+  ): Promise<MessageReminderDTO> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+
+    const remindAt = new Date(input.remindAt);
+    if (Number.isNaN(remindAt.getTime()) || remindAt.getTime() <= Date.now() + 5_000) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Reminder time must be in the future');
+    }
+    const maxFutureMs = 90 * 24 * 60 * 60 * 1000;
+    if (remindAt.getTime() > Date.now() + maxFutureMs) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot set a reminder more than 90 days ahead');
+    }
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid }).lean();
+    if (!msg) throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+
+    const isUnrevealedForActor =
+      Boolean(msg.ephemeral) && !msg.ephemeral?.expiresAt && msg.senderId?.toString() !== actorId;
+    const preview = isUnrevealedForActor
+      ? 'Whisper message'
+      : msg.viewOnce
+        ? msg.type === 'video'
+          ? 'View-once video'
+          : 'View-once photo'
+        : (msg.deletedAt
+            ? 'Message'
+            : msg.text || msg.attachment?.name || msg.checklist?.title || msg.poll?.question || msg.type
+          ).slice(0, 140);
+
+    const doc = await MessageReminder.create({
+      userId: actorOid,
+      conversationId: convOid,
+      messageId: msgOid,
+      messagePreview: preview,
+      note: (input.note ?? '').trim().slice(0, 160),
+      remindAt,
+      status: 'pending',
+    });
+    return doc.toDTO();
+  }
+
+  async function listReminders(actorId: string): Promise<MessageReminderDTO[]> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const docs = await MessageReminder.find({ userId: actorOid, status: 'pending' })
+      .sort({ remindAt: 1 })
+      .limit(50)
+      .exec();
+    return docs.map((d) => d.toDTO());
+  }
+
+  async function cancelReminder(actorId: string, reminderId: string): Promise<void> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const remOid = parseObjectId(reminderId, 'reminder ID');
+    const res = await MessageReminder.updateOne(
+      { _id: remOid, userId: actorOid, status: 'pending' },
+      { $set: { status: 'cancelled' } },
+    ).exec();
+    if (res.matchedCount === 0) {
+      throw new HttpError(404, 'NOT_FOUND', 'Reminder not found');
+    }
+  }
+
+  async function processDueReminders(now: Date = new Date()): Promise<number> {
+    let fired = 0;
+    for (let i = 0; i < 30; i += 1) {
+      const due = await MessageReminder.findOneAndUpdate(
+        { status: 'pending', remindAt: { $lte: now } },
+        { $set: { status: 'sent' } },
+        { sort: { remindAt: 1 }, new: true },
+      ).exec();
+      if (!due) break;
+
+      const dto = due.toDTO();
+      const uid = due.userId.toString();
+      emitter?.toUser(uid, 'reminder:due', dto);
+      if (pushService?.enabled) {
+        await pushService
+          .notifyUser(uid, {
+            title: 'Relay Reminder',
+            body: dto.note || dto.messagePreview || 'You asked to be reminded about a message',
+            url: `/chat/${dto.conversationId}`,
+            tag: `rem-${dto.id}`,
+            urgency: 'high',
+            ttl: 3600,
+          })
+          .catch(() => undefined);
+      }
+      fired += 1;
+    }
+    return fired;
   }
 
   async function toggleReaction(
@@ -594,6 +986,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     if (!msg) throw new HttpError(404, 'NOT_FOUND', 'Message not found');
     if (msg.deletedAt || msg.type === 'system') {
       throw new HttpError(400, 'BAD_REQUEST', 'Cannot react to this message');
+    }
+    if (msg.ephemeral && !msg.ephemeral.expiresAt) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Cannot react to an unrevealed whisper message');
     }
 
     const reactions = msg.reactions ?? [];
@@ -737,7 +1132,8 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     }
 
     if (msg.ephemeral.expiresAt || msg.senderId?.toString() === actorOid.toString()) {
-      return hydrateMessage(msg);
+      const dto = await hydrateMessage(msg, actorId);
+      return Object.assign(dto, { newlyRevealed: false });
     }
 
     const expiresAt = new Date(Date.now() + msg.ephemeral.ttlSeconds * 1000);
@@ -748,7 +1144,8 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     );
     const finalDoc = updated ?? msg;
     await syncLastMessageIfMatching(finalDoc);
-    return hydrateMessage(finalDoc);
+    const dto = await hydrateMessage(finalDoc, actorId);
+    return Object.assign(dto, { newlyRevealed: Boolean(updated) });
   }
 
   async function burnExpiredEphemerals(now: Date = new Date()): Promise<number> {
@@ -863,6 +1260,29 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot schedule more than 30 days ahead');
     }
 
+    const convMeta = await Conversation.findById(convOid, {
+      type: 1,
+      members: 1,
+      onlyAdminsCanPost: 1,
+      isSecretChat: 1,
+    }).lean();
+    if (!convMeta) throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
+    if (convMeta.isSecretChat) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Scheduled messages are not supported in Secret Chats');
+    }
+    if (convMeta.onlyAdminsCanPost) {
+      const m = convMeta.members.find((x) => x.userId.toString() === actorId);
+      if (!m || m.role !== 'admin') {
+        throw new HttpError(403, 'ADMINS_ONLY', 'Only group admins can schedule messages here');
+      }
+    }
+    if (convMeta.type === 'direct') {
+      const other = convMeta.members.find((x) => x.userId.toString() !== actorId);
+      if (other && (await areUsersBlocked(actorId, other.userId.toString()))) {
+        throw new HttpError(403, 'BLOCKED', 'Cannot schedule a message while blocked');
+      }
+    }
+
     const doc = await ScheduledMessage.create({
       conversationId: convOid,
       senderId: actorOid,
@@ -917,24 +1337,38 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
 
       const convDoc = await Conversation.findOne(
         { _id: due.conversationId, 'members.userId': due.senderId },
-        { isEphemeralRoom: 1, expiresAt: 1 },
+        { type: 1, members: 1, isEphemeralRoom: 1, expiresAt: 1, isSecretChat: 1, onlyAdminsCanPost: 1 },
       ).lean();
-      if (!convDoc) continue;
+      if (!convDoc || convDoc.isSecretChat) continue;
       if (convDoc.isEphemeralRoom && convDoc.expiresAt && convDoc.expiresAt.getTime() <= now.getTime()) {
         continue;
       }
+      if (convDoc.onlyAdminsCanPost) {
+        const mem = convDoc.members.find((m) => m.userId.toString() === due.senderId.toString());
+        if (!mem || mem.role !== 'admin') continue;
+      }
+      if (convDoc.type === 'direct') {
+        const other = convDoc.members.find((m) => m.userId.toString() !== due.senderId.toString());
+        if (other && (await areUsersBlocked(due.senderId.toString(), other.userId.toString()))) {
+          continue;
+        }
+      }
 
-      const { message, created } = await create({
-        conversationId: due.conversationId.toString(),
-        senderId: due.senderId.toString(),
-        clientId: crypto.randomUUID(),
-        text: due.text,
-        type: 'text',
-        silent: due.silent,
-      });
-      if (created) {
-        emitter?.toConversation(due.conversationId.toString(), 'message:new', message);
-        sent += 1;
+      try {
+        const { message, created } = await create({
+          conversationId: due.conversationId.toString(),
+          senderId: due.senderId.toString(),
+          clientId: crypto.randomUUID(),
+          text: due.text,
+          type: 'text',
+          silent: due.silent,
+        });
+        if (created) {
+          emitter?.toConversation(due.conversationId.toString(), 'message:new', message);
+          sent += 1;
+        }
+      } catch {
+        // Keep processing remaining scheduled messages if one fails.
       }
     }
     return sent;
@@ -950,15 +1384,25 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     const sourceConvOid = parseObjectId(sourceConversationId, 'conversation ID');
     const msgOid = parseObjectId(messageId, 'message ID');
 
-    const source = await Message.findOne({ _id: msgOid, conversationId: sourceConvOid }).lean();
+    const source = await Message.findOne({
+      _id: msgOid,
+      conversationId: sourceConvOid,
+      deletedFor: { $ne: actorOid },
+    }).lean();
     if (!source) {
       throw new HttpError(404, 'NOT_FOUND', 'Message not found');
     }
     if (source.deletedAt) {
       throw new HttpError(400, 'BAD_REQUEST', 'Deleted messages cannot be forwarded');
     }
+    if (source.viewOnce) {
+      throw new HttpError(400, 'BAD_REQUEST', 'View-once media cannot be forwarded');
+    }
     if (source.ephemeral) {
       throw new HttpError(400, 'BAD_REQUEST', 'Whisper messages cannot be forwarded');
+    }
+    if (source.encryptedPayload) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Encrypted secret chat messages cannot be forwarded');
     }
     if (source.type === 'system' || source.type === 'call') {
       throw new HttpError(400, 'BAD_REQUEST', 'System and call entries cannot be forwarded');
@@ -976,6 +1420,19 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       }).lean();
       if (!targetConv) {
         throw new HttpError(403, 'FORBIDDEN', 'You are not a member of a target conversation');
+      }
+      if (
+        targetConv.isEphemeralRoom &&
+        targetConv.expiresAt &&
+        targetConv.expiresAt.getTime() <= Date.now()
+      ) {
+        throw new HttpError(410, 'ROOM_EXPIRED', 'Target Relay Room has expired');
+      }
+      if (targetConv.onlyAdminsCanPost) {
+        const mem = targetConv.members.find((m) => m.userId.toString() === actorOid.toString());
+        if (!mem || mem.role !== 'admin') {
+          throw new HttpError(403, 'ADMINS_ONLY', 'Only group admins can post in this group');
+        }
       }
       if (targetConv.type === 'direct') {
         const other = targetConv.members.find((m) => m.userId.toString() !== actorOid.toString());
@@ -1004,6 +1461,12 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
               question: source.poll.question,
               options: source.poll.options.map((o) => o.text),
               allowMultiple: Boolean(source.poll.allowMultiple),
+            }
+          : undefined,
+        checklist: source.checklist
+          ? {
+              title: source.checklist.title,
+              items: source.checklist.items.map((it) => it.text),
             }
           : undefined,
         location: source.location
@@ -1044,6 +1507,13 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     hydrateMessages,
     editMessage,
     deleteMessage,
+    deleteMessageForMe,
+    updateChecklist,
+    openViewOnce,
+    createReminder,
+    listReminders,
+    cancelReminder,
+    processDueReminders,
     toggleReaction,
     votePoll,
     rsvpEvent,

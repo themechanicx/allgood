@@ -17,6 +17,7 @@ import {
   applyNewMessageToConversations,
   flattenMessages,
   getLatestConfirmedMessageId,
+  removeMessageFromPages,
   updateLocalMessageFlags,
   upsertMessageInPages,
   type MessagesInfiniteData,
@@ -42,11 +43,12 @@ function formatSendError(code: string | undefined): string {
   }
 }
 
-export function useMessages(conversationId: string) {
+export function useMessages(conversationId: string, opts?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const meId = useAuth((s) => s.user?.id ?? null);
   const authStatus = useAuth((s) => s.status);
   const queryKey = useMemo(() => getMessagesQueryKey(conversationId), [conversationId]);
+  const enabled = authStatus === 'authenticated' && Boolean(conversationId) && (opts?.enabled ?? true);
 
   const query = useInfiniteQuery<
     MessagesPage,
@@ -57,7 +59,7 @@ export function useMessages(conversationId: string) {
   >({
     queryKey,
     initialPageParam: undefined,
-    enabled: authStatus === 'authenticated' && Boolean(conversationId),
+    enabled,
     queryFn: async ({ pageParam }) => {
       const qs = pageParam ? `?before=${encodeURIComponent(pageParam)}` : '';
       try {
@@ -228,6 +230,17 @@ export function useMessages(conversationId: string) {
               options: input.poll.options.map((t, i) => ({ id: `tmp_${i}`, text: t, voterIds: [] })),
             }
           : null,
+        checklist: input.checklist
+          ? {
+              title: input.checklist.title,
+              items: input.checklist.items.map((t, i) => ({
+                id: `tmp_chk_${i}`,
+                text: t,
+                done: false,
+              })),
+            }
+          : null,
+        ...(input.viewOnce ? { viewOnce: true, viewOnceState: 'sent' as const } : {}),
         ephemeral: input.ephemeralTtlSec
           ? { ttlSeconds: input.ephemeralTtlSec, expiresAt: null }
           : null,
@@ -272,13 +285,32 @@ export function useMessages(conversationId: string) {
     (messageId: string) => {
       getSocket().emit('message:delete', { conversationId, messageId }, (res) => {
         if (!res?.ok) {
-          toast.error('Could not delete message');
+          toast.error('Could not unsend message');
           return;
         }
         if (res.message) markConfirmed(res.message);
       });
     },
     [conversationId, markConfirmed],
+  );
+
+  const deleteMessageForMe = useCallback(
+    async (messageId: string) => {
+      try {
+        await apiFetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/for-me`,
+          { method: 'DELETE' },
+        );
+        queryClient.setQueryData<MessagesInfiniteData>(queryKey, (prev) =>
+          removeMessageFromPages(prev, messageId),
+        );
+        void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+        toast.success('Deleted for you');
+      } catch {
+        toast.error('Could not delete message');
+      }
+    },
+    [conversationId, queryClient, queryKey],
   );
 
   const reactMessage = useCallback(
@@ -328,6 +360,7 @@ export function useMessages(conversationId: string) {
           target.type === 'file' ||
           target.type === 'audio' ||
           target.type === 'poll' ||
+          target.type === 'checklist' ||
           target.type === 'location' ||
           target.type === 'contact' ||
           target.type === 'sticker'
@@ -353,6 +386,13 @@ export function useMessages(conversationId: string) {
               allowMultiple: target.poll.allowMultiple,
             }
           : undefined,
+        checklist: target.checklist
+          ? {
+              title: target.checklist.title,
+              items: target.checklist.items.map((i) => i.text),
+            }
+          : undefined,
+        viewOnce: target.viewOnce || undefined,
         ephemeralTtlSec:
           target.ephemeral?.ttlSeconds === 30 || target.ephemeral?.ttlSeconds === 300
             ? target.ephemeral.ttlSeconds
@@ -382,6 +422,7 @@ export function useMessages(conversationId: string) {
     sendRichMessage,
     editMessage,
     deleteMessage,
+    deleteMessageForMe,
     reactMessage,
     votePoll,
     revealMessage,

@@ -8,6 +8,7 @@ const MESSAGE_TYPES: MessageType[] = [
   'file',
   'audio',
   'poll',
+  'checklist',
   'event',
   'location',
   'contact',
@@ -22,6 +23,12 @@ export interface IConversationMember {
   role: ConversationMemberRole;
   lastReadMessageId?: Types.ObjectId | null;
   markedUnread?: boolean;
+  pinnedAt?: Date | null;
+  archived?: boolean;
+  folder?: string | null;
+  locked?: boolean;
+  clearedBefore?: Date | null;
+  hiddenAt?: Date | null;
   joinedAt: Date;
 }
 
@@ -87,6 +94,31 @@ const conversationMemberSchema = new Schema<IConversationMember>({
   markedUnread: {
     type: Boolean,
     default: false,
+  },
+  pinnedAt: {
+    type: Date,
+    default: null,
+  },
+  archived: {
+    type: Boolean,
+    default: false,
+  },
+  folder: {
+    type: String,
+    trim: true,
+    default: null,
+  },
+  locked: {
+    type: Boolean,
+    default: false,
+  },
+  clearedBefore: {
+    type: Date,
+    default: null,
+  },
+  hiddenAt: {
+    type: Date,
+    default: null,
   },
   joinedAt: {
     type: Date,

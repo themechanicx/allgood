@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {
   ConversationDTO,
   ConversationMemberDTO,
+  ConversationMetaInput,
   GroupSettingsInput,
   MessageDTO,
   UpdateGroupInput,
@@ -68,6 +69,13 @@ export interface ConversationService {
     conversationId: string,
     unread: boolean,
   ): Promise<ConversationDTO>;
+  updateMemberMeta(
+    actorId: string,
+    conversationId: string,
+    input: ConversationMetaInput,
+  ): Promise<ConversationDTO>;
+  clearChat(actorId: string, conversationId: string): Promise<ConversationDTO>;
+  deleteChat(actorId: string, conversationId: string): Promise<void>;
   addMembers(
     actorId: string,
     conversationId: string,
@@ -111,6 +119,7 @@ const UNREAD_MESSAGE_TYPES = [
   'file',
   'audio',
   'poll',
+  'checklist',
   'event',
   'location',
   'contact',
@@ -211,10 +220,14 @@ export function createConversationService({
       conversationId: conv._id,
       type: { $in: UNREAD_MESSAGE_TYPES },
       deletedAt: null,
+      deletedFor: { $ne: viewerOid },
       senderId: { $ne: viewerOid },
     };
     if (member.lastReadMessageId) {
       filter._id = { $gt: member.lastReadMessageId };
+    }
+    if (member.clearedBefore) {
+      filter.createdAt = { $gt: member.clearedBefore };
     }
     return Message.countDocuments(filter);
   }
@@ -285,13 +298,20 @@ export function createConversationService({
             .map((u) => u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null))
         : [];
 
+    const rawLast = mapLastMessage(conv);
+    const hideLastForClear = Boolean(
+      viewerMember?.clearedBefore &&
+        conv.lastMessage &&
+        conv.lastMessage.createdAt.getTime() <= viewerMember.clearedBefore.getTime(),
+    );
+
     return {
       id: conv._id.toString(),
       type: conv.type,
       name: conv.name ?? null,
       avatarUrl: convAvatarUrl,
       members,
-      lastMessage: mapLastMessage(conv),
+      lastMessage: hideLastForClear ? null : rawLast,
       updatedAt: conv.updatedAt.toISOString(),
       unreadCount,
       pinnedMessage: pinnedId ? (pinnedMap.get(pinnedId) ?? null) : null,
@@ -309,6 +329,10 @@ export function createConversationService({
       topicName: conv.topicName ?? null,
       isSecretChat: Boolean(conv.isSecretChat),
       encryptionMode: conv.isSecretChat ? 'e2ee' : 'cloud',
+      pinnedAt: viewerMember?.pinnedAt ? viewerMember.pinnedAt.toISOString() : null,
+      archived: Boolean(viewerMember?.archived),
+      folder: viewerMember?.folder ?? null,
+      locked: Boolean(viewerMember?.locked),
     };
   }
 
@@ -319,7 +343,11 @@ export function createConversationService({
     const map = new Map<string, MessageDTO>();
     if (pinnedIds.length === 0) return map;
 
-    const docs = await Message.find({ _id: { $in: pinnedIds }, deletedAt: null }).exec();
+    const docs = await Message.find({
+      _id: { $in: pinnedIds },
+      deletedAt: null,
+      $or: [{ ephemeral: null }, { 'ephemeral.expiresAt': { $ne: null } }],
+    }).exec();
     const dtos = await messageService.hydrateMessages(docs);
     for (const dto of dtos) {
       map.set(dto.id, dto);
@@ -428,7 +456,12 @@ export function createConversationService({
     const userOid = parseObjectId(userId, 'user ID');
     const now = new Date();
     const convs = await Conversation.find({
-      'members.userId': userOid,
+      members: {
+        $elemMatch: {
+          userId: userOid,
+          $or: [{ hiddenAt: null }, { hiddenAt: { $exists: false } }],
+        },
+      },
       $or: [{ isEphemeralRoom: { $ne: true } }, { expiresAt: { $gt: now } }],
     })
       .sort({ updatedAt: -1 })
@@ -503,6 +536,14 @@ export function createConversationService({
 
     const existing = await Conversation.findOne({ directKey }).exec();
     if (existing) {
+      const myMember = existing.members.find((m) => m.userId.toString() === actorHex);
+      if (myMember?.hiddenAt) {
+        myMember.hiddenAt = null;
+        await existing.save();
+        const dto = await toDTO(existing, actorHex);
+        emitter.toUser(actorHex, 'conversation:new', dto);
+        return { conversation: dto, created: false };
+      }
       return { conversation: await toDTO(existing, actorHex), created: false };
     }
 
@@ -705,10 +746,16 @@ export function createConversationService({
         conversationId: conv._id,
         deletedAt: null,
       })
-        .select({ _id: 1 })
+        .select({ _id: 1, ephemeral: 1, viewOnce: 1 })
         .lean();
       if (!target) {
         throw new HttpError(404, 'NOT_FOUND', 'Message not found');
+      }
+      if (target.ephemeral && !target.ephemeral.expiresAt) {
+        throw new HttpError(400, 'BAD_REQUEST', 'Unrevealed whisper messages cannot be pinned');
+      }
+      if (target.viewOnce) {
+        throw new HttpError(400, 'BAD_REQUEST', 'View-once media cannot be pinned');
       }
       conv.pinnedMessageId = msgOid;
     }
@@ -849,6 +896,9 @@ export function createConversationService({
         Conversation.deleteOne({ _id: conv._id }).exec(),
       ]);
       await emitter.leaveConversation(targetHex, convId);
+      if (onMemberRemoved) {
+        await Promise.resolve(onMemberRemoved(convId, targetHex)).catch(() => undefined);
+      }
       emitter.toUser(targetHex, 'conversation:removed', { conversationId: convId });
       return null;
     }
@@ -968,6 +1018,71 @@ export function createConversationService({
     return toDTO(conv, actorHex);
   }
 
+  async function updateMemberMeta(
+    actorId: string,
+    conversationId: string,
+    input: ConversationMetaInput,
+  ): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const conv = await assertMember(conversationId, actorHex);
+    const member = conv.members.find((m) => m.userId.toString() === actorHex);
+    if (!member) {
+      throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
+    }
+    if (input.pinned !== undefined) {
+      member.pinnedAt = input.pinned ? new Date() : null;
+    }
+    if (input.archived !== undefined) {
+      member.archived = input.archived;
+    }
+    if (input.folder !== undefined) {
+      member.folder = input.folder ? input.folder.trim() : null;
+    }
+    if (input.locked !== undefined) {
+      member.locked = input.locked;
+    }
+    await conv.save();
+    const dto = await toDTO(conv, actorHex);
+    emitter.toUser(actorHex, 'conversation:updated', dto);
+    return dto;
+  }
+
+  async function clearChat(actorId: string, conversationId: string): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const conv = await assertMember(conversationId, actorHex);
+    const member = conv.members.find((m) => m.userId.toString() === actorHex);
+    if (!member) {
+      throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
+    }
+    member.clearedBefore = new Date();
+    member.markedUnread = false;
+    await conv.save();
+    const dto = await toDTO(conv, actorHex);
+    emitter.toUser(actorHex, 'conversation:updated', dto);
+    return dto;
+  }
+
+  async function deleteChat(actorId: string, conversationId: string): Promise<void> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const conv = await assertMember(conversationId, actorHex);
+    if (conv.type === 'group') {
+      await removeMember(actorId, conversationId, actorId);
+      return;
+    }
+    const member = conv.members.find((m) => m.userId.toString() === actorHex);
+    if (!member) {
+      throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
+    }
+    const now = new Date();
+    member.hiddenAt = now;
+    member.clearedBefore = now;
+    member.pinnedAt = null;
+    member.archived = false;
+    member.markedUnread = false;
+    await conv.save();
+    emitter.toUser(actorHex, 'conversation:removed', { conversationId: conv._id.toString() });
+  }
+
   async function updateSettings(
     actorId: string,
     conversationId: string,
@@ -1004,8 +1119,23 @@ export function createConversationService({
     if (!conv) {
       throw new HttpError(404, 'NOT_FOUND', 'Invite link is invalid or expired');
     }
+    if (conv.isEphemeralRoom && conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
+      throw new HttpError(410, 'ROOM_EXPIRED', 'This Relay Room has expired');
+    }
     if (conv.members.some((m) => m.userId.toString() === actorHex)) {
       return { status: 'joined', conversation: await toDTO(conv, actorHex) };
+    }
+    const existingOids = conv.members.map((m) => m.userId);
+    const [actorDoc, existingUsers] = await Promise.all([
+      User.findById(actorOid).exec(),
+      User.find({ _id: { $in: existingOids } }).exec(),
+    ]);
+    if (!actorDoc) throw new HttpError(401, 'UNAUTHORIZED', 'User not found');
+    if (actorDoc.isBot) throw new HttpError(403, 'FORBIDDEN', 'Bots cannot join via invite links');
+    for (const eu of existingUsers) {
+      if (!canTalk(actorDoc, eu)) {
+        throw new HttpError(403, 'FORBIDDEN', 'Cannot join conversation outside scope');
+      }
     }
     if (conv.requireApproval) {
       await Conversation.updateOne(
@@ -1020,18 +1150,28 @@ export function createConversationService({
       }
       return { status: 'pending' };
     }
-    conv.members.push({ userId: actorOid, role: 'member', lastReadMessageId: null, joinedAt: new Date() });
-    await conv.save();
+    const added = await Conversation.findOneAndUpdate(
+      { _id: conv._id, 'members.userId': { $ne: actorOid } },
+      {
+        $push: {
+          members: { userId: actorOid, role: 'member', lastReadMessageId: null, joinedAt: new Date() },
+        },
+        $pull: { pendingMemberIds: actorOid },
+      },
+      { new: true },
+    ).exec();
+    const updatedConv = added ?? (await Conversation.findById(conv._id).exec()) ?? conv;
     await emitter.joinConversation([actorHex], conv._id.toString());
-    const actorDoc = await User.findById(actorOid, { name: 1 }).lean();
-    const sysMsg = await messageService.addSystemMessage(
-      conv._id.toString(),
-      `${actorDoc?.name ?? 'Someone'} joined via invite link`,
-    );
-    emitter.toConversation(conv._id.toString(), 'message:new', sysMsg);
-    const updated = (await Conversation.findById(conv._id).exec()) ?? conv;
-    const memberIds = updated.members.map((m) => m.userId.toString());
-    const dtoByUser = await toDTOsPerRecipient(updated, memberIds);
+    if (added) {
+      const sysMsg = await messageService.addSystemMessage(
+        conv._id.toString(),
+        `${actorDoc.name} joined via invite link`,
+      );
+      emitter.toConversation(conv._id.toString(), 'message:new', sysMsg);
+    }
+    const refreshed = (await Conversation.findById(conv._id).exec()) ?? updatedConv;
+    const memberIds = refreshed.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(refreshed, memberIds);
     for (const memberId of memberIds) {
       emitter.toUser(memberId, memberId === actorHex ? 'conversation:new' : 'conversation:updated', dtoByUser.get(memberId)!);
     }
@@ -1102,6 +1242,9 @@ export function createConversationService({
     updateGroup,
     pinMessage,
     setMarkedUnread,
+    updateMemberMeta,
+    clearChat,
+    deleteChat,
     addMembers,
     removeMember,
     promoteAdmin,

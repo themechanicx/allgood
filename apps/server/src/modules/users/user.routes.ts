@@ -3,6 +3,7 @@ import {
   cloudBackupInputSchema,
   normalizePhone,
   restoreBackupSchema,
+  updateFoldersSchema,
   updateProfileSchema,
   type BackupCountsDTO,
   type BackupExportDTO,
@@ -10,6 +11,7 @@ import {
   type CloudBackupInput,
   type RestoreBackupInput,
   type RestoreBackupResultDTO,
+  type UpdateFoldersInput,
   type UpdateProfileInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
@@ -211,9 +213,16 @@ export function createUserRouter({
       if (emitter) {
         emitter.toUser(actorHex, 'user:updated', publicUser);
         if (conversationService) {
+          const peerSafeUser = {
+            ...publicUser,
+            email: '',
+            phone: undefined,
+            privacy: undefined,
+            chatFolders: undefined,
+          };
           const peerIds = await conversationService.getPeerUserIds(actorHex);
           for (const peerId of peerIds) {
-            emitter.toUser(peerId, 'user:updated', publicUser);
+            emitter.toUser(peerId, 'user:updated', peerSafeUser);
           }
         }
       }
@@ -235,6 +244,60 @@ export function createUserRouter({
       }
       const messages = await messageService.listStarred(req.userId);
       res.status(200).json(messages);
+    }),
+  );
+
+  router.get(
+    '/me/reminders',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      if (!messageService) {
+        res.status(200).json([]);
+        return;
+      }
+      const items = await messageService.listReminders(req.userId);
+      res.status(200).json(items);
+    }),
+  );
+
+  router.delete(
+    '/me/reminders/:reminderId',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      if (!messageService) throw new HttpError(404, 'NOT_FOUND', 'Reminder not found');
+      await messageService.cancelReminder(req.userId, req.params.reminderId ?? '');
+      res.status(204).send();
+    }),
+  );
+
+  router.put(
+    '/me/folders',
+    requireAuth,
+    validate(updateFoldersSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const body = req.body as UpdateFoldersInput;
+      const seen = new Set<string>();
+      const cleaned: string[] = [];
+      for (const raw of body.folders) {
+        const trimmed = raw.trim();
+        const key = trimmed.toLowerCase();
+        if (!trimmed || seen.has(key)) continue;
+        seen.add(key);
+        cleaned.push(trimmed);
+      }
+      const user = await User.findById(actorOid).exec();
+      if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      user.chatFolders = cleaned;
+      await user.save();
+      const avatarUrl =
+        user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
+      const pub = user.toPublic(avatarUrl);
+      emitter?.toUser(actorOid.toString(), 'user:updated', pub);
+      res.status(200).json(pub);
     }),
   );
 
@@ -368,24 +431,48 @@ export function createUserRouter({
     const actor = await User.findById(actorOid).exec();
     if (!actor) throw new HttpError(404, 'NOT_FOUND', 'User not found');
 
+    const now = new Date();
     const contactIds = actor.contactUserIds ?? [];
     const [contactUsers, invites, convs] = await Promise.all([
       contactIds.length > 0 ? User.find({ _id: { $in: contactIds } }).exec() : Promise.resolve([]),
       PhoneInvite.find({ inviterId: actorOid }).sort({ updatedAt: -1 }).limit(500).lean(),
-      Conversation.find({ 'members.userId': actorOid }).sort({ updatedAt: -1 }).limit(200).lean(),
+      Conversation.find({
+        members: {
+          $elemMatch: {
+            userId: actorOid,
+            $or: [{ hiddenAt: null }, { hiddenAt: { $exists: false } }],
+          },
+        },
+        $or: [{ isEphemeralRoom: { $ne: true } }, { expiresAt: { $gt: now } }],
+      })
+        .sort({ updatedAt: -1 })
+        .limit(200)
+        .lean(),
     ]);
 
     const convIds = convs.map((c) => c._id);
-    const totalMessages =
-      convIds.length > 0 ? await Message.countDocuments({ conversationId: { $in: convIds } }) : 0;
-
     const convExports: BackupExportDTO['conversations'] = [];
+    let totalMessages = 0;
     for (const c of convs) {
-      const msgs = await Message.find({ conversationId: c._id })
+      const mem = c.members.find((m) => m.userId.toString() === actorOid.toString());
+      const msgFilter: Record<string, unknown> = {
+        conversationId: c._id,
+        deletedFor: { $ne: actorOid },
+        $or: [
+          { ephemeral: null },
+          { 'ephemeral.expiresAt': { $ne: null } },
+          { senderId: actorOid },
+        ],
+      };
+      if (mem?.clearedBefore) {
+        msgFilter.createdAt = { $gt: mem.clearedBefore };
+      }
+      const msgs = await Message.find(msgFilter)
         .sort({ createdAt: -1 })
         .limit(500)
-        .select({ senderId: 1, type: 1, text: 1, createdAt: 1 })
+        .select({ senderId: 1, type: 1, text: 1, deletedAt: 1, viewOnce: 1, createdAt: 1 })
         .lean();
+      totalMessages += msgs.length;
       msgs.reverse();
       convExports.push({
         conversationId: c._id.toString(),
@@ -397,11 +484,12 @@ export function createUserRouter({
           id: m._id.toString(),
           senderId: m.senderId ? m.senderId.toString() : null,
           type: m.type,
-          text: m.text ?? '',
+          text: m.deletedAt || m.viewOnce ? '' : (m.text ?? ''),
           createdAt: m.createdAt.toISOString(),
         })),
       });
     }
+    void convIds;
 
     const publicActor = actor.toPublic(null);
     const payload: BackupExportDTO = {

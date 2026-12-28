@@ -1,15 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
-import type { ChannelDTO, CommunityDTO, ConversationDTO } from '@chat/shared';
+import type { ChannelDTO, CommunityDTO, ConversationDTO, PublicUser } from '@chat/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  Archive,
+  ArchiveRestore,
   Bot,
   Building2,
   Check,
+  ChevronDown,
+  ChevronRight,
   CloudUpload,
+  FolderPlus,
   LayoutGrid,
   Lock,
   LogOut,
@@ -18,21 +23,35 @@ import {
   MessageSquarePlus,
   Monitor,
   Moon,
+  MoreHorizontal,
   MoreVertical,
   Phone,
+  Pin,
+  PinOff,
   Plus,
+  Radio,
   Search,
   Sparkles,
   SquarePen,
   Star,
   Sun,
+  Trash2,
+  Unlock,
   User,
   UserCog,
   Users,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
+import { toast } from 'sonner';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -46,6 +65,7 @@ import { ChannelsSidebar } from '@/features/channels/ChannelsSidebar';
 import { CreateChannelDialog } from '@/features/channels/CreateChannelDialog';
 import { CommunitiesSidebar } from '@/features/communities/CommunitiesSidebar';
 import { CreateCommunityDialog } from '@/features/communities/CreateCommunityDialog';
+import { NearbyDropDialog } from '@/features/nearby/NearbyDropDialog';
 import { AppsPanel } from '@/features/platform/AppsPanel';
 import { PlatformHubDialog } from '@/features/platform/PlatformHubDialog';
 import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
@@ -56,7 +76,9 @@ import { SettingsPanel } from '@/features/settings/SettingsPanel';
 import { StoriesBar } from '@/features/stories/StoriesBar';
 import { UpdatesPanel } from '@/features/updates/UpdatesPanel';
 import { apiFetch } from '@/lib/api';
+import { useChatLockStore } from '@/lib/chatLock';
 import { clearOfflineCache } from '@/lib/offlineDb';
+import { unsubscribeWebPush } from '@/lib/push';
 import { disconnectSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
@@ -75,8 +97,9 @@ import { NewGroupDialog } from './NewGroupDialog';
 import { ProfileSettingsDialog } from './ProfileSettingsDialog';
 import { StarredMessagesDialog } from './StarredMessagesDialog';
 import { messageStatus } from './ticks';
-import { useConversations } from './useConversations';
+import { CONVERSATIONS_QUERY_KEY, useConversations } from './useConversations';
 import { useTypingStore } from './useTypingStore';
+import { removeConversationFromList, upsertConversation } from './messageCache';
 
 const CONTENT_PREVIEW_TYPES = new Set([
   'text',
@@ -85,6 +108,7 @@ const CONTENT_PREVIEW_TYPES = new Set([
   'file',
   'audio',
   'poll',
+  'checklist',
   'event',
   'location',
   'contact',
@@ -107,11 +131,18 @@ function ConversationRow({
   conversation,
   meId,
   isActive,
+  folders,
+  onMetaUpdate,
+  onDeleteChat,
 }: {
   conversation: ConversationDTO;
   meId: string;
   isActive: boolean;
+  folders: string[];
+  onMetaUpdate: (convId: string, body: { pinned?: boolean; archived?: boolean; folder?: string | null; locked?: boolean }) => void;
+  onDeleteChat: (convId: string) => void;
 }) {
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const typingUserIds = useTypingStore((s) => s.typingByConv[conversation.id]);
   const isGroup = conversation.type === 'group';
   const other = isGroup ? null : getOtherMember(conversation, meId);
@@ -121,15 +152,23 @@ function ConversationRow({
   const last = conversation.lastMessage;
   const isOwnLast =
     last !== null && CONTENT_PREVIEW_TYPES.has(last.type) && last.senderId === meId;
-  const status = isOwnLast && last && !last.deletedAt ? messageStatus(last, conversation, meId) : null;
+  const status =
+    !conversation.locked && isOwnLast && last && !last.deletedAt
+      ? messageStatus(last, conversation, meId)
+      : null;
 
   let previewText = 'No messages yet';
   let previewIsSystem = false;
-  if (last) {
+  if (conversation.locked) {
+    previewText = 'Locked chat';
+    previewIsSystem = true;
+  } else if (last) {
     let body = last.text;
     if (last.deletedAt) {
-      body = 'Message deleted';
+      body = 'Message unsent';
       previewIsSystem = true;
+    } else if (last.viewOnce) {
+      body = last.type === 'video' ? '1× View-once video' : '1× View-once photo';
     } else if (last.ephemeral) {
       body = 'Whisper message';
     } else if (last.type === 'image') {
@@ -142,6 +181,8 @@ function ConversationRow({
       body = last.attachment?.name ?? 'File';
     } else if (last.type === 'poll') {
       body = last.poll?.question ? `Poll: ${last.poll.question}` : 'Poll';
+    } else if (last.type === 'checklist') {
+      body = last.checklist?.title ? `Checklist: ${last.checklist.title}` : 'Checklist';
     } else if (last.type === 'event') {
       body = last.event?.title ? `Event: ${last.event.title}` : last.text || 'Event';
     } else if (last.type === 'location') {
@@ -167,88 +208,187 @@ function ConversationRow({
   const timestamp = last?.createdAt ?? conversation.updatedAt;
 
   return (
-    <Link
-      href={`/chat/${conversation.id}`}
-      aria-current={isActive ? 'page' : undefined}
+    <div
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        touchStartRef.current = t ? { x: t.clientX, y: t.clientY } : null;
+      }}
+      onTouchEnd={(e) => {
+        const start = touchStartRef.current;
+        touchStartRef.current = null;
+        const t = e.changedTouches[0];
+        if (!start || !t) return;
+        const dx = start.x - t.clientX;
+        const dy = Math.abs(start.y - t.clientY);
+        if (dx > 85 && dy < 35) {
+          onMetaUpdate(conversation.id, { archived: !conversation.archived });
+        }
+      }}
       className={cn(
-        'mx-2 my-0.5 flex min-h-16 items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
+        'group/row relative mx-2 my-0.5 flex items-center rounded-2xl transition-colors',
         isActive ? 'bg-accent ring-1 ring-primary/15' : 'hover:bg-accent/60',
       )}
     >
-      <ChatAvatar
-        name={title}
-        seed={isGroup ? conversation.id : (other?.user.id ?? conversation.id)}
-        avatarUrl={isGroup ? conversation.avatarUrl : other?.user.avatarUrl}
-        online={!isGroup && Boolean(other?.user.online)}
-        isGroup={isGroup}
-        isBot={!isGroup && Boolean(other?.user.isBot)}
-        size="md"
-      />
+      <Link
+        href={`/chat/${conversation.id}`}
+        aria-current={isActive ? 'page' : undefined}
+        className="flex min-h-16 min-w-0 flex-1 items-center gap-3 px-2.5 py-2.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+      >
+        <ChatAvatar
+          name={title}
+          seed={isGroup ? conversation.id : (other?.user.id ?? conversation.id)}
+          avatarUrl={isGroup ? conversation.avatarUrl : other?.user.avatarUrl}
+          online={!isGroup && Boolean(other?.user.online)}
+          isGroup={isGroup}
+          isBot={!isGroup && Boolean(other?.user.isBot)}
+          size="md"
+        />
 
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {conversation.isSecretChat ? (
-              <Lock className="size-3 shrink-0 text-emerald-500" aria-label="End-to-end encrypted" />
-            ) : null}
-            <span className="truncate text-sm font-semibold text-foreground">{title}</span>
-            {!isGroup && other?.user.isBot ? (
-              <span
-                title="Bot"
-                className="inline-flex shrink-0 items-center text-muted-foreground"
-              >
-                <Bot className="size-3.5" aria-hidden="true" />
-                <span className="sr-only">Bot</span>
-              </span>
-            ) : null}
-          </div>
-          <time
-            dateTime={timestamp}
-            className={cn(
-              'shrink-0 text-[0.6875rem] tabular-nums',
-              conversation.unreadCount > 0 ? 'font-semibold text-primary' : 'text-muted-foreground',
-            )}
-          >
-            {formatListTime(timestamp)}
-          </time>
-        </div>
-
-        <div className="mt-0.5 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1">
-            {typingLabel ? (
-              <span className="truncate text-xs font-medium text-primary">{typingLabel}</span>
-            ) : (
-              <>
-                {status ? <StatusTicks status={status} variant="list" /> : null}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {conversation.isSecretChat ? (
+                <Lock className="size-3 shrink-0 text-emerald-500" aria-label="End-to-end encrypted" />
+              ) : conversation.locked ? (
+                <Lock className="size-3 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Locked chat" />
+              ) : null}
+              <span className="truncate text-sm font-semibold text-foreground">{title}</span>
+              {!isGroup && other?.user.isBot ? (
                 <span
-                  className={cn(
-                    'truncate text-xs',
-                    previewIsSystem ? 'italic text-muted-foreground' : 'text-muted-foreground',
-                    conversation.unreadCount > 0 && 'font-medium text-foreground/85',
-                  )}
+                  title="Bot"
+                  className="inline-flex shrink-0 items-center text-muted-foreground"
                 >
-                  {previewText}
+                  <Bot className="size-3.5" aria-hidden="true" />
+                  <span className="sr-only">Bot</span>
                 </span>
-              </>
-            )}
+              ) : null}
+            </div>
+            <time
+              dateTime={timestamp}
+              className={cn(
+                'shrink-0 text-[0.6875rem] tabular-nums',
+                conversation.unreadCount > 0 ? 'font-semibold text-primary' : 'text-muted-foreground',
+              )}
+            >
+              {formatListTime(timestamp)}
+            </time>
           </div>
 
-          {conversation.unreadCount > 0 ? (
-            <span
-              aria-label={`${conversation.unreadCount} unread`}
-              className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[0.6875rem] font-bold leading-none text-[#05362e] tabular-nums"
-            >
-              {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
-            </span>
-          ) : conversation.markedUnread ? (
-            <span
-              aria-label="Marked unread"
-              className="size-2.5 shrink-0 rounded-full bg-[#25D366]"
-            />
-          ) : null}
+          <div className="mt-0.5 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1">
+              {typingLabel ? (
+                <span className="truncate text-xs font-medium text-primary">{typingLabel}</span>
+              ) : (
+                <>
+                  {status ? <StatusTicks status={status} variant="list" /> : null}
+                  <span
+                    className={cn(
+                      'truncate text-xs',
+                      previewIsSystem ? 'italic text-muted-foreground' : 'text-muted-foreground',
+                      conversation.unreadCount > 0 && 'font-medium text-foreground/85',
+                    )}
+                  >
+                    {previewText}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {conversation.pinnedAt ? (
+                <Pin className="size-3 text-muted-foreground" aria-label="Pinned" />
+              ) : null}
+              {conversation.unreadCount > 0 ? (
+                <span
+                  aria-label={`${conversation.unreadCount} unread`}
+                  className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[0.6875rem] font-bold leading-none text-[#05362e] tabular-nums"
+                >
+                  {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
+                </span>
+              ) : conversation.markedUnread ? (
+                <span
+                  aria-label="Marked unread"
+                  className="size-2.5 shrink-0 rounded-full bg-[#25D366]"
+                />
+              ) : null}
+            </div>
+          </div>
         </div>
-      </div>
-    </Link>
+      </Link>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Chat actions for ${title}`}
+            className="mr-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-foreground md:opacity-0 md:group-hover/row:opacity-100 md:focus-visible:opacity-100"
+          >
+            <MoreHorizontal className="size-4" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuItem
+            onSelect={() => onMetaUpdate(conversation.id, { pinned: !conversation.pinnedAt })}
+          >
+            {conversation.pinnedAt ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+            {conversation.pinnedAt ? 'Unpin chat' : 'Pin chat'}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => onMetaUpdate(conversation.id, { archived: !conversation.archived })}
+          >
+            {conversation.archived ? (
+              <ArchiveRestore className="size-4" />
+            ) : (
+              <Archive className="size-4" />
+            )}
+            {conversation.archived ? 'Unarchive' : 'Archive'}
+          </DropdownMenuItem>
+          {!conversation.locked ? (
+            <DropdownMenuItem
+              onSelect={() => onMetaUpdate(conversation.id, { locked: true })}
+            >
+              <Lock className="size-4" />
+              Lock chat
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem asChild>
+              <Link href={`/chat/${conversation.id}`}>
+                <Unlock className="size-4" />
+                Open to unlock
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {folders.length > 0 ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[11px]">Move to folder</DropdownMenuLabel>
+              {folders.map((folder) => {
+                const selected = conversation.folder === folder;
+                return (
+                  <DropdownMenuItem
+                    key={folder}
+                    onSelect={() =>
+                      onMetaUpdate(conversation.id, { folder: selected ? null : folder })
+                    }
+                  >
+                    <span className="flex-1 truncate">{folder}</span>
+                    {selected ? <Check className="size-3.5 text-primary" /> : null}
+                  </DropdownMenuItem>
+                );
+              })}
+            </>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => onDeleteChat(conversation.id)}
+            className="text-danger focus:text-danger"
+          >
+            <Trash2 className="size-4" />
+            Delete chat
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
 
@@ -274,7 +414,11 @@ export function ConversationList() {
     }
   }, [pathname, setActiveSection]);
 
-  const [chatChip, setChatChip] = useState<'all' | 'unread' | 'groups'>('all');
+  const [chatChip, setChatChip] = useState<'all' | 'unread' | 'groups' | `folder:${string}`>('all');
+  const [showArchived, setShowArchived] = useState(false);
+  const [foldersOpen, setFoldersOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [nearbyOpen, setNearbyOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
@@ -292,41 +436,124 @@ export function ConversationList() {
 
   const activeId = typeof params?.id === 'string' ? params.id : null;
   const meId = user?.id ?? '';
+  const folders = useMemo(
+    () =>
+      Array.isArray(user?.chatFolders) && user.chatFolders.length > 0
+        ? user.chatFolders
+        : ['Work', 'Family', 'Personal'],
+    [user?.chatFolders],
+  );
 
   const totalUnreadChats = useMemo(
-    () => (conversations ?? []).filter((c) => c.unreadCount > 0 || c.markedUnread).length,
+    () => (conversations ?? []).filter((c) => !c.archived && (c.unreadCount > 0 || c.markedUnread)).length,
     [conversations],
   );
   const totalUnreadCount = useMemo(
-    () => (conversations ?? []).reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+    () => (conversations ?? []).reduce((sum, c) => sum + (c.archived ? 0 : c.unreadCount || 0), 0),
+    [conversations],
+  );
+
+  const archivedConversations = useMemo(
+    () => (conversations ?? []).filter((c) => Boolean(c.archived)),
     [conversations],
   );
 
   const filteredConversations = useMemo(() => {
-    let list = conversations ?? [];
+    let list = (conversations ?? []).filter((c) => (showArchived ? Boolean(c.archived) : !c.archived));
     if (chatChip === 'unread') {
       list = list.filter((c) => c.unreadCount > 0 || c.markedUnread);
     } else if (chatChip === 'groups') {
       list = list.filter((c) => c.type === 'group');
+    } else if (chatChip.startsWith('folder:')) {
+      const targetFolder = chatChip.slice(7);
+      list = list.filter((c) => c.folder === targetFolder);
     }
     const q = filter.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((conv) => {
-      const title = getConversationTitle(conv, meId).toLowerCase();
-      const lastText = conv.lastMessage?.text.toLowerCase() ?? '';
-      return title.includes(q) || lastText.includes(q);
+    if (q) {
+      list = list.filter((conv) => {
+        const title = getConversationTitle(conv, meId).toLowerCase();
+        const lastText = conv.locked ? '' : (conv.lastMessage?.text.toLowerCase() ?? '');
+        return title.includes(q) || lastText.includes(q);
+      });
+    }
+    return [...list].sort((a, b) => {
+      const pa = a.pinnedAt ? Date.parse(a.pinnedAt) : 0;
+      const pb = b.pinnedAt ? Date.parse(b.pinnedAt) : 0;
+      if (pa !== pb) return pb - pa;
+      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
     });
-  }, [conversations, chatChip, filter, meId]);
+  }, [conversations, chatChip, filter, meId, showArchived]);
+
+  const handleMetaUpdate = (
+    convId: string,
+    body: { pinned?: boolean; archived?: boolean; folder?: string | null; locked?: boolean },
+  ) => {
+    void apiFetch<ConversationDTO>(`/api/conversations/${encodeURIComponent(convId)}/meta`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })
+      .then((updated) => {
+        queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+          upsertConversation(prev, updated),
+        );
+        if (body.locked) {
+          useChatLockStore.getState().lockConversation(convId);
+        }
+        if (body.archived !== undefined) {
+          toast.success(body.archived ? 'Chat archived' : 'Chat unarchived');
+        } else if (body.pinned !== undefined) {
+          toast.success(body.pinned ? 'Chat pinned' : 'Chat unpinned');
+        } else if (body.folder !== undefined) {
+          toast.success(body.folder ? `Moved to ${body.folder}` : 'Removed from folder');
+        } else if (body.locked !== undefined) {
+          toast.success(body.locked ? 'Chat locked' : 'Chat unlocked');
+        }
+      })
+      .catch(() => toast.error('Could not update chat'));
+  };
+
+  const handleDeleteChatFromList = (convId: string) => {
+    void apiFetch<void>(`/api/conversations/${encodeURIComponent(convId)}`, {
+      method: 'DELETE',
+    })
+      .then(() => {
+        queryClient.setQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY, (prev) =>
+          removeConversationFromList(prev, convId),
+        );
+        queryClient.removeQueries({ queryKey: ['messages', convId] });
+        if (activeId === convId) router.replace('/chat');
+        toast.success('Chat deleted');
+      })
+      .catch(() => toast.error('Could not delete chat'));
+  };
+
+  const handleSaveFolders = async (nextFolders: string[]) => {
+    try {
+      const updated = await apiFetch<PublicUser>('/api/users/me/folders', {
+        method: 'PUT',
+        body: JSON.stringify({ folders: nextFolders }),
+      });
+      const auth = useAuth.getState();
+      if (auth.accessToken) {
+        auth.setSession({ user: updated, accessToken: auth.accessToken, tabScopedDemo: auth.tabScopedDemo });
+      }
+      toast.success('Folders updated');
+    } catch {
+      toast.error('Could not update folders');
+    }
+  };
 
   const handleSignOut = async () => {
     if (!tabScopedDemo) {
+      await unsubscribeWebPush().catch(() => undefined);
       await apiFetch('/api/auth/logout', { method: 'POST', skipAuthRefresh: true }).catch(
         () => undefined,
       );
     }
     disconnectSocket();
     useTypingStore.getState().clearAll();
-    setActiveSection('chats');
+    useNavStore.getState().setActiveSection('chats');
+    useChatLockStore.getState().lockAll();
     queryClient.clear();
     void clearOfflineCache();
     clearAuth();
@@ -417,6 +644,10 @@ export function ConversationList() {
               <DropdownMenuItem onSelect={() => setNewRoomOpen(true)}>
                 <Sparkles className="size-4 text-primary" aria-hidden="true" />
                 Instant Room
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setNearbyOpen(true)}>
+                <Radio className="size-4 text-primary" aria-hidden="true" />
+                Nearby Drop (Offline)
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -562,13 +793,16 @@ export function ConversationList() {
           </div>
 
           {activeSection === 'chats' ? (
-            <div className="mt-2.5 flex items-center gap-1.5" role="group" aria-label="Chat filters">
+            <div className="relay-scroll mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Chat filters">
               <button
                 type="button"
-                onClick={() => setChatChip('all')}
+                onClick={() => {
+                  setShowArchived(false);
+                  setChatChip('all');
+                }}
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-semibold transition-colors',
-                  chatChip === 'all'
+                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                  chatChip === 'all' && !showArchived
                     ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
                     : 'bg-muted text-muted-foreground hover:text-foreground',
                 )}
@@ -577,10 +811,13 @@ export function ConversationList() {
               </button>
               <button
                 type="button"
-                onClick={() => setChatChip('unread')}
+                onClick={() => {
+                  setShowArchived(false);
+                  setChatChip('unread');
+                }}
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
-                  chatChip === 'unread'
+                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
+                  chatChip === 'unread' && !showArchived
                     ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
                     : 'bg-muted text-muted-foreground hover:text-foreground',
                 )}
@@ -589,15 +826,48 @@ export function ConversationList() {
               </button>
               <button
                 type="button"
-                onClick={() => setChatChip('groups')}
+                onClick={() => {
+                  setShowArchived(false);
+                  setChatChip('groups');
+                }}
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-semibold transition-colors',
-                  chatChip === 'groups'
+                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                  chatChip === 'groups' && !showArchived
                     ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
                     : 'bg-muted text-muted-foreground hover:text-foreground',
                 )}
               >
                 Groups
+              </button>
+              {folders.map((folder) => {
+                const chipKey = `folder:${folder}` as const;
+                const active = chatChip === chipKey && !showArchived;
+                return (
+                  <button
+                    key={folder}
+                    type="button"
+                    onClick={() => {
+                      setShowArchived(false);
+                      setChatChip(chipKey);
+                    }}
+                    className={cn(
+                      'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                      active
+                        ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                        : 'bg-muted text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {folder}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                aria-label="Manage folders"
+                onClick={() => setFoldersOpen(true)}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+              >
+                <FolderPlus className="size-3.5" aria-hidden="true" />
               </button>
             </div>
           ) : null}
@@ -666,17 +936,39 @@ export function ConversationList() {
             )}
           </div>
         ) : (
-          <ul className="py-1">
-            {filteredConversations.map((conv) => (
-              <li key={conv.id}>
-                <ConversationRow
-                  conversation={conv}
-                  meId={meId}
-                  isActive={conv.id === activeId}
-                />
-              </li>
-            ))}
-          </ul>
+          <div className="py-1">
+            {archivedConversations.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className="mx-2 mb-1 flex w-[calc(100%-1rem)] items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+              >
+                <span className="flex items-center gap-2">
+                  <Archive className="size-4 text-primary" aria-hidden="true" />
+                  {showArchived ? 'Back to active chats' : `Archived (${archivedConversations.length})`}
+                </span>
+                {showArchived ? (
+                  <ChevronDown className="size-4" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="size-4" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
+            <ul>
+              {filteredConversations.map((conv) => (
+                <li key={conv.id}>
+                  <ConversationRow
+                    conversation={conv}
+                    meId={meId}
+                    isActive={conv.id === activeId}
+                    folders={folders}
+                    onMetaUpdate={handleMetaUpdate}
+                    onDeleteChat={handleDeleteChatFromList}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </nav>
 
@@ -821,6 +1113,60 @@ export function ConversationList() {
       <BackupDialog open={backupOpen} onOpenChange={setBackupOpen} />
       <StarredMessagesDialog open={starredOpen} onOpenChange={setStarredOpen} />
       <PlatformHubDialog open={platformOpen} onOpenChange={setPlatformOpen} />
+      <NearbyDropDialog open={nearbyOpen} onOpenChange={setNearbyOpen} />
+      <Dialog open={foldersOpen} onOpenChange={setFoldersOpen}>
+        <DialogContent className="sm:max-w-xs">
+          <DialogHeader>
+            <DialogTitle>Chat folders</DialogTitle>
+            <DialogDescription>Organize conversations into custom tabs.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <ul className="flex flex-wrap gap-1.5">
+              {folders.map((folder) => (
+                <li
+                  key={folder}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2.5 py-1 text-xs font-medium"
+                >
+                  <span>{folder}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${folder}`}
+                    onClick={() => void handleSaveFolders(folders.filter((f) => f !== folder))}
+                    className="text-muted-foreground hover:text-danger"
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = newFolderName.trim();
+                if (!name) return;
+                if (folders.length >= 10) {
+                  toast.error('Maximum 10 folders');
+                  return;
+                }
+                setNewFolderName('');
+                void handleSaveFolders([...folders, name]);
+              }}
+              className="flex gap-2"
+            >
+              <input
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                maxLength={24}
+                placeholder="New folder (e.g. College)"
+                className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"
+              />
+              <Button type="submit" size="sm" disabled={!newFolderName.trim()}>
+                Add
+              </Button>
+            </form>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

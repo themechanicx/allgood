@@ -15,6 +15,12 @@ export interface PushPayload {
   body: string;
   url: string;
   tag?: string;
+  urgency?: 'very-low' | 'low' | 'normal' | 'high';
+  ttl?: number;
+  callId?: string;
+  kind?: 'audio' | 'video';
+  rejectToken?: string;
+  userId?: string;
 }
 
 export interface PushService {
@@ -40,16 +46,26 @@ export function createPushService(config: PushConfig): PushService {
   }
 
   async function saveSubscription(userId: string, sub: PushSubscriptionInput): Promise<void> {
-    const user = await User.findById(userId).exec();
-    if (!user) return;
-    const filtered = (user.pushSubscriptions ?? []).filter((s) => s.endpoint !== sub.endpoint);
-    filtered.push({
+    const entry = {
       endpoint: sub.endpoint,
       keys: sub.keys,
       createdAt: new Date(),
-    });
-    user.pushSubscriptions = filtered.slice(-MAX_SUBSCRIPTIONS_PER_USER);
-    await user.save();
+    };
+    await User.updateOne(
+      { _id: userId },
+      { $pull: { pushSubscriptions: { endpoint: sub.endpoint } } },
+    ).exec();
+    await User.updateOne(
+      { _id: userId },
+      {
+        $push: {
+          pushSubscriptions: {
+            $each: [entry],
+            $slice: -MAX_SUBSCRIPTIONS_PER_USER,
+          },
+        },
+      },
+    ).exec();
   }
 
   async function removeSubscription(userId: string, endpoint: string): Promise<void> {
@@ -77,7 +93,10 @@ export function createPushService(config: PushConfig): PushService {
               keys: sub.keys,
             },
             jsonPayload,
-            { TTL: 60 },
+            {
+              TTL: payload.ttl ?? 60,
+              urgency: payload.urgency ?? 'normal',
+            },
           );
         } catch (err: unknown) {
           const status =

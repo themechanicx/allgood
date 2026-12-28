@@ -23,6 +23,7 @@ import {
   BellOff,
   Calendar,
   CalendarClock,
+  CheckSquare,
   Contact,
   Flame,
   MapPin,
@@ -32,6 +33,7 @@ import {
   Send,
   ShieldBan,
   Smile,
+  Speech,
   Square,
   Trash2,
   X,
@@ -107,7 +109,14 @@ export function Composer({
   const [value, setValue] = useState('');
   const [whisperTtl, setWhisperTtl] = useState<30 | 300 | null>(null);
   const [silent, setSilent] = useState(false);
+  const [viewOnce, setViewOnce] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [checklistTitle, setChecklistTitle] = useState('');
+  const [checklistItemsRaw, setChecklistItemsRaw] = useState('');
+  const [dictating, setDictating] = useState(false);
+  const [dictateLang, setDictateLang] = useState<'en-IN' | 'hi-IN'>('en-IN');
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [stickerOpen, setStickerOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
@@ -192,6 +201,10 @@ export function Composer({
     setValue('');
     setWhisperTtl(null);
     setSilent(false);
+    setViewOnce(false);
+    recognitionRef.current?.stop();
+    recognitionRef.current = null;
+    setDictating(false);
     void loadDraft(conversationId).then((draft) => {
       if (active && draft) {
         setValue(draft);
@@ -242,6 +255,7 @@ export function Composer({
       const isImage = uploaded.mime.startsWith('image/');
       const isVideo = uploaded.mime.startsWith('video/');
       const msgType = kind === 'voice' ? 'audio' : isImage ? 'image' : isVideo ? 'video' : 'file';
+      const allowViewOnce = viewOnce && (msgType === 'image' || msgType === 'video');
       const sent = onSendRich(
         {
           type: msgType,
@@ -256,6 +270,7 @@ export function Composer({
           replyToId: replyTo?.id,
           ephemeralTtlSec: whisperTtl ?? undefined,
           silent: silent || undefined,
+          viewOnce: allowViewOnce || undefined,
         },
         uploaded.url,
       );
@@ -263,6 +278,7 @@ export function Composer({
         onCancelReply?.();
         setWhisperTtl(null);
         setSilent(false);
+        setViewOnce(false);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Upload failed');
@@ -362,6 +378,98 @@ export function Composer({
     setSilent(false);
   };
 
+  const handleSendChecklist = () => {
+    if (!onSendRich) return;
+    const items = checklistItemsRaw
+      .split('\n')
+      .map((s) => s.trim().slice(0, 140))
+      .filter(Boolean)
+      .slice(0, 30);
+    if (!checklistTitle.trim() || items.length === 0) return;
+    onSendRich({
+      type: 'checklist',
+      text: '',
+      checklist: {
+        title: checklistTitle.trim(),
+        items,
+      },
+      replyToId: replyTo?.id,
+      silent: silent || undefined,
+    });
+    setChecklistTitle('');
+    setChecklistItemsRaw('');
+    setChecklistOpen(false);
+    onCancelReply?.();
+    setSilent(false);
+  };
+
+  const toggleDictation = () => {
+    if (dictating) {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
+      setDictating(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        onresult: ((ev: { resultIndex?: number; results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        onresult: ((ev: { resultIndex?: number; results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Rec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Rec) {
+      toast.error('Voice dictation is not supported in this browser');
+      return;
+    }
+    const rec = new Rec();
+    rec.lang = dictateLang;
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (ev) => {
+      let chunk = '';
+      const startIdx = ev.resultIndex ?? 0;
+      for (let i = startIdx; i < ev.results.length; i += 1) {
+        const res = ev.results[i];
+        if (res?.isFinal !== false && res?.[0]?.transcript) {
+          chunk += `${res[0].transcript} `;
+        }
+      }
+      if (chunk.trim()) {
+        setValue((prev) => `${prev ? `${prev.trim()} ` : ''}${chunk.trim()}`);
+      }
+    };
+    rec.onerror = () => {
+      setDictating(false);
+      toast.error('Voice dictation stopped');
+    };
+    rec.onend = () => setDictating(false);
+    recognitionRef.current = rec;
+    setDictating(true);
+    try {
+      rec.start();
+    } catch {
+      setDictating(false);
+      recognitionRef.current = null;
+      toast.error('Could not start voice dictation');
+    }
+  };
+
   const handleSchedule = async (input: { text: string; scheduledFor: string; silent: boolean }) => {
     await apiFetch(`/api/conversations/${encodeURIComponent(conversationId)}/scheduled`, {
       method: 'POST',
@@ -405,12 +513,17 @@ export function Composer({
 
   const handleSendEvent = () => {
     if (!onSendRich || !eventTitle.trim() || !eventStartsAt) return;
+    const parsedDate = new Date(eventStartsAt);
+    if (Number.isNaN(parsedDate.getTime())) {
+      toast.error('Enter a valid event date and time');
+      return;
+    }
     onSendRich({
       type: 'event',
       text: '',
       event: {
         title: eventTitle.trim(),
-        startsAt: new Date(eventStartsAt).toISOString(),
+        startsAt: parsedDate.toISOString(),
         location: eventLocation.trim() || null,
       },
       replyToId: replyTo?.id,
@@ -509,7 +622,9 @@ export function Composer({
   };
 
   const hasText = value.trim().length > 0;
-  const showContextBar = Boolean(replyTo || editingMessage || whisperTtl || silent || uploadPct !== null);
+  const showContextBar = Boolean(
+    replyTo || editingMessage || whisperTtl || silent || viewOnce || dictating || uploadPct !== null,
+  );
 
   if (blockedByMe || blockedByOther) {
     return (
@@ -609,6 +724,34 @@ export function Composer({
               </button>
             ) : null}
 
+            {viewOnce ? (
+              <button
+                type="button"
+                onClick={() => setViewOnce(false)}
+                className="inline-flex items-center gap-1 rounded-full bg-[#E8F5EC] px-2 py-0.5 font-semibold text-[#075E54] dark:bg-[#14332a] dark:text-[#25D366]"
+              >
+                <span>1× View once</span>
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {dictating ? (
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-2 py-0.5 font-medium text-rose-700 dark:text-rose-300">
+                <span className="size-2 animate-pulse rounded-full bg-rose-500" aria-hidden="true" />
+                <span>Listening ({dictateLang === 'hi-IN' ? 'HI' : 'EN'})</span>
+                <button
+                  type="button"
+                  onClick={() => setDictateLang((l) => (l === 'en-IN' ? 'hi-IN' : 'en-IN'))}
+                  className="underline"
+                >
+                  Switch
+                </button>
+                <button type="button" onClick={toggleDictation} aria-label="Stop dictation">
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
+
             {uploadPct !== null ? (
               <span className="font-medium text-primary tabular-nums">
                 Uploading {uploadPct}%…
@@ -695,6 +838,25 @@ export function Composer({
                   <BarChart3 className="size-4 text-primary" aria-hidden="true" />
                   Create poll
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setChecklistOpen(true)}>
+                  <CheckSquare className="size-4 text-primary" aria-hidden="true" />
+                  Create checklist
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={toggleDictation}>
+                  <Speech className="size-4 text-primary" aria-hidden="true" />
+                  {dictating ? 'Stop voice dictation' : 'Voice dictation (text)'}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setViewOnce(true);
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <span className="inline-flex size-4 items-center justify-center rounded-full border border-primary text-[9px] font-bold text-primary">
+                    1
+                  </span>
+                  View-once photo / video
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setScheduleOpen(true)}>
                   <CalendarClock className="size-4 text-primary" aria-hidden="true" />
                   Schedule message
@@ -769,6 +931,46 @@ export function Composer({
       </div>
 
       <CreatePollDialog open={pollOpen} onOpenChange={setPollOpen} onSubmit={handleCreatePoll} />
+      <Dialog open={checklistOpen} onOpenChange={setChecklistOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Create checklist</DialogTitle>
+            <DialogDescription>
+              Share a collaborative checklist or trip planner everyone can check off.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <input
+              value={checklistTitle}
+              onChange={(e) => setChecklistTitle(e.target.value)}
+              placeholder="Title (e.g. Goa Trip Packing)"
+              maxLength={120}
+              aria-label="Checklist title"
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            />
+            <textarea
+              value={checklistItemsRaw}
+              onChange={(e) => setChecklistItemsRaw(e.target.value)}
+              rows={4}
+              placeholder={'One item per line\nTickets\nCharger\nSunscreen'}
+              aria-label="Checklist items"
+              className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setChecklistOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={!checklistTitle.trim() || !checklistItemsRaw.trim()}
+                onClick={handleSendChecklist}
+              >
+                Send checklist
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
       <StickerPickerDialog
         open={stickerOpen}
         onOpenChange={setStickerOpen}

@@ -4,17 +4,26 @@ import { useRouter } from 'next/navigation';
 import type { ActiveCallDTO, CallKind, ConversationDTO } from '@chat/shared';
 import { useNavStore } from '@/stores/nav';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
+  Eraser,
   Flag,
+  Image as ImageIcon,
   Info,
   Lock,
   Mail,
   MoreVertical,
   Phone,
+  Pin,
+  PinOff,
   Search,
   ShieldBan,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
+  Trash2,
+  Unlock,
   Video,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -35,7 +44,14 @@ interface ChatHeaderProps {
   activeCall?: ActiveCallDTO | null;
   onStartCall?: (kind: CallKind) => void;
   onToggleSearch?: () => void;
+  onToggleAi?: () => void;
   onMarkUnread?: () => void;
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
+  onToggleLock?: () => void;
+  onOpenWallpaper?: () => void;
+  onClearChat?: () => void;
+  onDeleteChat?: () => void;
   onToggleBlock?: () => void;
   onReport?: () => void;
   onVerifySafety?: () => void;
@@ -50,7 +66,14 @@ export function ChatHeader({
   activeCall = null,
   onStartCall,
   onToggleSearch,
+  onToggleAi,
   onMarkUnread,
+  onTogglePin,
+  onToggleArchive,
+  onToggleLock,
+  onOpenWallpaper,
+  onClearChat,
+  onDeleteChat,
   onToggleBlock,
   onReport,
   onVerifySafety,
@@ -182,6 +205,19 @@ export function ChatHeader({
           </Button>
         ) : null}
 
+        {onToggleAi ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggleAi}
+            aria-label="On-device AI assistant"
+            title="On-device AI"
+            className="size-10 text-muted-foreground hover:text-[#075E54] dark:hover:text-[#25D366]"
+          >
+            <Sparkles className="size-4.5" aria-hidden="true" />
+          </Button>
+        ) : null}
+
         {onToggleSearch ? (
           <Button
             variant="ghost"
@@ -208,7 +244,15 @@ export function ChatHeader({
           </Button>
         ) : null}
 
-        {onMarkUnread || onToggleBlock || onReport ? (
+        {onMarkUnread ||
+        onTogglePin ||
+        onToggleArchive ||
+        onToggleLock ||
+        onOpenWallpaper ||
+        onClearChat ||
+        onDeleteChat ||
+        onToggleBlock ||
+        onReport ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -221,11 +265,47 @@ export function ChatHeader({
                 <MoreVertical className="size-4.5" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className="w-52">
               {onMarkUnread ? (
                 <DropdownMenuItem onSelect={onMarkUnread}>
                   <Mail className="size-4" aria-hidden="true" />
                   Mark as unread
+                </DropdownMenuItem>
+              ) : null}
+              {onTogglePin ? (
+                <DropdownMenuItem onSelect={onTogglePin}>
+                  {conversation.pinnedAt ? (
+                    <PinOff className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Pin className="size-4" aria-hidden="true" />
+                  )}
+                  {conversation.pinnedAt ? 'Unpin chat' : 'Pin chat'}
+                </DropdownMenuItem>
+              ) : null}
+              {onToggleArchive ? (
+                <DropdownMenuItem onSelect={onToggleArchive}>
+                  {conversation.archived ? (
+                    <ArchiveRestore className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Archive className="size-4" aria-hidden="true" />
+                  )}
+                  {conversation.archived ? 'Unarchive chat' : 'Archive chat'}
+                </DropdownMenuItem>
+              ) : null}
+              {onToggleLock ? (
+                <DropdownMenuItem onSelect={onToggleLock}>
+                  {conversation.locked ? (
+                    <Unlock className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Lock className="size-4" aria-hidden="true" />
+                  )}
+                  {conversation.locked ? 'Unlock chat' : 'Lock chat'}
+                </DropdownMenuItem>
+              ) : null}
+              {onOpenWallpaper ? (
+                <DropdownMenuItem onSelect={onOpenWallpaper}>
+                  <ImageIcon className="size-4" aria-hidden="true" />
+                  Chat wallpaper
                 </DropdownMenuItem>
               ) : null}
               {!isGroup && !other?.user.isBot && onOpenStore ? (
@@ -240,10 +320,22 @@ export function ChatHeader({
                   {conversation.blockedByMe ? 'Unblock user' : 'Block user'}
                 </DropdownMenuItem>
               ) : null}
+              {onClearChat ? (
+                <DropdownMenuItem onSelect={onClearChat}>
+                  <Eraser className="size-4" aria-hidden="true" />
+                  Clear chat
+                </DropdownMenuItem>
+              ) : null}
               {onReport ? (
                 <DropdownMenuItem onSelect={onReport} className="text-danger focus:text-danger">
                   <Flag className="size-4" aria-hidden="true" />
                   Report
+                </DropdownMenuItem>
+              ) : null}
+              {onDeleteChat ? (
+                <DropdownMenuItem onSelect={onDeleteChat} className="text-danger focus:text-danger">
+                  <Trash2 className="size-4" aria-hidden="true" />
+                  Delete chat
                 </DropdownMenuItem>
               ) : null}
             </DropdownMenuContent>
