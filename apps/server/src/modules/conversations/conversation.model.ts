@@ -8,6 +8,7 @@ const MESSAGE_TYPES: MessageType[] = [
   'file',
   'audio',
   'poll',
+  'event',
   'location',
   'contact',
   'sticker',
@@ -53,6 +54,13 @@ export interface IConversation {
   roomCode?: string;
   roomPasscodeHash?: string;
   expiresAt?: Date;
+  messageSeq?: number;
+  inviteCode?: string;
+  onlyAdminsCanPost?: boolean;
+  requireApproval?: boolean;
+  pendingMemberIds?: Types.ObjectId[];
+  communityId?: Types.ObjectId;
+  topicName?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -190,6 +198,36 @@ const conversationSchema = new Schema<IConversation, ConversationModel>(
     },
     expiresAt: {
       type: Date,
+    },
+    messageSeq: {
+      type: Number,
+      default: 0,
+    },
+    inviteCode: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
+    onlyAdminsCanPost: {
+      type: Boolean,
+      default: false,
+    },
+    requireApproval: {
+      type: Boolean,
+      default: false,
+    },
+    pendingMemberIds: {
+      type: [Schema.Types.ObjectId],
+      default: [],
+    },
+    communityId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Community',
+      index: true,
+    },
+    topicName: {
+      type: String,
+      trim: true,
     },
   },
   {

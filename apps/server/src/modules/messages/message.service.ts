@@ -3,7 +3,9 @@ import type {
   AttachmentInput,
   CallInfoDTO,
   ContactCardDTO,
+  EventInput,
   LocationDTO,
+  LocationInput,
   MessageDTO,
   MessageType,
   PollInput,
@@ -46,15 +48,19 @@ export function buildLastMessageSnapshot(doc: MessageDocument) {
   const fallbackText =
     doc.type === 'video'
       ? 'Video'
-      : doc.type === 'location'
-        ? doc.location?.label || 'Location'
-        : doc.type === 'contact'
-          ? doc.contactCard?.name
-            ? `Contact: ${doc.contactCard.name}`
-            : 'Contact'
-          : doc.type === 'sticker'
-            ? doc.sticker?.emoji || 'Sticker'
-            : '';
+      : doc.type === 'event'
+        ? doc.event?.title
+          ? `Event: ${doc.event.title}`
+          : 'Event'
+        : doc.type === 'location'
+          ? doc.location?.label || 'Location'
+          : doc.type === 'contact'
+            ? doc.contactCard?.name
+              ? `Contact: ${doc.contactCard.name}`
+              : 'Contact'
+            : doc.type === 'sticker'
+              ? doc.sticker?.emoji || 'Sticker'
+              : '';
   return {
     id: doc._id,
     senderId: doc.senderId,
@@ -83,7 +89,8 @@ export interface CreateMessageInput {
   type: MessageType;
   attachment?: AttachmentInput;
   poll?: PollInput;
-  location?: LocationDTO;
+  event?: EventInput;
+  location?: LocationInput;
   contactCard?: ContactCardDTO;
   sticker?: StickerDTO;
   forwarded?: boolean;
@@ -135,6 +142,18 @@ export interface MessageService {
     conversationId: string,
     messageId: string,
     optionId: string,
+  ): Promise<MessageDTO>;
+  rsvpEvent(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    status: 'going' | 'maybe' | 'declined',
+  ): Promise<MessageDTO>;
+  updateLiveLocation(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    coords: { latitude: number; longitude: number },
   ): Promise<MessageDTO>;
   revealEphemeral(actorId: string, conversationId: string, messageId: string): Promise<MessageDTO>;
   forwardMessage(
@@ -264,6 +283,45 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         ? { ttlSeconds: input.ephemeralTtlSec, expiresAt: null }
         : null;
 
+    const eventData = input.event
+      ? {
+          title: input.event.title,
+          startsAt: input.event.startsAt,
+          location: input.event.location ?? null,
+          description: input.event.description ?? null,
+          rsvps: { going: [], maybe: [], declined: [] },
+        }
+      : null;
+
+    const locationData: LocationDTO | null = input.location
+      ? {
+          latitude: input.location.latitude,
+          longitude: input.location.longitude,
+          label: input.location.label ?? null,
+          liveUntil: input.location.liveMinutes
+            ? new Date(Date.now() + input.location.liveMinutes * 60_000).toISOString()
+            : null,
+          updatedAt: input.location.liveMinutes ? new Date().toISOString() : null,
+        }
+      : null;
+
+    const existingIdem = senderOid
+      ? await Message.findOne({ senderId: senderOid, clientId: input.clientId })
+      : null;
+    if (existingIdem) {
+      if (existingIdem.conversationId.toString() !== convOid.toString()) {
+        throw new HttpError(409, 'CONFLICT', 'clientId already used in another conversation');
+      }
+      return { message: await hydrateMessage(existingIdem, senderOid?.toString()), created: false };
+    }
+
+    const seqDoc = await Conversation.findOneAndUpdate(
+      { _id: convOid },
+      { $inc: { messageSeq: 1 } },
+      { new: true, timestamps: false, projection: { messageSeq: 1 } },
+    ).lean();
+    const nextSequence = typeof seqDoc?.messageSeq === 'number' ? seqDoc.messageSeq : undefined;
+
     let message: MessageDocument;
     try {
       message = await Message.create({
@@ -276,13 +334,15 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         attachment: input.attachment ?? null,
         replyTo,
         poll: pollData,
+        event: eventData,
         callInfo: callInfoData,
         ephemeral: ephemeralData,
         silent: Boolean(input.silent),
         forwarded: Boolean(input.forwarded),
-        location: input.location ?? null,
+        location: locationData,
         contactCard: input.contactCard ?? null,
         sticker: input.sticker ?? null,
+        ...(nextSequence !== undefined ? { sequence: nextSequence } : {}),
       });
     } catch (err) {
       if (isDuplicateKeyError(err)) {
@@ -445,6 +505,12 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       throw new HttpError(400, 'EDIT_WINDOW_EXPIRED', 'Messages can only be edited within 15 minutes');
     }
 
+    if (msg.text !== text) {
+      const revisions = msg.revisions ?? [];
+      revisions.push({ text: msg.text, editedAt: new Date().toISOString() });
+      msg.revisions = revisions.slice(-20);
+      msg.markModified('revisions');
+    }
     msg.text = text;
     msg.editedAt = new Date();
     await msg.save();
@@ -567,6 +633,65 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     msg.markModified('poll');
     await msg.save();
     return hydrateMessage(msg);
+  }
+
+  async function rsvpEvent(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    status: 'going' | 'maybe' | 'declined',
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg || msg.type !== 'event' || !msg.event || msg.deletedAt) {
+      throw new HttpError(404, 'NOT_FOUND', 'Event not found');
+    }
+
+    const rsvps = {
+      going: (msg.event.rsvps?.going ?? []).filter((id) => id !== actorHex),
+      maybe: (msg.event.rsvps?.maybe ?? []).filter((id) => id !== actorHex),
+      declined: (msg.event.rsvps?.declined ?? []).filter((id) => id !== actorHex),
+    };
+    rsvps[status].push(actorHex);
+    msg.event.rsvps = rsvps;
+    msg.markModified('event');
+    await msg.save();
+    const dto = await hydrateMessage(msg);
+    emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+    return dto;
+  }
+
+  async function updateLiveLocation(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    coords: { latitude: number; longitude: number },
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid });
+    if (!msg || msg.type !== 'location' || !msg.location || msg.deletedAt) {
+      throw new HttpError(404, 'NOT_FOUND', 'Location message not found');
+    }
+    if (!msg.senderId || msg.senderId.toString() !== actorHex) {
+      throw new HttpError(403, 'FORBIDDEN', 'Only the sender can update live location');
+    }
+    if (!msg.location.liveUntil || new Date(msg.location.liveUntil).getTime() <= Date.now()) {
+      throw new HttpError(400, 'LIVE_LOCATION_EXPIRED', 'Live location sharing has ended');
+    }
+    msg.location.latitude = coords.latitude;
+    msg.location.longitude = coords.longitude;
+    msg.location.updatedAt = new Date().toISOString();
+    msg.markModified('location');
+    await msg.save();
+    const dto = await hydrateMessage(msg);
+    emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+    return dto;
   }
 
   async function revealEphemeral(
@@ -856,7 +981,21 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
               allowMultiple: Boolean(source.poll.allowMultiple),
             }
           : undefined,
-        location: source.location ?? undefined,
+        location: source.location
+          ? {
+              latitude: source.location.latitude,
+              longitude: source.location.longitude,
+              label: source.location.label ?? undefined,
+            }
+          : undefined,
+        event: source.event
+          ? {
+              title: source.event.title,
+              startsAt: source.event.startsAt,
+              location: source.event.location ?? undefined,
+              description: source.event.description ?? undefined,
+            }
+          : undefined,
         contactCard: source.contactCard ?? undefined,
         sticker: source.sticker ?? undefined,
         forwarded: true,
@@ -882,6 +1021,8 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     deleteMessage,
     toggleReaction,
     votePoll,
+    rsvpEvent,
+    updateLiveLocation,
     revealEphemeral,
     forwardMessage,
     burnExpiredEphemerals,

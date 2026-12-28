@@ -3,7 +3,7 @@ import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 
 
 export interface IReport {
   reporterId: Types.ObjectId;
-  targetType: 'user' | 'message' | 'conversation';
+  targetType: 'user' | 'message' | 'conversation' | 'story' | 'channel';
   targetId: string;
   reason: 'spam' | 'harassment' | 'inappropriate' | 'scam' | 'other';
   details: string;
@@ -29,7 +29,7 @@ const reportSchema = new Schema<IReport, ReportModel, IReportMethods>(
     },
     targetType: {
       type: String,
-      enum: ['user', 'message', 'conversation'],
+      enum: ['user', 'message', 'conversation', 'story', 'channel'],
       required: true,
     },
     targetId: {

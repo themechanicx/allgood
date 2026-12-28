@@ -49,13 +49,18 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 
 ---
 
-## Milestone 2 — Stories, Broadcast Channels & Communities
+## Milestone 2 — Stories, Broadcast Channels, Communities & Core Messaging Upgrades
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| 24h Stories / Status (text, image, video, viewers, replies, Close Friends, privacy) | `NOT_STARTED` | Scheduled next |
-| Broadcast Channels (distinct entity, followers, admin posts, polls, analytics) | `NOT_STARTED` | Scheduled next |
-| Communities (container entity, topics / sub-chats, announcements, invite links) | `NOT_STARTED` | Scheduled next |
+| 24h Stories / Status (text, image, video, custom expiry, viewers, reactions, DM reply, Close Friends, privacy, albums, scheduled publish) | `VERIFIED` | `/api/stories` + `StoriesBar` / `StoryViewerModal` + Playwright E2E |
+| Broadcast Channels (distinct entity, discover/search, follow, admin posts, polls, views, reactions, comments, analytics, live room) | `VERIFIED` | `/api/channels` + `/channels/[id]` + Playwright E2E |
+| Communities (container entity, Announcements + topic sub-chats, invite links, admin approval queue) | `VERIFIED` | `/api/communities` + `/communities/[id]` + Playwright E2E |
+| Event messages w/ Going / Maybe / Declined RSVP | `VERIFIED` | `POST /api/conversations/:id/messages/:messageId/rsvp` + integration test |
+| Live expiring location sharing (`liveMinutes` 15m/60m + updates) | `VERIFIED` | `PATCH /api/conversations/:id/messages/:messageId/location` + integration test |
+| Monotonic message `sequence` (partial unique index) & edit `revisions` history | `VERIFIED` | `message.service.ts` + integration test |
+| Group invite codes, approval queue & `onlyAdminsCanPost` enforcement | `VERIFIED` | `GroupInfoSheet` + `/api/conversations/:id/settings` + integration test |
+| `@username` handles, Contacts list & Close Friends privacy list | `VERIFIED` | `/api/contacts` + `/api/users/me/close-friends` + integration test |
 
 ---
 

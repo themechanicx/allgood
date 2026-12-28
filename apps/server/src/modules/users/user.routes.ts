@@ -1,4 +1,8 @@
-import { updateProfileSchema, type UpdateProfileInput } from '@chat/shared';
+import {
+  closeFriendsSchema,
+  updateProfileSchema,
+  type UpdateProfileInput,
+} from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
@@ -56,12 +60,19 @@ export function createUserRouter({
       const escaped = escapeRegExp(rawQ);
       const exactEmail = rawQ.toLowerCase();
 
+      const cleanHandle = rawQ.replace(/^@/, '').toLowerCase();
+      const escapedHandle = escapeRegExp(cleanHandle);
+
       const users = await User.find({
         _id: { $ne: actorOid },
         isDemo: false,
         isBot: false,
         isGuest: { $ne: true },
-        $or: [{ email: exactEmail }, { name: { $regex: `^${escaped}`, $options: 'i' } }],
+        $or: [
+          { email: exactEmail },
+          { username: { $regex: `^${escapedHandle}`, $options: 'i' } },
+          { name: { $regex: `^${escaped}`, $options: 'i' } },
+        ],
       })
         .limit(SEARCH_LIMIT)
         .exec();
@@ -104,6 +115,21 @@ export function createUserRouter({
 
       if (input.name !== undefined) {
         user.name = input.name;
+      }
+
+      if (input.username !== undefined) {
+        if (input.username === null) {
+          user.username = undefined;
+        } else {
+          const clash = await User.exists({
+            username: input.username,
+            _id: { $ne: actorOid },
+          });
+          if (clash) {
+            throw new HttpError(409, 'USERNAME_TAKEN', 'That username is already taken');
+          }
+          user.username = input.username;
+        }
       }
 
       if (input.bio !== undefined) {
@@ -229,6 +255,48 @@ export function createUserRouter({
       const targetOid = parseObjectId(req.params.userId ?? '', 'target user ID');
       await User.updateOne({ _id: actorOid }, { $pull: { blockedUserIds: targetOid } });
       res.status(200).json({ ok: true, blocked: false });
+    }),
+  );
+
+  router.get(
+    '/me/close-friends',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const actor = await User.findById(actorOid, { closeFriendIds: 1 }).lean();
+      const ids = actor?.closeFriendIds ?? [];
+      if (ids.length === 0) {
+        res.status(200).json([]);
+        return;
+      }
+      const friends = await User.find({ _id: { $in: ids } }).exec();
+      const avatarKeys = friends.map((u) => u.avatarKey).filter((k): k is string => Boolean(k));
+      const avatarMap =
+        storage && avatarKeys.length > 0
+          ? await storage.getDownloadUrls(avatarKeys)
+          : new Map<string, string>();
+      res.status(200).json(
+        friends.map((u) => u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
+      );
+    }),
+  );
+
+  router.put(
+    '/me/close-friends',
+    requireAuth,
+    validate(closeFriendsSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const body = req.body as { userIds: string[] };
+      const uniqueOids = Array.from(
+        new Set(body.userIds.map((id) => parseObjectId(id, 'friend ID').toString())),
+      )
+        .filter((hex) => hex !== actorOid.toString())
+        .map((hex) => parseObjectId(hex, 'friend ID'));
+      await User.updateOne({ _id: actorOid }, { $set: { closeFriendIds: uniqueOids } });
+      res.status(200).json({ ok: true, count: uniqueOids.length });
     }),
   );
 

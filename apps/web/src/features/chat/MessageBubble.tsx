@@ -5,6 +5,7 @@ import type { MessageDTO } from '@chat/shared';
 import {
   AlertCircle,
   BellOff,
+  Calendar,
   Check,
   CheckCheck,
   Clock,
@@ -35,6 +36,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { formatMessageTime } from './format';
 import { MediaLightbox } from './MediaLightbox';
@@ -364,13 +366,72 @@ export function MessageBubble({
                 >
                   <MapPin className="size-5 shrink-0 text-emerald-500" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold">{message.location.label || 'Shared location'}</p>
+                    <p className="truncate font-semibold">
+                      {message.location.label || 'Shared location'}
+                      {message.location.liveUntil && new Date(message.location.liveUntil).getTime() > Date.now() ? (
+                        <span className="ml-1.5 rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                          LIVE
+                        </span>
+                      ) : null}
+                    </p>
                     <p className="tabular-nums opacity-75">
                       {message.location.latitude.toFixed(4)}, {message.location.longitude.toFixed(4)}
                     </p>
                   </div>
                   <ExternalLink className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
                 </a>
+              ) : null}
+
+              {message.type === 'event' && message.event ? (
+                <div
+                  className={cn(
+                    'mb-1 min-w-[230px] space-y-2 rounded-xl px-3 py-2.5 text-xs',
+                    isOwn ? 'bg-black/15' : 'bg-muted/75',
+                  )}
+                >
+                  <div className="flex items-start gap-2">
+                    <Calendar className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold">{message.event.title}</p>
+                      <p className="opacity-80">
+                        {new Date(message.event.startsAt).toLocaleString([], {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}
+                      </p>
+                      {message.event.location ? (
+                        <p className="truncate opacity-75">{message.event.location}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {(['going', 'maybe', 'declined'] as const).map((status) => {
+                      const list = message.event!.rsvps?.[status] ?? [];
+                      const active = list.includes(meId);
+                      const label = status === 'going' ? 'Going' : status === 'maybe' ? 'Maybe' : 'No';
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          onClick={() => {
+                            void apiFetch(
+                              `/api/conversations/${encodeURIComponent(message.conversationId)}/messages/${encodeURIComponent(message.id)}/rsvp`,
+                              { method: 'POST', body: JSON.stringify({ status }) },
+                            ).catch(() => toast.error('Could not update RSVP'));
+                          }}
+                          className={cn(
+                            'flex-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
+                            active
+                              ? 'border-primary bg-primary text-primary-foreground'
+                              : 'border-border/60 bg-background/40 hover:bg-background/70',
+                          )}
+                        >
+                          {label} ({list.length})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               ) : null}
 
               {message.type === 'contact' && message.contactCard ? (
@@ -486,7 +547,18 @@ export function MessageBubble({
                 <BellOff className="size-3" aria-hidden="true" />
               </span>
             ) : null}
-            {message.editedAt && !isDeleted ? <span>edited</span> : null}
+            {message.editedAt && !isDeleted ? (
+              <span
+                title={
+                  message.revisions && message.revisions.length > 0
+                    ? `Previous: ${message.revisions.map((r) => r.text).join(' | ')}`
+                    : 'Edited'
+                }
+                className="cursor-help underline decoration-dotted underline-offset-2"
+              >
+                edited
+              </span>
+            ) : null}
             <time dateTime={message.createdAt}>{timeLabel}</time>
             {isOwn && status && !isDeleted ? <StatusTicks status={status} variant="bubble" /> : null}
           </div>

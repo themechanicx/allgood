@@ -2,13 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
-import type { ConversationDTO } from '@chat/shared';
+import { useParams, usePathname, useRouter } from 'next/navigation';
+import type { ChannelDTO, CommunityDTO, ConversationDTO } from '@chat/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
+  Building2,
   Check,
   LogOut,
+  Megaphone,
   MessageSquarePlus,
   Monitor,
   Moon,
@@ -32,7 +34,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { ChannelsSidebar } from '@/features/channels/ChannelsSidebar';
+import { CreateChannelDialog } from '@/features/channels/CreateChannelDialog';
+import { CommunitiesSidebar } from '@/features/communities/CommunitiesSidebar';
+import { CreateCommunityDialog } from '@/features/communities/CreateCommunityDialog';
 import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
+import { StoriesBar } from '@/features/stories/StoriesBar';
 import { apiFetch } from '@/lib/api';
 import { disconnectSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
@@ -61,6 +68,7 @@ const CONTENT_PREVIEW_TYPES = new Set([
   'file',
   'audio',
   'poll',
+  'event',
   'location',
   'contact',
   'sticker',
@@ -105,6 +113,8 @@ function ConversationRow({
       body = last.attachment?.name ?? 'File';
     } else if (last.type === 'poll') {
       body = last.poll?.question ? `Poll: ${last.poll.question}` : 'Poll';
+    } else if (last.type === 'event') {
+      body = last.event?.title ? `Event: ${last.event.title}` : last.text || 'Event';
     } else if (last.type === 'location') {
       body = last.location?.label || 'Location';
     } else if (last.type === 'contact') {
@@ -212,6 +222,7 @@ function ConversationRow({
 
 export function ConversationList() {
   const router = useRouter();
+  const pathname = usePathname();
   const params = useParams<{ id?: string | string[] }>();
   const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
@@ -220,10 +231,18 @@ export function ConversationList() {
   const tabScopedDemo = useAuth((s) => s.tabScopedDemo);
   const clearAuth = useAuth((s) => s.clear);
 
+  const defaultTab: 'chats' | 'channels' | 'communities' = pathname?.startsWith('/channels')
+    ? 'channels'
+    : pathname?.startsWith('/communities')
+      ? 'communities'
+      : 'chats';
+  const [sidebarTab, setSidebarTab] = useState<'chats' | 'channels' | 'communities'>(defaultTab);
   const [filter, setFilter] = useState('');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [newRoomOpen, setNewRoomOpen] = useState(false);
+  const [newChannelOpen, setNewChannelOpen] = useState(false);
+  const [newCommunityOpen, setNewCommunityOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [starredOpen, setStarredOpen] = useState(false);
 
@@ -289,6 +308,14 @@ export function ConversationList() {
               <DropdownMenuItem onSelect={() => setNewGroupOpen(true)}>
                 <Users className="size-4 text-primary" aria-hidden="true" />
                 New group
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setNewChannelOpen(true)}>
+                <Megaphone className="size-4 text-primary" aria-hidden="true" />
+                New channel
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setNewCommunityOpen(true)}>
+                <Building2 className="size-4 text-primary" aria-hidden="true" />
+                New community
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setNewRoomOpen(true)}>
@@ -371,15 +398,51 @@ export function ConversationList() {
             type="search"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Search chats"
+            placeholder={
+              sidebarTab === 'channels'
+                ? 'Search channels'
+                : sidebarTab === 'communities'
+                  ? 'Search communities'
+                  : 'Search chats'
+            }
             aria-label="Search conversations"
             className="h-10 w-full rounded-full border border-border bg-muted/75 pr-3.5 pl-9 text-base text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring/40 sm:h-9 sm:text-sm"
           />
         </div>
+
+        <div
+          role="tablist"
+          aria-label="Relay sections"
+          className="mt-2 grid grid-cols-3 gap-1 rounded-full bg-muted/70 p-0.5"
+        >
+          {(['chats', 'channels', 'communities'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={sidebarTab === t}
+              onClick={() => setSidebarTab(t)}
+              className={cn(
+                'rounded-full px-2 py-1 text-xs font-medium capitalize transition-colors',
+                sidebarTab === t
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
       </div>
 
+      {sidebarTab === 'chats' ? <StoriesBar /> : null}
+
       <nav aria-label="Conversations" className="relay-scroll min-h-0 flex-1 overflow-y-auto">
-        {isLoading ? (
+        {sidebarTab === 'channels' ? (
+          <ChannelsSidebar search={filter} onCreate={() => setNewChannelOpen(true)} />
+        ) : sidebarTab === 'communities' ? (
+          <CommunitiesSidebar search={filter} onCreate={() => setNewCommunityOpen(true)} />
+        ) : isLoading ? (
           <div className="space-y-1 px-3 py-2" aria-label="Loading conversations">
             {[0, 1, 2, 3].map((idx) => (
               <div key={idx} className="flex h-16 items-center gap-3 px-1">
@@ -430,6 +493,25 @@ export function ConversationList() {
       <NewChatDialog open={newChatOpen} onOpenChange={setNewChatOpen} />
       <NewGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />
       <CreateRoomDialog open={newRoomOpen} onOpenChange={setNewRoomOpen} />
+      <CreateChannelDialog
+        open={newChannelOpen}
+        onOpenChange={setNewChannelOpen}
+        onCreated={(ch: ChannelDTO) => {
+          void queryClient.invalidateQueries({ queryKey: ['channels'] });
+          setSidebarTab('channels');
+          router.push(`/channels/${ch.id}`);
+        }}
+      />
+      <CreateCommunityDialog
+        open={newCommunityOpen}
+        onOpenChange={setNewCommunityOpen}
+        onCreated={(comm: CommunityDTO) => {
+          void queryClient.invalidateQueries({ queryKey: ['communities'] });
+          void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          setSidebarTab('communities');
+          router.push(`/communities/${comm.id}`);
+        }}
+      />
       <ProfileSettingsDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <StarredMessagesDialog open={starredOpen} onOpenChange={setStarredOpen} />
     </div>

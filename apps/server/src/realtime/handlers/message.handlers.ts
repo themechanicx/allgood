@@ -94,6 +94,12 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
               safeAck({ ok: false, error: 'BLOCKED' });
               return;
             }
+          } else if (convDoc.onlyAdminsCanPost) {
+            const member = convDoc.members.find((m) => m.userId.toString() === userId);
+            if (!member || member.role !== 'admin') {
+              safeAck({ ok: false, error: 'ADMINS_ONLY' });
+              return;
+            }
           }
         } catch (err) {
           safeAck({ ok: false, error: mapMembershipError(err) });
@@ -111,6 +117,7 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             type: parsed.data.type,
             attachment: parsed.data.attachment,
             poll: parsed.data.poll,
+            event: parsed.data.event,
             location: parsed.data.location,
             contactCard: parsed.data.contactCard,
             sticker: parsed.data.sticker,

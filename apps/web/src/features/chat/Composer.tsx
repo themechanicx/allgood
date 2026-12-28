@@ -21,6 +21,7 @@ import type {
 import {
   BarChart3,
   BellOff,
+  Calendar,
   CalendarClock,
   Contact,
   Flame,
@@ -110,6 +111,11 @@ export function Composer({
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [stickerOpen, setStickerOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [eventOpen, setEventOpen] = useState(false);
+  const [eventTitle, setEventTitle] = useState('');
+  const [eventStartsAt, setEventStartsAt] = useState('');
+  const [eventLocation, setEventLocation] = useState('');
+  const [liveLocOpen, setLiveLocOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
@@ -367,7 +373,7 @@ export function Composer({
     toast.success('Message scheduled');
   };
 
-  const handleSendLocation = () => {
+  const handleSendLocation = (liveMinutes?: 15 | 60) => {
     if (!onSendRich) return;
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       toast.error('Location is not available in this browser');
@@ -382,17 +388,40 @@ export function Composer({
           location: {
             latitude: Number(pos.coords.latitude.toFixed(6)),
             longitude: Number(pos.coords.longitude.toFixed(6)),
-            label: 'Shared location',
+            label: liveMinutes ? `Live location (${liveMinutes}m)` : 'Shared location',
+            ...(liveMinutes ? { liveMinutes } : {}),
           },
           replyToId: replyTo?.id,
           silent: silent || undefined,
         });
         onCancelReply?.();
         setSilent(false);
+        setLiveLocOpen(false);
       },
       () => toast.error('Location permission denied'),
       { timeout: 10_000 },
     );
+  };
+
+  const handleSendEvent = () => {
+    if (!onSendRich || !eventTitle.trim() || !eventStartsAt) return;
+    onSendRich({
+      type: 'event',
+      text: '',
+      event: {
+        title: eventTitle.trim(),
+        startsAt: new Date(eventStartsAt).toISOString(),
+        location: eventLocation.trim() || null,
+      },
+      replyToId: replyTo?.id,
+      silent: silent || undefined,
+    });
+    setEventTitle('');
+    setEventStartsAt('');
+    setEventLocation('');
+    setEventOpen(false);
+    onCancelReply?.();
+    setSilent(false);
   };
 
   const handleSendSticker = (sticker: StickerDTO) => {
@@ -648,9 +677,13 @@ export function Composer({
                   <Smile className="size-4 text-primary" aria-hidden="true" />
                   Sticker
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={handleSendLocation}>
+                <DropdownMenuItem onSelect={() => setLiveLocOpen(true)}>
                   <MapPin className="size-4 text-primary" aria-hidden="true" />
                   Share location
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setEventOpen(true)}>
+                  <Calendar className="size-4 text-primary" aria-hidden="true" />
+                  Create event
                 </DropdownMenuItem>
                 {contacts.length > 0 ? (
                   <DropdownMenuItem onSelect={() => setContactOpen(true)}>
@@ -773,6 +806,67 @@ export function Composer({
         silent={silent}
         onSchedule={handleSchedule}
       />
+      <Dialog open={liveLocOpen} onOpenChange={setLiveLocOpen}>
+        <DialogContent className="sm:max-w-xs">
+          <DialogHeader>
+            <DialogTitle>Share location</DialogTitle>
+            <DialogDescription>Send a one-time pin or a live expiring location.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Button variant="outline" onClick={() => handleSendLocation(undefined)}>
+              Current location pin
+            </Button>
+            <Button variant="outline" onClick={() => handleSendLocation(15)}>
+              Live location · 15 minutes
+            </Button>
+            <Button variant="outline" onClick={() => handleSendLocation(60)}>
+              Live location · 1 hour
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={eventOpen} onOpenChange={setEventOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Create event</DialogTitle>
+            <DialogDescription>Share an event card with Going / Maybe / Declined RSVPs.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <input
+              value={eventTitle}
+              onChange={(e) => setEventTitle(e.target.value)}
+              placeholder="Event title"
+              maxLength={100}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            />
+            <input
+              type="datetime-local"
+              value={eventStartsAt}
+              onChange={(e) => setEventStartsAt(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            />
+            <input
+              value={eventLocation}
+              onChange={(e) => setEventLocation(e.target.value)}
+              placeholder="Location (optional)"
+              maxLength={120}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setEventOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={!eventTitle.trim() || !eventStartsAt}
+                onClick={handleSendEvent}
+              >
+                Send event
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

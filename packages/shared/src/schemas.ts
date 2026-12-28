@@ -25,7 +25,30 @@ export const locationInputSchema = z.object({
   latitude: z.number().finite().min(-90).max(90),
   longitude: z.number().finite().min(-180).max(180),
   label: z.string().trim().max(120).nullable().optional(),
+  liveMinutes: z.union([z.literal(15), z.literal(60)]).optional(),
 });
+
+export const liveLocationUpdateSchema = z.object({
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+});
+
+export const eventInputSchema = z.object({
+  title: z.string().trim().min(1).max(100),
+  startsAt: z.string().datetime(),
+  location: z.string().trim().max(120).nullable().optional(),
+  description: z.string().trim().max(400).nullable().optional(),
+});
+
+export const rsvpSchema = z.object({
+  status: z.enum(['going', 'maybe', 'declined']),
+});
+
+export const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9_]{3,24}$/, 'Username must be 3-24 lowercase letters, numbers, or underscores');
 
 export const contactCardInputSchema = z.object({
   userId: nonEmptyId,
@@ -50,7 +73,7 @@ export const markUnreadSchema = z.object({
 });
 
 export const createReportSchema = z.object({
-  targetType: z.enum(['user', 'message', 'conversation']),
+  targetType: z.enum(['user', 'message', 'conversation', 'story', 'channel']),
   targetId: nonEmptyId,
   reason: z.enum(['spam', 'harassment', 'inappropriate', 'scam', 'other']),
   details: z.string().trim().max(500).default(''),
@@ -59,6 +82,7 @@ export const createReportSchema = z.object({
 export const updateProfileSchema = z
   .object({
     name: z.string().trim().min(1).max(50).optional(),
+    username: usernameSchema.nullable().optional(),
     avatarKey: z.string().trim().min(1).max(512).nullable().optional(),
     bio: z.string().trim().max(160).nullable().optional(),
     privacy: privacySettingsSchema.optional(),
@@ -66,6 +90,7 @@ export const updateProfileSchema = z
   .refine(
     (v) =>
       v.name !== undefined ||
+      v.username !== undefined ||
       v.avatarKey !== undefined ||
       v.bio !== undefined ||
       v.privacy !== undefined,
@@ -73,6 +98,99 @@ export const updateProfileSchema = z
       message: 'Provide at least one profile field to update',
     },
   );
+
+export const groupSettingsSchema = z
+  .object({
+    onlyAdminsCanPost: z.boolean().optional(),
+    requireApproval: z.boolean().optional(),
+    rotateInviteCode: z.boolean().optional(),
+  })
+  .refine(
+    (v) =>
+      v.onlyAdminsCanPost !== undefined ||
+      v.requireApproval !== undefined ||
+      v.rotateInviteCode !== undefined,
+    { message: 'Provide at least one group setting to update' },
+  );
+
+export const contactInputSchema = z.object({
+  userId: nonEmptyId,
+});
+
+export const closeFriendsSchema = z.object({
+  userIds: z.array(nonEmptyId).max(200),
+});
+
+export const createStorySchema = z
+  .object({
+    kind: z.enum(['text', 'image', 'video']),
+    text: z.string().trim().max(500).default(''),
+    backgroundGradient: z.string().trim().min(1).max(160).default('from-emerald-600 to-teal-700'),
+    mediaKey: z.string().trim().min(1).max(512).optional(),
+    mediaMime: z.string().trim().min(1).max(128).optional(),
+    stickerOverlay: z.string().trim().max(16).optional(),
+    musicLabel: z.string().trim().max(80).optional(),
+    privacy: z.enum(['everyone', 'contacts', 'close_friends']).default('everyone'),
+    albumName: z.string().trim().max(40).optional(),
+    ttlHours: z.union([z.literal(6), z.literal(12), z.literal(24), z.literal(48)]).default(24),
+    publishAt: z.string().datetime().optional(),
+    channelId: nonEmptyId.optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === 'text' && v.text.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['text'], message: 'Story text is required' });
+    }
+    if ((v.kind === 'image' || v.kind === 'video') && !v.mediaKey) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mediaKey'],
+        message: 'Media is required for image/video stories',
+      });
+    }
+  });
+
+export const storyReactSchema = z.object({
+  emoji: z.string().trim().min(1).max(16),
+});
+
+export const storyReplySchema = z.object({
+  text: z.string().trim().min(1).max(1000),
+});
+
+export const createChannelSchema = z.object({
+  handle: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_]{3,30}$/, 'Handle must be 3-30 lowercase letters, numbers, or underscores'),
+  title: z.string().trim().min(1).max(60),
+  description: z.string().trim().max(300).default(''),
+  isPublic: z.boolean().default(true),
+  allowComments: z.boolean().default(true),
+});
+
+export const updateChannelSchema = z.object({
+  title: z.string().trim().min(1).max(60).optional(),
+  description: z.string().trim().max(300).optional(),
+  isPublic: z.boolean().optional(),
+  allowComments: z.boolean().optional(),
+});
+
+export const channelCommentSchema = z.object({
+  text: z.string().trim().min(1).max(500),
+});
+
+export const createCommunitySchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  description: z.string().trim().max(300).default(''),
+  isPublic: z.boolean().default(false),
+  requireApproval: z.boolean().default(false),
+});
+
+export const createTopicSchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  description: z.string().trim().max(160).optional(),
+});
 
 export const createDirectSchema = z.object({
   userId: nonEmptyId,
@@ -132,11 +250,23 @@ export const sendMessageSchema = z
     conversationId: nonEmptyId,
     clientId: z.string().uuid(),
     type: z
-      .enum(['text', 'image', 'video', 'file', 'audio', 'poll', 'location', 'contact', 'sticker'])
+      .enum([
+        'text',
+        'image',
+        'video',
+        'file',
+        'audio',
+        'poll',
+        'event',
+        'location',
+        'contact',
+        'sticker',
+      ])
       .default('text'),
     text: z.string().trim().max(4000).default(''),
     attachment: attachmentInputSchema.optional(),
     poll: pollInputSchema.optional(),
+    event: eventInputSchema.optional(),
     location: locationInputSchema.optional(),
     contactCard: contactCardInputSchema.optional(),
     sticker: stickerInputSchema.optional(),
@@ -167,6 +297,13 @@ export const sendMessageSchema = z
         code: z.ZodIssueCode.custom,
         path: ['poll'],
         message: 'Poll payload is required for poll messages',
+      });
+    }
+    if (val.type === 'event' && !val.event) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['event'],
+        message: 'Event payload is required for event messages',
       });
     }
     if (val.type === 'location' && !val.location) {
@@ -417,4 +554,33 @@ export type ContactCardInput = z.infer<typeof contactCardInputSchema>;
 export type StickerInput = z.infer<typeof stickerInputSchema>;
 export type ForwardMessageInput = z.infer<typeof forwardMessageSchema>;
 export type MarkUnreadInput = z.infer<typeof markUnreadSchema>;
+export const createChannelPostSchema = z
+  .object({
+    text: z.string().trim().max(4000).default(''),
+    mediaKey: z.string().trim().min(1).max(512).optional(),
+    mediaMime: z.string().trim().min(1).max(128).optional(),
+    mediaName: z.string().trim().max(255).optional(),
+    poll: pollInputSchema.optional(),
+    publishAt: z.string().datetime().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.text && !v.mediaKey && !v.poll) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['text'],
+        message: 'Post needs text, media, or a poll',
+      });
+    }
+  });
+
 export type CreateReportInput = z.infer<typeof createReportSchema>;
+export type EventInput = z.infer<typeof eventInputSchema>;
+export type RsvpInput = z.infer<typeof rsvpSchema>;
+export type LiveLocationUpdateInput = z.infer<typeof liveLocationUpdateSchema>;
+export type GroupSettingsInput = z.infer<typeof groupSettingsSchema>;
+export type CreateStoryInput = z.infer<typeof createStorySchema>;
+export type CreateChannelInput = z.infer<typeof createChannelSchema>;
+export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
+export type CreateChannelPostInput = z.infer<typeof createChannelPostSchema>;
+export type CreateCommunityInput = z.infer<typeof createCommunitySchema>;
+export type CreateTopicInput = z.infer<typeof createTopicSchema>;

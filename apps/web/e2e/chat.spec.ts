@@ -288,5 +288,41 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await expect(settingsDialog).toBeVisible();
     await settingsDialog.getByRole('tab', { name: 'devices' }).click();
     await expect(settingsDialog.getByText('This device')).toBeVisible();
+    await settingsDialog.getByRole('button', { name: /Close/i }).first().click().catch(() => pageA.keyboard.press('Escape'));
+  });
+
+  test('Milestone 2: story creation, broadcast channel posting, and community topics', async () => {
+    // 1. Create and verify a text story
+    await pageA.getByRole('button', { name: 'Add story' }).click();
+    const storyDialog = pageA.getByRole('dialog', { name: 'New story' });
+    await expect(storyDialog).toBeVisible();
+    await storyDialog.getByPlaceholder('Type your update...').fill('Relay M2 Story!');
+    await storyDialog.getByRole('button', { name: 'Post story' }).click();
+    await expect(storyDialog).toBeHidden();
+    await pageA.getByRole('button', { name: /My story/i }).click();
+    await expect(pageA.getByRole('dialog', { name: /story/i }).getByText('Relay M2 Story!')).toBeVisible();
+    await pageA.getByRole('button', { name: 'Close story viewer' }).click();
+
+    // 2. Create a Broadcast Channel & publish a post
+    await pageA.getByRole('button', { name: 'New conversation' }).click();
+    await pageA.getByRole('menuitem', { name: 'New channel' }).click();
+    const chDialog = pageA.getByRole('dialog', { name: 'New broadcast channel' });
+    await chDialog.getByPlaceholder('Product Updates').fill('Relay E2E News');
+    await chDialog.getByPlaceholder('product_updates').fill(`e2e_news_${Date.now().toString().slice(-6)}`);
+    await chDialog.getByRole('button', { name: 'Create channel' }).click();
+    await expect(pageA.locator('main').getByRole('heading', { name: 'Relay E2E News' })).toBeVisible({ timeout: 10_000 });
+    await pageA.locator('main').getByPlaceholder(/Broadcast an update/i).fill('Hello subscribers!');
+    await pageA.locator('main form button[type="submit"]').click();
+    await expect(pageA.locator('main').getByText('Hello subscribers!')).toBeVisible();
+
+    // 3. Create a Community & verify Announcements + General topics
+    await pageA.getByRole('button', { name: 'New conversation' }).click();
+    await pageA.getByRole('menuitem', { name: 'New community' }).click();
+    const commDialog = pageA.getByRole('dialog', { name: 'New community' });
+    await commDialog.getByPlaceholder('Community name').fill('E2E Builders');
+    await commDialog.getByRole('button', { name: 'Create community' }).click();
+    await expect(pageA.locator('main').getByRole('heading', { name: 'E2E Builders' })).toBeVisible({ timeout: 10_000 });
+    await expect(pageA.locator('main').getByText('Announcements', { exact: true })).toBeVisible();
+    await expect(pageA.locator('main').getByText('General', { exact: true })).toBeVisible();
   });
 });

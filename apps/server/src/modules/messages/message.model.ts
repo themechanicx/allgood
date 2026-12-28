@@ -1,8 +1,10 @@
 import type {
   CallKind,
   ContactCardDTO,
+  EventDTO,
   LocationDTO,
   MessageDTO,
+  MessageRevisionDTO,
   MessageType,
   StickerDTO,
 } from '@chat/shared';
@@ -15,6 +17,7 @@ const MESSAGE_TYPES: MessageType[] = [
   'file',
   'audio',
   'poll',
+  'event',
   'location',
   'contact',
   'sticker',
@@ -89,6 +92,9 @@ export interface IMessage {
   location?: LocationDTO | null;
   contactCard?: ContactCardDTO | null;
   sticker?: StickerDTO | null;
+  event?: EventDTO | null;
+  sequence?: number;
+  revisions?: MessageRevisionDTO[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -237,10 +243,50 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
           latitude: { type: Number, required: true },
           longitude: { type: Number, required: true },
           label: { type: String, default: null },
+          liveUntil: { type: String, default: null },
+          updatedAt: { type: String, default: null },
         },
         { _id: false },
       ),
       default: null,
+    },
+    event: {
+      type: new Schema<EventDTO>(
+        {
+          title: { type: String, required: true },
+          startsAt: { type: String, required: true },
+          location: { type: String, default: null },
+          description: { type: String, default: null },
+          rsvps: {
+            type: new Schema(
+              {
+                going: { type: [String], default: [] },
+                maybe: { type: [String], default: [] },
+                declined: { type: [String], default: [] },
+              },
+              { _id: false },
+            ),
+            default: () => ({ going: [], maybe: [], declined: [] }),
+          },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    sequence: {
+      type: Number,
+    },
+    revisions: {
+      type: [
+        new Schema<MessageRevisionDTO>(
+          {
+            text: { type: String, required: true },
+            editedAt: { type: String, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
     },
     contactCard: {
       type: new Schema<ContactCardDTO>(
@@ -274,6 +320,10 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
 
 messageSchema.index({ senderId: 1, clientId: 1 }, { unique: true });
 messageSchema.index({ conversationId: 1, _id: -1 });
+messageSchema.index(
+  { conversationId: 1, sequence: 1 },
+  { unique: true, partialFilterExpression: { sequence: { $type: 'number' } } },
+);
 messageSchema.index({ 'ephemeral.expiresAt': 1 }, { sparse: true });
 
 messageSchema.method(
@@ -356,8 +406,33 @@ messageSchema.method(
               latitude: this.location.latitude,
               longitude: this.location.longitude,
               label: this.location.label ?? null,
+              liveUntil: this.location.liveUntil ?? null,
+              updatedAt: this.location.updatedAt ?? null,
             }
           : null,
+      event:
+        !isDeleted && this.event
+          ? {
+              title: this.event.title,
+              startsAt: this.event.startsAt,
+              location: this.event.location ?? null,
+              description: this.event.description ?? null,
+              rsvps: {
+                going: [...(this.event.rsvps?.going ?? [])],
+                maybe: [...(this.event.rsvps?.maybe ?? [])],
+                declined: [...(this.event.rsvps?.declined ?? [])],
+              },
+            }
+          : null,
+      ...(typeof this.sequence === 'number' ? { sequence: this.sequence } : {}),
+      ...(this.revisions && this.revisions.length > 0
+        ? {
+            revisions: this.revisions.map((r) => ({
+              text: r.text,
+              editedAt: r.editedAt,
+            })),
+          }
+        : {}),
       contactCard:
         !isDeleted && this.contactCard
           ? {

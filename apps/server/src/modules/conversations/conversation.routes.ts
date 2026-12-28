@@ -2,12 +2,14 @@ import {
   addMembersSchema,
   createDirectSchema,
   createGroupSchema,
+  groupSettingsSchema,
   markUnreadSchema,
   pinMessageSchema,
   updateGroupSchema,
   type AddMembersInput,
   type CreateDirectInput,
   type CreateGroupInput,
+  type GroupSettingsInput,
   type MarkUnreadInput,
   type PinMessageInput,
   type UpdateGroupInput,
@@ -77,6 +79,55 @@ export function createConversationRouter({
         getActorId(req.userId),
         req.params.id ?? '',
         body,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.post(
+    '/join/:inviteCode',
+    asyncHandler(async (req, res) => {
+      const result = await conversationService.joinByInviteCode(
+        getActorId(req.userId),
+        req.params.inviteCode ?? '',
+      );
+      res.status(200).json(result);
+    }),
+  );
+
+  router.patch(
+    '/:id/settings',
+    validate(groupSettingsSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as GroupSettingsInput;
+      const conversation = await conversationService.updateSettings(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        body,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.post(
+    '/:id/approve/:userId',
+    asyncHandler(async (req, res) => {
+      const conversation = await conversationService.approvePendingMember(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        req.params.userId ?? '',
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.delete(
+    '/:id/approve/:userId',
+    asyncHandler(async (req, res) => {
+      const conversation = await conversationService.rejectPendingMember(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        req.params.userId ?? '',
       );
       res.status(200).json(conversation);
     }),

@@ -1,7 +1,11 @@
 import {
   forwardMessageSchema,
+  liveLocationUpdateSchema,
+  rsvpSchema,
   scheduleMessageSchema,
   type ForwardMessageInput,
+  type LiveLocationUpdateInput,
+  type RsvpInput,
   type ScheduleMessageInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
@@ -58,6 +62,36 @@ export function createMessageRouter({
         viewerUserId: req.userId,
       });
       res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/rsvp',
+    requireAuth,
+    validate(rsvpSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const body = req.body as RsvpInput;
+      const message = await messageService.rsvpEvent(req.userId, conversationId, messageId, body.status);
+      res.status(200).json(message);
+    }),
+  );
+
+  router.patch(
+    '/:id/messages/:messageId/location',
+    requireAuth,
+    validate(liveLocationUpdateSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const body = req.body as LiveLocationUpdateInput;
+      const message = await messageService.updateLiveLocation(req.userId, conversationId, messageId, body);
+      res.status(200).json(message);
     }),
   );
 

@@ -35,7 +35,7 @@ export interface DeviceSessionDTO {
 
 export interface ReportDTO {
   id: string;
-  targetType: 'user' | 'message' | 'conversation';
+  targetType: 'user' | 'message' | 'conversation' | 'story' | 'channel';
   targetId: string;
   reason: 'spam' | 'harassment' | 'inappropriate' | 'scam' | 'other';
   details: string;
@@ -47,6 +47,27 @@ export interface LocationDTO {
   latitude: number;
   longitude: number;
   label?: string | null;
+  liveUntil?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface EventRsvpsDTO {
+  going: string[];
+  maybe: string[];
+  declined: string[];
+}
+
+export interface EventDTO {
+  title: string;
+  startsAt: string;
+  location?: string | null;
+  description?: string | null;
+  rsvps: EventRsvpsDTO;
+}
+
+export interface MessageRevisionDTO {
+  text: string;
+  editedAt: string;
 }
 
 export interface ContactCardDTO {
@@ -67,6 +88,7 @@ export interface PublicUser {
   id: string;
   name: string;
   email: string;
+  username?: string | null;
   avatarUrl: string | null;
   bio?: string | null;
   privacy?: PrivacySettingsDTO;
@@ -84,6 +106,7 @@ export type MessageType =
   | 'file'
   | 'audio'
   | 'poll'
+  | 'event'
   | 'location'
   | 'contact'
   | 'sticker'
@@ -161,6 +184,9 @@ export interface MessageDTO {
   location?: LocationDTO | null;
   contactCard?: ContactCardDTO | null;
   sticker?: StickerDTO | null;
+  event?: EventDTO | null;
+  sequence?: number;
+  revisions?: MessageRevisionDTO[];
 }
 
 export interface ScheduledMessageDTO {
@@ -201,6 +227,126 @@ export interface ConversationDTO {
   markedUnread?: boolean;
   blockedByMe?: boolean;
   blockedByOther?: boolean;
+  inviteCode?: string | null;
+  onlyAdminsCanPost?: boolean;
+  requireApproval?: boolean;
+  pendingMembers?: PublicUser[];
+  communityId?: string | null;
+  topicName?: string | null;
+}
+
+export type StoryKind = 'text' | 'image' | 'video';
+export type StoryPrivacy = 'everyone' | 'contacts' | 'close_friends';
+
+export interface StoryDTO {
+  id: string;
+  author: PublicUser;
+  channelId?: string | null;
+  kind: StoryKind;
+  text: string;
+  backgroundGradient: string;
+  mediaUrl?: string | null;
+  mediaMime?: string | null;
+  stickerOverlay?: string | null;
+  musicLabel?: string | null;
+  privacy: StoryPrivacy;
+  albumName?: string | null;
+  viewCount: number;
+  viewedByMe: boolean;
+  reactions: ReactionGroupDTO[];
+  publishAt: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface StoryGroupDTO {
+  author: PublicUser;
+  stories: StoryDTO[];
+  hasUnviewed: boolean;
+}
+
+export interface StoryViewerDTO {
+  user: PublicUser;
+  viewedAt: string;
+}
+
+export interface ChannelDTO {
+  id: string;
+  handle: string;
+  title: string;
+  description: string;
+  avatarUrl: string | null;
+  isPublic: boolean;
+  ownerId: string;
+  adminIds: string[];
+  followerCount: number;
+  isFollowing: boolean;
+  isAdmin: boolean;
+  allowComments: boolean;
+  postsCount: number;
+  liveRoomCode: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelPostDTO {
+  id: string;
+  channelId: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  mediaUrl?: string | null;
+  mediaMime?: string | null;
+  mediaName?: string | null;
+  poll?: PollDTO | null;
+  viewCount: number;
+  commentCount: number;
+  reactions: ReactionGroupDTO[];
+  publishAt: string;
+  createdAt: string;
+}
+
+export interface ChannelCommentDTO {
+  id: string;
+  postId: string;
+  author: PublicUser;
+  text: string;
+  createdAt: string;
+}
+
+export interface ChannelAnalyticsDTO {
+  followerCount: number;
+  postsCount: number;
+  totalViews: number;
+  avgViewsPerPost: number;
+  totalReactions: number;
+  totalComments: number;
+}
+
+export interface CommunityTopicDTO {
+  conversationId: string;
+  name: string;
+  description: string | null;
+  isAnnouncement: boolean;
+}
+
+export interface CommunityDTO {
+  id: string;
+  name: string;
+  description: string;
+  inviteCode: string | null;
+  isPublic: boolean;
+  ownerId: string;
+  adminIds: string[];
+  memberCount: number;
+  isMember: boolean;
+  isAdmin: boolean;
+  requireApproval: boolean;
+  pendingCount: number;
+  pendingMembers?: PublicUser[];
+  announcementConversationId: string;
+  topics: CommunityTopicDTO[];
+  createdAt: string;
 }
 
 export interface CallMediaStateDTO {

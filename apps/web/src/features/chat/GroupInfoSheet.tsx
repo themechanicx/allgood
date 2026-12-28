@@ -7,6 +7,7 @@ import type { ConversationDTO, PublicUser } from '@chat/shared';
 import {
   Camera,
   Check,
+  Copy,
   Loader2,
   LogOut,
   MoreHorizontal,
@@ -18,6 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiFetch } from '@/lib/api';
+import { CONVERSATIONS_QUERY_KEY } from './useConversations';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -51,6 +55,7 @@ export function GroupInfoSheet({
   meId,
 }: GroupInfoSheetProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const meMember = conversation.members.find((m) => m.user.id === meId);
   const isAdmin = meMember?.role === 'admin';
 
@@ -370,6 +375,109 @@ export function GroupInfoSheet({
                         </ul>
                       )}
                     </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {isAdmin ? (
+              <div className="mt-5 space-y-2.5 rounded-xl border border-border bg-muted/35 p-3 text-xs">
+                <p className="font-semibold text-foreground">Group controls</p>
+                <label className="flex items-center justify-between gap-2">
+                  <span>Only admins can post</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(conversation.onlyAdminsCanPost)}
+                    onChange={(e) => {
+                      void apiFetch(`/api/conversations/${encodeURIComponent(conversation.id)}/settings`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ onlyAdminsCanPost: e.target.checked }),
+                      })
+                        .then(() => queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY }))
+                        .catch((err) => toast.error(err instanceof Error ? err.message : 'Update failed'));
+                    }}
+                    className="size-4 accent-primary"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2">
+                  <span>Approve new join requests</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(conversation.requireApproval)}
+                    onChange={(e) => {
+                      void apiFetch(`/api/conversations/${encodeURIComponent(conversation.id)}/settings`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ requireApproval: e.target.checked }),
+                      })
+                        .then(() => queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY }))
+                        .catch((err) => toast.error(err instanceof Error ? err.message : 'Update failed'));
+                    }}
+                    className="size-4 accent-primary"
+                  />
+                </label>
+                <div className="flex items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 flex-1 text-xs"
+                    onClick={() => {
+                      void apiFetch<ConversationDTO>(
+                        `/api/conversations/${encodeURIComponent(conversation.id)}/settings`,
+                        { method: 'PATCH', body: JSON.stringify({ rotateInviteCode: true }) },
+                      )
+                        .then(async (updated) => {
+                          if (updated.inviteCode) {
+                            await navigator.clipboard?.writeText(updated.inviteCode).catch(() => undefined);
+                            toast.success(`Invite code copied: ${updated.inviteCode}`);
+                          }
+                          void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+                        })
+                        .catch((err) => toast.error(err instanceof Error ? err.message : 'Could not rotate code'));
+                    }}
+                  >
+                    <Copy className="size-3" aria-hidden="true" />
+                    {conversation.inviteCode ? `Rotate (${conversation.inviteCode})` : 'Generate invite code'}
+                  </Button>
+                </div>
+                {conversation.pendingMembers && conversation.pendingMembers.length > 0 ? (
+                  <div className="space-y-1.5 border-t border-border pt-2">
+                    <p className="font-medium text-muted-foreground">
+                      Pending approvals ({conversation.pendingMembers.length})
+                    </p>
+                    {conversation.pendingMembers.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate">{p.name}</span>
+                        <div className="flex gap-1">
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="size-6"
+                            onClick={() => {
+                              void apiFetch(
+                                `/api/conversations/${encodeURIComponent(conversation.id)}/approve/${encodeURIComponent(p.id)}`,
+                                { method: 'POST' },
+                              ).then(() => queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY }));
+                            }}
+                          >
+                            <Check className="size-3 text-emerald-600" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="size-6"
+                            onClick={() => {
+                              void apiFetch(
+                                `/api/conversations/${encodeURIComponent(conversation.id)}/approve/${encodeURIComponent(p.id)}`,
+                                { method: 'DELETE' },
+                              ).then(() => queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY }));
+                            }}
+                          >
+                            <X className="size-3 text-danger" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : null}
               </div>

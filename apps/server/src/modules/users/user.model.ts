@@ -14,10 +14,13 @@ export interface IUser {
   email: string;
   passwordHash: string;
   name: string;
+  username?: string;
   avatarKey?: string;
   bio?: string;
   privacy: PrivacySettingsDTO;
   blockedUserIds: Types.ObjectId[];
+  contactUserIds: Types.ObjectId[];
+  closeFriendIds: Types.ObjectId[];
   lastSeen?: Date;
   isDemo: boolean;
   isBot: boolean;
@@ -67,6 +70,13 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
       required: true,
       trim: true,
     },
+    username: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      sparse: true,
+    },
     avatarKey: {
       type: String,
     },
@@ -93,6 +103,14 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
       default: () => ({ showLastSeen: 'everyone', sendReadReceipts: true }),
     },
     blockedUserIds: {
+      type: [Schema.Types.ObjectId],
+      default: [],
+    },
+    contactUserIds: {
+      type: [Schema.Types.ObjectId],
+      default: [],
+    },
+    closeFriendIds: {
       type: [Schema.Types.ObjectId],
       default: [],
     },
@@ -146,6 +164,7 @@ userSchema.method(
       id: this._id.toString(),
       name: this.name,
       email: this.email,
+      ...(this.username ? { username: this.username } : {}),
       avatarUrl,
       bio: this.bio ?? null,
       privacy: {

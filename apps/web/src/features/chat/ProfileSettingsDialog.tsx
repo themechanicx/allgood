@@ -39,6 +39,7 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
 
   const [tab, setTab] = useState<SettingsTab>('profile');
   const [name, setName] = useState(user?.name ?? '');
+  const [username, setUsername] = useState(user?.username ?? '');
   const [bio, setBio] = useState(user?.bio ?? '');
   const [showLastSeen, setShowLastSeen] = useState<'everyone' | 'contacts' | 'nobody'>(
     user?.privacy?.showLastSeen ?? 'everyone',
@@ -57,11 +58,12 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
   useEffect(() => {
     if (!open) return;
     setName(user?.name ?? '');
+    setUsername(user?.username ?? '');
     setBio(user?.bio ?? '');
     setShowLastSeen(user?.privacy?.showLastSeen ?? 'everyone');
     setSendReadReceipts(user?.privacy?.sendReadReceipts ?? true);
     void getPushState().then(setPushStatus);
-  }, [open, user?.name, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
+  }, [open, user?.name, user?.username, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
 
   useEffect(() => {
     if (!open) return;
@@ -94,9 +96,14 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
     if (!trimmed) return;
     setSaving(true);
     try {
+      const cleanUsername = username.trim().toLowerCase().replace(/^@/, '');
       const updated = await apiFetch<PublicUser>('/api/users/me', {
         method: 'PATCH',
-        body: JSON.stringify({ name: trimmed, bio: bio.trim() || null }),
+        body: JSON.stringify({
+          name: trimmed,
+          username: cleanUsername || null,
+          bio: bio.trim() || null,
+        }),
       });
       updateUser(updated);
       toast.success('Profile updated');
@@ -227,7 +234,10 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
     }
   };
 
-  const dirty = name.trim() !== user.name || (bio.trim() || '') !== (user.bio ?? '');
+  const dirty =
+    name.trim() !== user.name ||
+    username.trim().toLowerCase().replace(/^@/, '') !== (user.username ?? '') ||
+    (bio.trim() || '') !== (user.bio ?? '');
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -315,6 +325,19 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
                   onChange={(e) => setName(e.target.value)}
                   maxLength={50}
                   required
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="profile-username" className="text-xs font-medium text-muted-foreground">
+                  Username (@handle)
+                </label>
+                <Input
+                  id="profile-username"
+                  name="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  maxLength={24}
+                  placeholder="your_handle"
                 />
               </div>
               <div className="space-y-1">

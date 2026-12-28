@@ -15,6 +15,10 @@ import { createTokenService } from './modules/auth/tokens.js';
 import { createCallRouter } from './modules/calls/call.routes.js';
 import { createCallService, type CallService } from './modules/calls/call.service.js';
 import { createIceService, type IceService } from './modules/calls/ice.service.js';
+import { createChannelRouter } from './modules/channels/channel.routes.js';
+import { createChannelService } from './modules/channels/channel.service.js';
+import { createCommunityRouter } from './modules/communities/community.routes.js';
+import { createCommunityService } from './modules/communities/community.service.js';
 import { createConversationRouter } from './modules/conversations/conversation.routes.js';
 import {
   createConversationService,
@@ -29,7 +33,10 @@ import { createPushService, type PushService } from './modules/push/push.service
 import { createRoomRouter } from './modules/rooms/room.routes.js';
 import { createRoomService } from './modules/rooms/room.service.js';
 import { createSafetyRouter } from './modules/safety/safety.routes.js';
+import { createStoryRouter } from './modules/stories/story.routes.js';
+import { createStoryService } from './modules/stories/story.service.js';
 import { createUploadRouter } from './modules/uploads/upload.routes.js';
+import { createContactsRouter } from './modules/users/contacts.routes.js';
 import { createUserRouter } from './modules/users/user.routes.js';
 import {
   createNoopEmitter,
@@ -125,6 +132,19 @@ export function createApp(deps: AppDeps): express.Express {
     emitter,
     webOrigin,
   });
+  const storyService = createStoryService({
+    storage,
+    conversationService,
+    messageService,
+    emitter,
+  });
+  const channelService = createChannelService({ storage });
+  const communityService = createCommunityService({
+    conversationService,
+    messageService,
+    emitter,
+    storage,
+  });
 
   app.locals.messageService = messageService;
   app.locals.conversationService = conversationService;
@@ -217,6 +237,39 @@ export function createApp(deps: AppDeps): express.Express {
     createSafetyRouter({
       redis: deps.redis,
       requireAuth,
+    }),
+  );
+
+  app.use(
+    '/api/contacts',
+    createContactsRouter({
+      requireAuth,
+      presence,
+      storage,
+    }),
+  );
+
+  app.use(
+    '/api/stories',
+    createStoryRouter({
+      requireAuth,
+      storyService,
+    }),
+  );
+
+  app.use(
+    '/api/channels',
+    createChannelRouter({
+      requireAuth,
+      channelService,
+    }),
+  );
+
+  app.use(
+    '/api/communities',
+    createCommunityRouter({
+      requireAuth,
+      communityService,
     }),
   );
 

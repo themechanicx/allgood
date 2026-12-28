@@ -1,4 +1,11 @@
-import type { ConversationDTO, ConversationMemberDTO, MessageDTO, UpdateGroupInput } from '@chat/shared';
+import crypto from 'node:crypto';
+import type {
+  ConversationDTO,
+  ConversationMemberDTO,
+  GroupSettingsInput,
+  MessageDTO,
+  UpdateGroupInput,
+} from '@chat/shared';
 import type { Types } from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
@@ -71,6 +78,25 @@ export interface ConversationService {
     conversationId: string,
     targetUserId: string,
   ): Promise<ConversationDTO>;
+  updateSettings(
+    actorId: string,
+    conversationId: string,
+    input: GroupSettingsInput,
+  ): Promise<ConversationDTO>;
+  joinByInviteCode(
+    actorId: string,
+    inviteCode: string,
+  ): Promise<{ status: 'joined' | 'pending'; conversation?: ConversationDTO }>;
+  approvePendingMember(
+    actorId: string,
+    conversationId: string,
+    targetUserId: string,
+  ): Promise<ConversationDTO>;
+  rejectPendingMember(
+    actorId: string,
+    conversationId: string,
+    targetUserId: string,
+  ): Promise<ConversationDTO>;
 }
 
 const UNREAD_MESSAGE_TYPES = [
@@ -80,6 +106,7 @@ const UNREAD_MESSAGE_TYPES = [
   'file',
   'audio',
   'poll',
+  'event',
   'location',
   'contact',
   'sticker',
@@ -242,6 +269,17 @@ export function createConversationService({
     const convAvatarUrl = conv.avatarKey ? (avatarUrls.get(conv.avatarKey) ?? null) : null;
     const pinnedId = conv.pinnedMessageId?.toString();
 
+    const isViewerAdmin = Boolean(
+      viewerMember && viewerMember.role === 'admin',
+    );
+    const pendingMembers =
+      isViewerAdmin && conv.pendingMemberIds && conv.pendingMemberIds.length > 0
+        ? conv.pendingMemberIds
+            .map((pid) => usersMap.get(pid.toString()))
+            .filter((u): u is UserDocument => Boolean(u))
+            .map((u) => u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null))
+        : [];
+
     return {
       id: conv._id.toString(),
       type: conv.type,
@@ -258,6 +296,12 @@ export function createConversationService({
       markedUnread: Boolean(viewerMember?.markedUnread),
       blockedByMe,
       blockedByOther,
+      inviteCode: isViewerAdmin ? (conv.inviteCode ?? null) : null,
+      onlyAdminsCanPost: Boolean(conv.onlyAdminsCanPost),
+      requireApproval: Boolean(conv.requireApproval),
+      ...(isViewerAdmin ? { pendingMembers } : {}),
+      communityId: conv.communityId ? conv.communityId.toString() : null,
+      topicName: conv.topicName ?? null,
     };
   }
 
@@ -301,6 +345,9 @@ export function createConversationService({
     for (const conv of convs) {
       for (const member of conv.members) {
         uniqueUserIds.add(member.userId.toString());
+      }
+      for (const pid of conv.pendingMemberIds ?? []) {
+        uniqueUserIds.add(pid.toString());
       }
     }
 
@@ -896,6 +943,128 @@ export function createConversationService({
     return toDTO(conv, actorHex);
   }
 
+  async function updateSettings(
+    actorId: string,
+    conversationId: string,
+    input: GroupSettingsInput,
+  ): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const conv = await assertMember(conversationId, actorHex);
+    requireGroupAdmin(conv, actorHex, 'update group settings');
+    if (input.onlyAdminsCanPost !== undefined) {
+      conv.onlyAdminsCanPost = input.onlyAdminsCanPost;
+    }
+    if (input.requireApproval !== undefined) {
+      conv.requireApproval = input.requireApproval;
+    }
+    if (input.rotateInviteCode || !conv.inviteCode) {
+      conv.inviteCode = crypto.randomBytes(6).toString('base64url');
+    }
+    await conv.save();
+    const memberIds = conv.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(conv, memberIds);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
+    }
+    return dtoByUser.get(actorHex)!;
+  }
+
+  async function joinByInviteCode(
+    actorId: string,
+    inviteCode: string,
+  ): Promise<{ status: 'joined' | 'pending'; conversation?: ConversationDTO }> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+    const conv = await Conversation.findOne({ inviteCode: inviteCode.trim(), type: 'group' }).exec();
+    if (!conv) {
+      throw new HttpError(404, 'NOT_FOUND', 'Invite link is invalid or expired');
+    }
+    if (conv.members.some((m) => m.userId.toString() === actorHex)) {
+      return { status: 'joined', conversation: await toDTO(conv, actorHex) };
+    }
+    if (conv.requireApproval) {
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $addToSet: { pendingMemberIds: actorOid } },
+      ).exec();
+      const updated = (await Conversation.findById(conv._id).exec()) ?? conv;
+      const adminIds = updated.members.filter((m) => m.role === 'admin').map((m) => m.userId.toString());
+      const dtoByUser = await toDTOsPerRecipient(updated, adminIds);
+      for (const adminId of adminIds) {
+        emitter.toUser(adminId, 'conversation:updated', dtoByUser.get(adminId)!);
+      }
+      return { status: 'pending' };
+    }
+    conv.members.push({ userId: actorOid, role: 'member', lastReadMessageId: null, joinedAt: new Date() });
+    await conv.save();
+    await emitter.joinConversation([actorHex], conv._id.toString());
+    const actorDoc = await User.findById(actorOid, { name: 1 }).lean();
+    const sysMsg = await messageService.addSystemMessage(
+      conv._id.toString(),
+      `${actorDoc?.name ?? 'Someone'} joined via invite link`,
+    );
+    emitter.toConversation(conv._id.toString(), 'message:new', sysMsg);
+    const updated = (await Conversation.findById(conv._id).exec()) ?? conv;
+    const memberIds = updated.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(updated, memberIds);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, memberId === actorHex ? 'conversation:new' : 'conversation:updated', dtoByUser.get(memberId)!);
+    }
+    return { status: 'joined', conversation: dtoByUser.get(actorHex)! };
+  }
+
+  async function approvePendingMember(
+    actorId: string,
+    conversationId: string,
+    targetUserId: string,
+  ): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const targetOid = parseObjectId(targetUserId, 'target user ID');
+    const targetHex = targetOid.toString();
+    const conv = await assertMember(conversationId, actorHex);
+    requireGroupAdmin(conv, actorHex, 'approve members');
+    const pendingIdx = (conv.pendingMemberIds ?? []).findIndex((id) => id.toString() === targetHex);
+    if (pendingIdx === -1) {
+      throw new HttpError(404, 'NOT_FOUND', 'Pending join request not found');
+    }
+    conv.pendingMemberIds!.splice(pendingIdx, 1);
+    if (!conv.members.some((m) => m.userId.toString() === targetHex)) {
+      conv.members.push({ userId: targetOid, role: 'member', lastReadMessageId: null, joinedAt: new Date() });
+    }
+    await conv.save();
+    await emitter.joinConversation([targetHex], conv._id.toString());
+    const targetDoc = await User.findById(targetOid, { name: 1 }).lean();
+    const sysMsg = await messageService.addSystemMessage(
+      conv._id.toString(),
+      `${targetDoc?.name ?? 'Someone'} was approved to join`,
+    );
+    emitter.toConversation(conv._id.toString(), 'message:new', sysMsg);
+    const updated = (await Conversation.findById(conv._id).exec()) ?? conv;
+    const memberIds = updated.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(updated, memberIds);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, memberId === targetHex ? 'conversation:new' : 'conversation:updated', dtoByUser.get(memberId)!);
+    }
+    return dtoByUser.get(actorHex)!;
+  }
+
+  async function rejectPendingMember(
+    actorId: string,
+    conversationId: string,
+    targetUserId: string,
+  ): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const targetOid = parseObjectId(targetUserId, 'target user ID');
+    const conv = await assertMember(conversationId, actorHex);
+    requireGroupAdmin(conv, actorHex, 'reject join requests');
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $pull: { pendingMemberIds: targetOid } },
+    ).exec();
+    const updated = (await Conversation.findById(conv._id).exec()) ?? conv;
+    return toDTO(updated, actorHex);
+  }
+
   return {
     canTalk,
     assertMember,
@@ -911,5 +1080,9 @@ export function createConversationService({
     addMembers,
     removeMember,
     promoteAdmin,
+    updateSettings,
+    joinByInviteCode,
+    approvePendingMember,
+    rejectPendingMember,
   };
 }
