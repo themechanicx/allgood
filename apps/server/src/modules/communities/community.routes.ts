@@ -54,6 +54,14 @@ export function createCommunityRouter({
   );
 
   router.post(
+    '/:id/join',
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      res.status(200).json(await communityService.joinPublic(req.userId, req.params.id ?? ''));
+    }),
+  );
+
+  router.post(
     '/:id/topics',
     validate(createTopicSchema),
     asyncHandler(async (req, res) => {

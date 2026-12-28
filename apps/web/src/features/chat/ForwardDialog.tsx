@@ -86,7 +86,7 @@ export function ForwardDialog({
         </DialogHeader>
 
         <ul className="relay-scroll max-h-64 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border">
-          {conversations.map((conv) => {
+          {conversations.filter((c) => !c.isSecretChat).map((conv) => {
             const isGroup = conv.type === 'group';
             const other = isGroup ? null : getOtherMember(conv, meId);
             const title = getConversationTitle(conv, meId);

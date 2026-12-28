@@ -34,12 +34,21 @@ export function PwaUpdateWatcher() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    // Never run SW/update logic inside opaque-origin sandboxed Mini App iframes.
+    try {
+      if (window.origin === 'null' || window.self !== window.top) return;
+    } catch {
+      return;
+    }
     const localBuildId = process.env.NEXT_PUBLIC_BUILD_ID ?? '';
     if (!localBuildId || localBuildId.startsWith('local-')) return;
 
-    const hadControllerAtMount = Boolean(
-      'serviceWorker' in navigator && navigator.serviceWorker.controller,
-    );
+    let hadControllerAtMount = false;
+    try {
+      hadControllerAtMount = Boolean('serviceWorker' in navigator && navigator.serviceWorker.controller);
+    } catch {
+      hadControllerAtMount = false;
+    }
 
     const checkForUpdates = async (force = false) => {
       const now = Date.now();
@@ -105,8 +114,12 @@ export function PwaUpdateWatcher() {
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    try {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+      }
+    } catch {
+      // Ignore restricted contexts.
     }
 
     return () => {
@@ -114,8 +127,12 @@ export function PwaUpdateWatcher() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      try {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+        }
+      } catch {
+        // Ignore restricted contexts.
       }
     };
   }, []);

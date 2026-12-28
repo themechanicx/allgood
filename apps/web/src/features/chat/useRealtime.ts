@@ -17,6 +17,7 @@ import type {
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useCallStore } from '@/features/calls/useCallStore';
+import { playMessageNotificationTone } from '@/features/calls/ringtone';
 import { callManager } from '@/features/calls/webrtc';
 import { apiFetch } from '@/lib/api';
 import {
@@ -256,6 +257,10 @@ export function useRealtime(): void {
       const shouldIncrementUnread =
         isIncomingContent && !isViewingAndFocused && (result.data === undefined || result.inserted);
 
+      if (shouldIncrementUnread && !msg.silent) {
+        playMessageNotificationTone();
+      }
+
       const convResult = applyNewMessageToConversations(
         queryClient.getQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY),
         msg,
@@ -484,7 +489,7 @@ export function useRealtime(): void {
       if (store.incomingCall?.callId === payload.callId) {
         store.setIncomingCall(null);
       }
-      if (store.activeCall?.callId === payload.callId) {
+      if (callManager.isForCurrentCall(payload.callId)) {
         callManager.cleanup();
         if (payload.reason === 'declined') toast.info('Call declined');
         else if (payload.reason === 'missed') toast.info('No answer');

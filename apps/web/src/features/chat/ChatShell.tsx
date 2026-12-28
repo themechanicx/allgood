@@ -6,7 +6,7 @@ import type { ActiveCallDTO } from '@chat/shared';
 import { Bell, WifiOff, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
-import { getPushState, subscribeWebPush, syncPushSubscriptionIfGranted } from '@/lib/push';
+import { getPushState, subscribeWebPush, syncNativeFcmToken, syncPushSubscriptionIfGranted } from '@/lib/push';
 import { cn } from '@/lib/utils';
 import { DemoBanner } from '@/features/demo/DemoBanner';
 import { CallOverlay } from '@/features/calls/CallOverlay';
@@ -18,6 +18,7 @@ import { useAuth } from '@/stores/auth';
 import { useNavStore } from '@/stores/nav';
 import { ConversationList } from './ConversationList';
 import { DesktopNavRail } from './DesktopNavRail';
+import { ShareTargetDialog } from './ShareTargetDialog';
 import { useRealtime } from './useRealtime';
 
 interface ChatShellProps {
@@ -84,6 +85,7 @@ export function ChatShell({ children }: ChatShellProps) {
       void ensureDeviceKeyRegistered(meId).catch(() => undefined);
     }
     if (meId && !isDemo) {
+      void syncNativeFcmToken();
       void syncPushSubscriptionIfGranted().then((status) => {
         if (status === 'disabled') {
           const dismissed =
@@ -98,6 +100,19 @@ export function ChatShell({ children }: ChatShellProps) {
       });
     }
   }, [meId, isDemo]);
+
+  // Listen for SW notification clicks so open SPAs route cleanly without reloading/dropping calls.
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (ev: MessageEvent) => {
+      const msg = ev.data as { type?: string; url?: string } | null;
+      if (msg?.type === 'RELAY_NAVIGATE' && typeof msg.url === 'string' && msg.url.startsWith('/')) {
+        router.push(msg.url);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, [router]);
 
   const handleEnablePush = async () => {
     setEnablingPush(true);
@@ -209,6 +224,7 @@ export function ChatShell({ children }: ChatShellProps) {
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       <Suspense fallback={null}>
         <CallDeepLinkWatcher meId={meId} pathname={pathname} />
+        <ShareTargetDialog />
       </Suspense>
       <DemoBanner />
       {showPushPrompt && !offline ? (

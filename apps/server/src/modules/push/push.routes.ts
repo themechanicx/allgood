@@ -1,6 +1,9 @@
 import {
+  deleteFcmTokenSchema,
   deletePushSubscriptionSchema,
+  fcmTokenSchema,
   pushSubscriptionSchema,
+  type FcmTokenInput,
   type PushSubscriptionInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
@@ -18,7 +21,7 @@ export function createPushRouter({ requireAuth, pushService }: PushRouterDeps): 
 
   router.get('/vapid-public-key', (_req, res) => {
     res.status(200).json({
-      enabled: pushService.enabled,
+      enabled: Boolean(pushService.publicKey),
       publicKey: pushService.publicKey,
     });
   });
@@ -30,10 +33,15 @@ export function createPushRouter({ requireAuth, pushService }: PushRouterDeps): 
       if (!req.userId) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       }
-      const subscriptionCount = await pushService.getSubscriptionCount(req.userId);
+      const [subscriptionCount, fcmTokenCount] = await Promise.all([
+        pushService.getSubscriptionCount(req.userId),
+        pushService.getFcmTokenCount(req.userId),
+      ]);
       res.status(200).json({
         enabled: pushService.enabled,
+        fcmEnabled: pushService.fcmEnabled,
         subscriptionCount,
+        fcmTokenCount,
       });
     }),
   );
@@ -73,6 +81,34 @@ export function createPushRouter({ requireAuth, pushService }: PushRouterDeps): 
       }
       const { endpoint } = req.body as { endpoint: string };
       await pushService.removeSubscription(req.userId, endpoint);
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  router.post(
+    '/fcm-token',
+    requireAuth,
+    validate(fcmTokenSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const body = req.body as FcmTokenInput;
+      await pushService.saveFcmToken(req.userId, body.token, body.platform);
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/fcm-token',
+    requireAuth,
+    validate(deleteFcmTokenSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const { token } = req.body as { token: string };
+      await pushService.removeFcmToken(req.userId, token);
       res.status(200).json({ ok: true });
     }),
   );

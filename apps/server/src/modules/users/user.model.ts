@@ -10,6 +10,12 @@ export interface IPushSubscription {
   createdAt: Date;
 }
 
+export interface IFcmToken {
+  token: string;
+  platform: 'android' | 'ios';
+  updatedAt: Date;
+}
+
 export interface IUser {
   email: string;
   phone?: string;
@@ -32,6 +38,7 @@ export interface IUser {
   demoPairId?: string;
   expiresAt?: Date;
   pushSubscriptions: IPushSubscription[];
+  fcmTokens: IFcmToken[];
   starredMessageIds: Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
@@ -52,6 +59,15 @@ const pushSubscriptionSchema = new Schema<IPushSubscription>(
       auth: { type: String, required: true },
     },
     createdAt: { type: Date, required: true, default: () => new Date() },
+  },
+  { _id: false },
+);
+
+const fcmTokenSchema = new Schema<IFcmToken>(
+  {
+    token: { type: String, required: true },
+    platform: { type: String, enum: ['android', 'ios'], default: 'android' },
+    updatedAt: { type: Date, required: true, default: () => new Date() },
   },
   { _id: false },
 );
@@ -166,6 +182,10 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
     },
     pushSubscriptions: {
       type: [pushSubscriptionSchema],
+      default: [],
+    },
+    fcmTokens: {
+      type: [fcmTokenSchema],
       default: [],
     },
     starredMessageIds: {

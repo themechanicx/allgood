@@ -38,14 +38,21 @@ function createFakePush() {
   const sent: Array<{ userId: string; payload: PushPayload }> = [];
   const service: PushService = {
     enabled: true,
+    fcmEnabled: false,
     publicKey: 'TEST_PUBLIC_KEY',
     saveSubscription: async () => undefined,
     removeSubscription: async () => undefined,
+    saveFcmToken: async () => undefined,
+    removeFcmToken: async () => undefined,
     getSubscriptionCount: async () => 1,
+    getFcmTokenCount: async () => 0,
     sendTestPush: async () => ({
       enabled: true,
+      fcmEnabled: false,
       subscriptionCount: 1,
+      fcmTokenCount: 0,
       sent: 1,
+      fcmSent: 0,
       failed: 0,
       lastError: null,
     }),

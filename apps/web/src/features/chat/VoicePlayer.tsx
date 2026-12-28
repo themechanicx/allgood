@@ -23,6 +23,11 @@ export function VoicePlayer({ url, durationSec = 0, isOwn }: VoicePlayerProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(durationSec);
   const [speedIdx, setSpeedIdx] = useState(0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (durationSec > 0 && duration === 0) setDuration(durationSec);
+  }, [durationSec, duration]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -36,7 +41,11 @@ export function VoicePlayer({ url, durationSec = 0, isOwn }: VoicePlayerProps) {
     if (playing) {
       audio.pause();
     } else {
-      void audio.play().catch(() => setPlaying(false));
+      setErrorMsg(null);
+      void audio.play().catch(() => {
+        setPlaying(false);
+        setErrorMsg('Cannot play audio');
+      });
     }
   };
 
@@ -59,6 +68,10 @@ export function VoicePlayer({ url, durationSec = 0, isOwn }: VoicePlayerProps) {
           if (Number.isFinite(d) && d > 0) setDuration(d);
         }}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onError={() => {
+          setPlaying(false);
+          setErrorMsg('Audio unavailable');
+        }}
       />
 
       <button
@@ -100,7 +113,7 @@ export function VoicePlayer({ url, durationSec = 0, isOwn }: VoicePlayerProps) {
             isOwn ? 'text-bubble-out-foreground/85' : 'text-muted-foreground',
           )}
         >
-          <span>{formatSec(playing || currentTime > 0 ? currentTime : duration)}</span>
+          <span>{errorMsg ?? formatSec(playing || currentTime > 0 ? currentTime : duration)}</span>
           <button
             type="button"
             onClick={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}

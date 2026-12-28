@@ -8,6 +8,7 @@ import {
   type BackupExportDTO,
   type BackupStatusDTO,
   type EncryptedKeyBackup,
+  type PublicUser,
   type RestoreBackupResultDTO,
 } from '@chat/shared';
 import { useQueryClient } from '@tanstack/react-query';
@@ -31,6 +32,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/stores/auth';
 import { CONVERSATIONS_QUERY_KEY } from '../chat/useConversations';
 
 function formatBytes(bytes: number): string {
@@ -114,7 +116,7 @@ export function BackupDialog({
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 3000);
       toast.success(cleanPass ? 'Encrypted backup downloaded' : 'Backup downloaded');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not export backup');
@@ -150,12 +152,28 @@ export function BackupDialog({
         );
       }
 
+      const obj = parsed as Partial<BackupExportDTO> & Record<string, unknown>;
+      const restoreBody = {
+        ...(obj.version !== undefined ? { version: obj.version } : {}),
+        ...(obj.profile !== undefined ? { profile: obj.profile } : {}),
+        ...(obj.chatFolders !== undefined ? { chatFolders: obj.chatFolders } : {}),
+        ...(obj.contacts !== undefined ? { contacts: obj.contacts } : {}),
+      };
+
       const res = await apiFetch<RestoreBackupResultDTO>('/api/users/me/backup/restore', {
         method: 'POST',
-        body: JSON.stringify(parsed),
+        body: JSON.stringify(restoreBody),
       });
 
       await queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+      void apiFetch<{ user: PublicUser }>('/api/auth/me')
+        .then((meRes) => {
+          const auth = useAuth.getState();
+          if (meRes.user && auth.accessToken) {
+            auth.setSession({ user: meRes.user, accessToken: auth.accessToken, tabScopedDemo: auth.tabScopedDemo });
+          }
+        })
+        .catch(() => undefined);
       toast.success(
         `Restored ${res.restoredContacts} contacts, ${res.restoredInvites} invites, ${res.restoredStarred} starred`,
       );

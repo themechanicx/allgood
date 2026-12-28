@@ -13,7 +13,7 @@ const BUILT_IN_APPS = [
     slug: 'split-bill',
     name: 'Bill Split',
     description: 'Split group expenses quickly in a sandboxed Mini App.',
-    url: '/mini-apps/split-bill',
+    url: '/mini-apps/split-bill.html',
     permissions: ['theme'],
     isBuiltIn: true,
   },
@@ -21,7 +21,7 @@ const BUILT_IN_APPS = [
     slug: 'focus-timer',
     name: 'Focus Timer',
     description: 'Lightweight Pomodoro timer that runs safely inside Relay.',
-    url: '/mini-apps/focus-timer',
+    url: '/mini-apps/focus-timer.html',
     permissions: ['theme'],
     isBuiltIn: true,
   },
@@ -55,7 +55,7 @@ export function createMiniAppRouter({
     for (const item of BUILT_IN_APPS) {
       await MiniApp.updateOne(
         { slug: item.slug },
-        { $setOnInsert: item },
+        { $set: { url: item.url }, $setOnInsert: { slug: item.slug, name: item.name, description: item.description, permissions: item.permissions, isBuiltIn: item.isBuiltIn } },
         { upsert: true },
       ).exec();
     }

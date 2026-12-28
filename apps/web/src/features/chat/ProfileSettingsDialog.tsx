@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AuditLogDTO, DeviceSessionDTO, PublicUser } from '@chat/shared';
-import { Bell, BellOff, Camera, KeyRound, Laptop, Loader2, LogOut, ShieldBan, Trash2 } from 'lucide-react';
+import { Bell, BellOff, Camera, KeyRound, Laptop, Loader2, LogOut, PhoneCall, ShieldBan, Trash2, Volume2 } from 'lucide-react';
+import { previewCallRingtone, previewNotificationTone } from '@/features/calls/ringtone';
 import { ensureDeviceKeyRegistered, rotateDeviceKey } from '@/features/e2ee/e2eeStore';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
@@ -36,9 +37,14 @@ type SettingsTab = 'profile' | 'privacy' | 'devices' | 'security';
 interface ProfileSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialTab?: SettingsTab;
 }
 
-export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDialogProps) {
+export function ProfileSettingsDialog({
+  open,
+  onOpenChange,
+  initialTab = 'profile',
+}: ProfileSettingsDialogProps) {
   const user = useAuth((s) => s.user);
   const accessToken = useAuth((s) => s.accessToken);
   const setSession = useAuth((s) => s.setSession);
@@ -72,6 +78,7 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
 
   useEffect(() => {
     if (!open) return;
+    setTab(initialTab);
     setName(user?.name ?? '');
     setUsername(user?.username ?? '');
     setPhone(user?.phone ?? '');
@@ -93,7 +100,7 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
         setServerSubCount(null);
       }
     });
-  }, [open, user?.name, user?.username, user?.phone, user?.websiteLink, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
+  }, [open, initialTab, user?.name, user?.username, user?.phone, user?.websiteLink, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
 
   useEffect(() => {
     if (!open) return;
@@ -524,6 +531,39 @@ export function ProfileSettingsDialog({ open, onOpenChange }: ProfileSettingsDia
                   </Button>
                 </div>
               ) : null}
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => previewCallRingtone()}
+                  className="h-7 gap-1.5 text-xs"
+                >
+                  <PhoneCall className="size-3.5 text-primary" aria-hidden="true" />
+                  Call ringtone
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => previewNotificationTone()}
+                  className="h-7 gap-1.5 text-xs"
+                >
+                  <Volume2 className="size-3.5 text-primary" aria-hidden="true" />
+                  Message sound
+                </Button>
+                {typeof window !== 'undefined' && window.RelayNative?.triggerTestIncomingCall ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => window.RelayNative?.triggerTestIncomingCall?.()}
+                    className="h-7 gap-1.5 text-xs"
+                  >
+                    Test native ring
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </div>
         ) : null}

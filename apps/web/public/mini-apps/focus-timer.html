@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Focus Timer</title>
+    <style>
+      body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0a0a0a; color: #f5f5f5; display: flex; min-height: 100vh; align-items: center; justify-content: center; text-align: center; }
+      .wrap { padding: 20px; }
+      .badge { display: inline-block; font-size: 11px; font-weight: 600; color: #7dd3fc; background: rgba(14,165,233,.15); border-radius: 999px; padding: 3px 10px; }
+      h1 { margin: 10px 0 18px; font-size: 22px; }
+      .clock { font-size: 62px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin-bottom: 22px; }
+      button { border: 0; border-radius: 10px; padding: 10px 20px; font-size: 14px; font-weight: 600; cursor: pointer; margin: 0 5px; }
+      #toggle { background: #059669; color: #fff; }
+      #reset { background: transparent; color: #e5e5e5; border: 1px solid #404040; }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <span class="badge">Sandboxed Mini App</span>
+      <h1>Focus Timer</h1>
+      <div id="clock" class="clock">25:00</div>
+      <div>
+        <button id="toggle" type="button">Start</button>
+        <button id="reset" type="button">Reset</button>
+      </div>
+    </main>
+    <script>
+      let seconds = 25 * 60, timer = null;
+      const clock = document.getElementById('clock'), toggle = document.getElementById('toggle'), reset = document.getElementById('reset');
+      function render() {
+        const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+        const s = String(seconds % 60).padStart(2, '0');
+        clock.textContent = m + ':' + s;
+      }
+      toggle.addEventListener('click', () => {
+        if (timer) { clearInterval(timer); timer = null; toggle.textContent = 'Start'; }
+        else {
+          toggle.textContent = 'Pause';
+          timer = setInterval(() => { if (seconds > 0) { seconds -= 1; render(); } else { clearInterval(timer); timer = null; toggle.textContent = 'Start'; } }, 1000);
+        }
+      });
+      reset.addEventListener('click', () => { if (timer) { clearInterval(timer); timer = null; } seconds = 25 * 60; toggle.textContent = 'Start'; render(); });
+    </script>
+  </body>
+</html>

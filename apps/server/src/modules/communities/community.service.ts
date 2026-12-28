@@ -209,6 +209,35 @@ export function createCommunityService({
     return { status: 'joined', community: await toDTO(updated, actorId) };
   }
 
+  async function joinPublic(
+    actorId: string,
+    communityId: string,
+  ): Promise<{ status: 'joined' | 'pending'; community?: CommunityDTO }> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const comm = await Community.findById(parseObjectId(communityId, 'community ID')).exec();
+    if (!comm) throw new HttpError(404, 'NOT_FOUND', 'Community not found');
+    if (comm.memberIds.some((id) => id.toString() === actorId)) {
+      return { status: 'joined', community: await toDTO(comm, actorId) };
+    }
+    if (!comm.isPublic) {
+      throw new HttpError(403, 'FORBIDDEN', 'Invite link required for private community');
+    }
+    if (comm.requireApproval) {
+      await Community.updateOne(
+        { _id: comm._id },
+        { $addToSet: { pendingMemberIds: actorOid } },
+      ).exec();
+      return { status: 'pending' };
+    }
+    await Community.updateOne(
+      { _id: comm._id },
+      { $addToSet: { memberIds: actorOid } },
+    ).exec();
+    await syncMemberIntoTopics(comm, actorId);
+    const updated = (await Community.findById(comm._id).exec()) ?? comm;
+    return { status: 'joined', community: await toDTO(updated, actorId) };
+  }
+
   async function createTopic(
     actorId: string,
     communityId: string,
@@ -288,6 +317,7 @@ export function createCommunityService({
     create,
     getById,
     joinByInviteCode,
+    joinPublic,
     createTopic,
     approveMember,
     rejectMember,

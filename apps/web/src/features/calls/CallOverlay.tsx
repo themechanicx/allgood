@@ -58,16 +58,6 @@ function RemoteAudio({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (
-      outputDeviceId &&
-      'setSinkId' in el &&
-      typeof (el as { setSinkId?: (id: string) => Promise<void> }).setSinkId === 'function'
-    ) {
-      void (el as { setSinkId: (id: string) => Promise<void> })
-        .setSinkId(outputDeviceId)
-        .catch(() => undefined);
-    }
-    el.volume = muted ? 0.35 : 1;
     const audioTracks = stream.getAudioTracks();
     const audioOnly = audioTracks.length > 0 ? new MediaStream(audioTracks) : null;
     el.srcObject = audioOnly;
@@ -82,7 +72,26 @@ function RemoteAudio({
       .catch(() => {
         onBlockedChange(peerId, true);
       });
-  }, [peerId, stream, outputDeviceId, muted, retryNonce, onBlockedChange]);
+  }, [peerId, stream, retryNonce, onBlockedChange]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (
+      outputDeviceId &&
+      'setSinkId' in el &&
+      typeof (el as { setSinkId?: (id: string) => Promise<void> }).setSinkId === 'function'
+    ) {
+      void (el as { setSinkId: (id: string) => Promise<void> })
+        .setSinkId(outputDeviceId)
+        .catch(() => undefined);
+    }
+    try {
+      el.volume = muted ? 0.35 : 1;
+    } catch {
+      // Ignore read-only volume on iOS Safari.
+    }
+  }, [outputDeviceId, muted]);
 
   return (
     <audio
@@ -101,6 +110,7 @@ function VideoSurface({
   avatarUrl,
   stream,
   mirror,
+  isScreenShare,
   videoEnabled,
   audioMuted,
   speaking,
@@ -113,6 +123,7 @@ function VideoSurface({
   avatarUrl?: string | null;
   stream: MediaStream | null;
   mirror?: boolean;
+  isScreenShare?: boolean;
   videoEnabled: boolean;
   audioMuted?: boolean;
   speaking?: boolean;
@@ -121,6 +132,7 @@ function VideoSurface({
   onFlipCamera?: () => void;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
+  const showVideo = Boolean(stream && videoEnabled && stream.getVideoTracks().length > 0);
 
   useEffect(() => {
     const el = ref.current;
@@ -131,12 +143,10 @@ function VideoSurface({
     el.defaultMuted = true;
     el.volume = 0;
     el.srcObject = videoOnly;
-    if (videoOnly) {
+    if (videoOnly && showVideo) {
       void el.play().catch(() => undefined);
     }
-  }, [stream]);
-
-  const showVideo = Boolean(stream && videoEnabled && stream.getVideoTracks().length > 0);
+  }, [stream, showVideo]);
 
   return (
     <div
@@ -158,9 +168,10 @@ function VideoSurface({
         playsInline
         muted
         className={cn(
-          'h-full w-full object-cover',
-          mirror && 'scale-x-[-1]',
-          !showVideo && 'hidden',
+          'h-full w-full',
+          isScreenShare ? 'bg-black object-contain' : 'object-cover',
+          mirror && !isScreenShare && 'scale-x-[-1]',
+          !showVideo && 'pointer-events-none opacity-0',
         )}
       />
       {!showVideo ? (
@@ -243,6 +254,8 @@ export function CallOverlay() {
   const [speakerOn, setSpeakerOn] = useState(true);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState('');
+  const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState('');
   const [outputDeviceId, setOutputDeviceId] = useState('');
   const [recording, setRecording] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
@@ -276,6 +289,16 @@ export function CallOverlay() {
     if (!activeCall) {
       setMoreOpen(false);
       setSpeakerOn(true);
+      const rec = recorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        recorderRef.current = null;
+        setRecording(false);
+        try {
+          rec.stop();
+        } catch {
+          // Ignore teardown errors.
+        }
+      }
     }
   }, [activeCall]);
 
@@ -324,11 +347,15 @@ export function CallOverlay() {
 
   useEffect(() => {
     if (!devicesOpen || !navigator.mediaDevices?.enumerateDevices) return;
+    const curAudio = localStream?.getAudioTracks()[0]?.getSettings?.().deviceId ?? '';
+    const curVideo = localStream?.getVideoTracks()[0]?.getSettings?.().deviceId ?? '';
+    if (curAudio) setSelectedAudioDeviceId(curAudio);
+    if (curVideo) setSelectedVideoDeviceId(curVideo);
     void navigator.mediaDevices
       .enumerateDevices()
       .then(setDevices)
       .catch(() => setDevices([]));
-  }, [devicesOpen]);
+  }, [devicesOpen, localStream]);
 
   const stopCallRecording = () => {
     const rec = recorderRef.current;
@@ -383,9 +410,7 @@ export function CallOverlay() {
   };
 
   const handleToggleSpeaker = () => {
-    const next = !speakerOn;
-    setSpeakerOn(next);
-    setAudioRetryNonce((n) => n + 1);
+    setSpeakerOn((v) => !v);
   };
 
   if (!activeCall) return null;
@@ -651,6 +676,7 @@ export function CallOverlay() {
                     seed={peers[0].userId}
                     avatarUrl={peers[0].avatarUrl}
                     stream={remoteStreams[peers[0].userId] ?? null}
+                    isScreenShare={Boolean(peers[0].mediaState.screenSharing)}
                     videoEnabled={peers[0].mediaState.videoEnabled || peers[0].mediaState.screenSharing}
                     audioMuted={!peers[0].mediaState.audioEnabled}
                     speaking={activeSpeakerId === peers[0].userId}
@@ -664,6 +690,7 @@ export function CallOverlay() {
                       avatarUrl={me?.avatarUrl}
                       stream={localStream}
                       mirror={mirrorSelf}
+                      isScreenShare={Boolean(mediaState.screenSharing)}
                       videoEnabled={hasLocalVideo}
                       audioMuted={!mediaState.audioEnabled}
                       speaking={activeSpeakerId === 'me'}
@@ -1000,7 +1027,11 @@ export function CallOverlay() {
               </label>
               <select
                 id="call-mic-select"
-                onChange={(e) => void callManager.switchAudioInput(e.target.value)}
+                value={selectedAudioDeviceId}
+                onChange={(e) => {
+                  setSelectedAudioDeviceId(e.target.value);
+                  void callManager.switchAudioInput(e.target.value);
+                }}
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
               >
                 {devices
@@ -1018,7 +1049,11 @@ export function CallOverlay() {
               </label>
               <select
                 id="call-cam-select"
-                onChange={(e) => void callManager.switchVideoInput(e.target.value)}
+                value={selectedVideoDeviceId}
+                onChange={(e) => {
+                  setSelectedVideoDeviceId(e.target.value);
+                  void callManager.switchVideoInput(e.target.value);
+                }}
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
               >
                 {devices

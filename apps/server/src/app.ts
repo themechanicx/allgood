@@ -202,6 +202,7 @@ export function createApp(deps: AppDeps): express.Express {
       storage,
     }),
   );
+  app.use('/api/users/me/backup/restore', express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 

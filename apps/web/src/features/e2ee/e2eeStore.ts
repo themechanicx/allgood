@@ -82,25 +82,37 @@ function getDeviceLabel(): string {
   return 'Web Browser';
 }
 
+const inFlightIdentity = new Map<string, Promise<LocalDeviceIdentity>>();
+
 export async function getOrCreateIdentity(userId: string): Promise<LocalDeviceIdentity> {
-  const existing = await readStored(userId);
-  if (existing) return existing;
-  const pair = await generateDeviceIdentityKeyPair(false);
-  const publicKeyJwk = await exportPublicKeyJwk(pair.publicKey);
-  const fingerprint = await computePublicKeyFingerprint(publicKeyJwk);
-  const deviceId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? `dev_${crypto.randomUUID()}`
-      : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  const identity: LocalDeviceIdentity = {
-    userId,
-    deviceId,
-    privateKey: pair.privateKey,
-    publicKeyJwk,
-    fingerprint,
-  };
-  await writeStored(identity);
-  return identity;
+  const inflight = inFlightIdentity.get(userId);
+  if (inflight) return inflight;
+  const task = (async () => {
+    const existing = await readStored(userId);
+    if (existing) return existing;
+    const pair = await generateDeviceIdentityKeyPair(false);
+    const publicKeyJwk = await exportPublicKeyJwk(pair.publicKey);
+    const fingerprint = await computePublicKeyFingerprint(publicKeyJwk);
+    const deviceId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `dev_${crypto.randomUUID()}`
+        : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const identity: LocalDeviceIdentity = {
+      userId,
+      deviceId,
+      privateKey: pair.privateKey,
+      publicKeyJwk,
+      fingerprint,
+    };
+    await writeStored(identity);
+    return identity;
+  })();
+  inFlightIdentity.set(userId, task);
+  try {
+    return await task;
+  } finally {
+    inFlightIdentity.delete(userId);
+  }
 }
 
 export async function ensureDeviceKeyRegistered(userId: string): Promise<LocalDeviceIdentity | null> {

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Bill Split</title>
+    <style>
+      body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0a0a0a; color: #f5f5f5; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+      .wrap { width: 100%; max-width: 340px; padding: 20px; }
+      .badge { display: inline-block; font-size: 11px; font-weight: 600; color: #6ee7b7; background: rgba(16,185,129,.15); border-radius: 999px; padding: 3px 10px; }
+      h1 { margin: 10px 0 4px; font-size: 22px; }
+      p.sub { margin: 0 0 16px; font-size: 12px; color: #a3a3a3; }
+      .card { background: #171717; border: 1px solid #262626; border-radius: 14px; padding: 16px; }
+      label { display: block; margin-bottom: 12px; font-size: 12px; color: #a3a3a3; }
+      input { width: 100%; box-sizing: border-box; margin-top: 4px; height: 38px; border-radius: 8px; border: 1px solid #404040; background: #0a0a0a; color: #f5f5f5; padding: 0 10px; font-size: 14px; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .res { margin-top: 6px; background: rgba(16,185,129,.14); border-radius: 10px; padding: 12px; text-align: center; }
+      .res small { color: #6ee7b7; font-size: 12px; }
+      .res strong { display: block; margin-top: 2px; font-size: 26px; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <span class="badge">Sandboxed Mini App</span>
+      <h1>Bill Split</h1>
+      <p class="sub">Runs isolated with zero access to Relay cookies, messages, or tokens.</p>
+      <div class="card">
+        <label>Total amount (₹)<input id="total" type="number" min="0" value="1200" /></label>
+        <div class="grid">
+          <label>People<input id="people" type="number" min="1" value="4" /></label>
+          <label>Tip (%)<input id="tip" type="number" min="0" value="10" /></label>
+        </div>
+        <div class="res"><small>Each person pays</small><strong id="out">₹330.00</strong></div>
+      </div>
+    </main>
+    <script>
+      const t = document.getElementById('total'), p = document.getElementById('people'), tip = document.getElementById('tip'), out = document.getElementById('out');
+      function calc() {
+        const base = Math.max(0, Number(t.value) || 0);
+        const count = Math.max(1, Math.floor(Number(p.value) || 1));
+        const extra = (base * Math.max(0, Number(tip.value) || 0)) / 100;
+        out.textContent = '₹' + ((base + extra) / count).toFixed(2);
+      }
+      t.addEventListener('input', calc); p.addEventListener('input', calc); tip.addEventListener('input', calc); calc();
+    </script>
+  </body>
+</html>

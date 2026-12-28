@@ -1,9 +1,73 @@
+const SHARE_CACHE_NAME = 'relay-share-target-v1';
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'POST') return;
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+  if (url.origin !== self.location.origin || url.pathname !== '/share-target') return;
+
+  event.respondWith(
+    (async () => {
+      try {
+        const formData = await req.formData();
+        const title = String(formData.get('title') || '');
+        const text = String(formData.get('text') || '');
+        const sharedUrl = String(formData.get('url') || '');
+        const rawFiles = formData.getAll('media');
+
+        const cache = await caches.open(SHARE_CACHE_NAME);
+        const existingKeys = await cache.keys();
+        await Promise.all(existingKeys.map((k) => cache.delete(k)));
+
+        const filesMeta = [];
+        for (let i = 0; i < rawFiles.length && i < 5; i += 1) {
+          const entry = rawFiles[i];
+          if (entry && typeof entry === 'object' && 'arrayBuffer' in entry) {
+            const cacheKey = `/__share_file_${Date.now()}_${i}`;
+            const fileName = entry.name || `shared-file-${i + 1}`;
+            const fileType = entry.type || 'application/octet-stream';
+            await cache.put(
+              cacheKey,
+              new Response(entry, {
+                headers: { 'Content-Type': fileType },
+              }),
+            );
+            filesMeta.push({ cacheKey, name: fileName, type: fileType });
+          }
+        }
+
+        await cache.put(
+          '/__share_meta',
+          new Response(
+            JSON.stringify({
+              title,
+              text,
+              url: sharedUrl,
+              files: filesMeta,
+              ts: Date.now(),
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      } catch {
+        // Redirect to chat even if parsing fails.
+      }
+      return Response.redirect('/chat?share=1', 303);
+    })(),
+  );
 });
 
 self.addEventListener('push', (event) => {
@@ -147,9 +211,10 @@ self.addEventListener('notificationclick', (event) => {
           sameOrigin = false;
         }
         if ('focus' in client && sameOrigin) {
-          return Promise.resolve(client.navigate(targetUrl))
-            .catch(() => undefined)
-            .then(() => client.focus());
+          // Focus first and postMessage so already-open SPAs route without dropping WebSocket/call state.
+          return client.focus().then(() => {
+            client.postMessage({ type: 'RELAY_NAVIGATE', url: targetUrl });
+          });
         }
       }
       if (self.clients.openWindow) {

@@ -176,6 +176,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       publicKey: config.VAPID_PUBLIC_KEY,
       privateKey: config.VAPID_PRIVATE_KEY,
       subject: config.VAPID_SUBJECT,
+      firebaseServiceAccountJson: config.FIREBASE_SERVICE_ACCOUNT_JSON,
       logger,
     });
 
@@ -225,6 +226,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         await Promise.allSettled(
           recipientIds.map((recipientId) =>
             pushService.notifyUser(recipientId, {
+              type: 'call_invite',
               title: `Incoming ${call.kind} call`,
               body: `${initiator?.name ?? 'Someone'} is calling you on Relay`,
               url: `/chat/${call.conversationId}?incomingCall=${encodeURIComponent(call.callId)}`,
@@ -232,6 +234,8 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
               urgency: 'high',
               ttl: 60,
               callId: call.callId,
+              callerName: initiator?.name ?? 'Relay Caller',
+              conversationId: call.conversationId,
               kind: call.kind,
               userId: recipientId,
               rejectToken: signCallRejectToken(
@@ -250,10 +254,15 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         await Promise.allSettled(
           missedRecipientIds.map((recipientId) =>
             pushService.notifyUser(recipientId, {
+              type: 'call_ended',
               title: 'Missed call',
               body: `Missed ${call.kind} call from ${initiator?.name ?? 'Someone'}`,
               url: `/chat/${call.conversationId}`,
               tag: `call-${call.callId}`,
+              callId: call.callId,
+              callerName: initiator?.name ?? 'Relay Caller',
+              conversationId: call.conversationId,
+              kind: call.kind,
               urgency: 'normal',
               ttl: 3600,
             }),
@@ -321,6 +330,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         recipientIds.map(async (recipientId) => {
           const isLocked = memberLockMap.get(recipientId) === true;
           await pushService.notifyUser(recipientId, {
+            type: 'message',
             title: isLocked
               ? 'Relay'
               : conv.type === 'group'
@@ -332,6 +342,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
                 ? `${sender?.name ?? 'Member'}: ${body}`
                 : body,
             url: `/chat/${conversationId}`,
+            conversationId,
             tag: `conv-${conversationId}`,
             urgency: 'high',
             ttl: 3600,
@@ -370,6 +381,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       webOrigin: config.WEB_ORIGIN,
       logger,
       onUserConnected: (userId) => {
+        callService?.handleUserReconnect(userId);
         const pending = callService?.getPendingIncomingForUser(userId) ?? [];
         for (const call of pending) {
           emitter.toUser(userId, 'call:incoming', call);

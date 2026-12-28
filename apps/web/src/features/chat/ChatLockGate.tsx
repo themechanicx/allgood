@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { Fingerprint, Lock, ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, Fingerprint, Lock, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -86,7 +87,15 @@ export function ChatLockGate({ userId, conversationId, conversationTitle }: Chat
   };
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-center bg-background px-6 py-12">
+    <div className="relative flex flex-1 flex-col items-center justify-center bg-background px-6 py-12">
+      <Link
+        href="/chat"
+        aria-label="Back to chats"
+        className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-xs hover:bg-accent"
+      >
+        <ArrowLeft className="size-3.5" aria-hidden="true" />
+        Back
+      </Link>
       <div className="w-full max-w-xs space-y-5 rounded-3xl border border-border bg-card p-6 text-center shadow-sm">
         <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[#E8F5EC] text-[#075E54] dark:bg-[#14332a] dark:text-[#25D366]">
           <Lock className="size-6" aria-hidden="true" />

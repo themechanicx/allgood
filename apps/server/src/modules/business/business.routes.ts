@@ -15,6 +15,7 @@ import { validate } from '../../lib/validate.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
+import { areUsersBlocked } from '../safety/blocks.js';
 import { User } from '../users/user.model.js';
 import { BusinessProfile } from './business.model.js';
 
@@ -179,6 +180,9 @@ export function createBusinessRouter({
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const bizUid = parseObjectId(req.params.userId ?? '', 'business user ID').toString();
+      if (await areUsersBlocked(req.userId, bizUid)) {
+        throw new HttpError(403, 'BLOCKED', 'Cannot message this business while blocked');
+      }
       const doc = await BusinessProfile.findOne({ userId: bizUid, enabled: true }).exec();
       if (!doc) throw new HttpError(404, 'NOT_FOUND', 'Business profile not found');
       const body = req.body as z.infer<typeof orderInquirySchema>;
@@ -223,6 +227,9 @@ export function createBusinessRouter({
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const bizUid = parseObjectId(req.params.userId ?? '', 'business user ID').toString();
+      if (await areUsersBlocked(req.userId, bizUid)) {
+        throw new HttpError(403, 'BLOCKED', 'Cannot message this business while blocked');
+      }
       const doc = await BusinessProfile.findOne({ userId: bizUid, enabled: true }).exec();
       if (!doc) throw new HttpError(404, 'NOT_FOUND', 'Business profile not found');
       const customer = await User.findById(req.userId, { name: 1 }).lean();

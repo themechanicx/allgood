@@ -70,6 +70,9 @@ const configSchema = z
     VAPID_PRIVATE_KEY: optionalNonEmptyString,
     VAPID_SUBJECT: optionalNonEmptyString,
 
+    // Optional Native Android/iOS FCM HTTP v1 service account JSON (raw or base64).
+    FIREBASE_SERVICE_ACCOUNT_JSON: optionalNonEmptyString,
+
     // Optional Google OAuth 2.0 Web Client ID (Google Sign-In returns 503 honestly when unset).
     GOOGLE_CLIENT_ID: optionalNonEmptyString,
   })

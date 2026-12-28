@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -37,11 +37,24 @@ export function ScheduleMessageDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (open) {
+      setText(initialText);
+      setWhen(defaultDateTimeLocal());
+      setError(null);
+    }
+  }, [open, initialText]);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || !when) return;
-    const iso = new Date(when).toISOString();
+    const parsed = new Date(when);
+    if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+      setError('Pick a valid future date and time');
+      return;
+    }
+    const iso = parsed.toISOString();
     setError(null);
     setSaving(true);
     try {

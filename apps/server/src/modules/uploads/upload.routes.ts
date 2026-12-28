@@ -148,9 +148,43 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
 
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', blob.mime);
-      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+        const total = buf.length;
+        const spec = rangeHeader.slice('bytes='.length).split(',')[0]?.trim() ?? '';
+        const match = /^(\d*)-(\d*)$/.exec(spec);
+        if (!match || (match[1] === '' && match[2] === '')) {
+          res.setHeader('Content-Range', `bytes */${total}`);
+          res.status(416).end();
+          return;
+        }
+        let start: number;
+        let end: number;
+        if (match[1] === '') {
+          const suffix = Number.parseInt(match[2]!, 10);
+          start = Math.max(0, total - suffix);
+          end = total - 1;
+        } else {
+          start = Number.parseInt(match[1]!, 10);
+          end = match[2] === '' ? total - 1 : Math.min(total - 1, Number.parseInt(match[2]!, 10));
+        }
+        if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
+          res.setHeader('Content-Range', `bytes */${total}`);
+          res.status(416).end();
+          return;
+        }
+        const chunk = buf.subarray(start, end + 1);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        res.status(206).send(chunk);
+        return;
+      }
+
+      res.setHeader('Content-Length', String(buf.length));
       res.status(200).send(buf);
     }),
   );

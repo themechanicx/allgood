@@ -12,7 +12,7 @@ export const ACOUSTIC_PREAMBLE_HZ = 1500;
 export const ACOUSTIC_BASE_HZ = 1800;
 export const ACOUSTIC_STEP_HZ = 100;
 export const ACOUSTIC_END_HZ = 3600;
-export const ACOUSTIC_SYMBOL_SEC = 0.055;
+export const ACOUSTIC_SYMBOL_SEC = 0.095;
 export const ACOUSTIC_MAX_PAYLOAD_BYTES = 96;
 
 const SYNC_BYTE = 0xa5;

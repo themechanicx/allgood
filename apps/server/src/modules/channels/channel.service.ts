@@ -41,6 +41,17 @@ export function createChannelService({
       ch.avatarKey && storage ? await storage.getDownloadUrl(ch.avatarKey) : null;
     const isAdmin = ch.adminIds.some((id) => id.toString() === viewerId);
     const isFollowing = isAdmin || ch.followerIds.some((id) => id.toString() === viewerId);
+    let liveRoomCode: string | null = ch.liveRoomCode ?? null;
+    if (liveRoomCode) {
+      const activeRoom = await Conversation.findOne(
+        { roomCode: liveRoomCode, isEphemeralRoom: true, expiresAt: { $gt: new Date() } },
+        { _id: 1 },
+      ).lean();
+      if (!activeRoom) {
+        liveRoomCode = null;
+        await Channel.updateOne({ _id: ch._id, liveRoomCode: ch.liveRoomCode }, { $set: { liveRoomCode: null } }).exec();
+      }
+    }
     return {
       id: ch._id.toString(),
       handle: ch.handle,
@@ -55,7 +66,7 @@ export function createChannelService({
       isAdmin,
       allowComments: ch.allowComments,
       postsCount: ch.postsCount,
-      liveRoomCode: ch.liveRoomCode ?? null,
+      liveRoomCode,
       createdAt: ch.createdAt.toISOString(),
       updatedAt: ch.updatedAt.toISOString(),
     };
@@ -455,6 +466,12 @@ export function createChannelService({
     if (!ch) throw new HttpError(404, 'NOT_FOUND', 'Channel not found');
     assertAdmin(ch, actorId);
     if (!active) {
+      if (ch.liveRoomCode) {
+        await Conversation.updateOne(
+          { roomCode: ch.liveRoomCode, isEphemeralRoom: true },
+          { $set: { expiresAt: new Date(Date.now() - 1000) } },
+        ).exec();
+      }
       ch.liveRoomCode = null;
       await ch.save();
       return toChannelDTO(ch, actorId);

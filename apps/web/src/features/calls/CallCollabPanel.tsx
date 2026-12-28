@@ -16,6 +16,19 @@ interface CallCollabPanelProps {
   conversationId: string;
 }
 
+function decimatePoints(
+  points: Array<{ x: number; y: number }>,
+  maxPoints = 250,
+): Array<{ x: number; y: number }> {
+  if (points.length <= maxPoints) return points;
+  const out: Array<{ x: number; y: number }> = [];
+  const step = (points.length - 1) / (maxPoints - 1);
+  for (let i = 0; i < maxPoints; i += 1) {
+    out.push(points[Math.round(i * step)]!);
+  }
+  return out;
+}
+
 export function CallCollabPanel({ conversationId }: CallCollabPanelProps) {
   const [tab, setTab] = useState<'board' | 'code'>('board');
   const [color, setColor] = useState<string>(COLORS[0]);
@@ -90,7 +103,7 @@ export function CallCollabPanel({ conversationId }: CallCollabPanelProps) {
     isDrawingRef.current = false;
     if (drawingRef.current.length >= 2) {
       const stroke: StrokePayload = {
-        points: drawingRef.current,
+        points: decimatePoints(drawingRef.current, 250),
         color: eraser ? '#0f171c' : color,
         width: eraser ? 18 : 3,
       };
@@ -108,24 +121,27 @@ export function CallCollabPanel({ conversationId }: CallCollabPanelProps) {
       if (!blob) throw new Error('Could not capture whiteboard');
       const file = new File([blob], `whiteboard-${Date.now()}.png`, { type: 'image/png' });
       const uploaded = await uploadFile(file, 'attachment');
-      getSocket().emit(
-        'message:send',
-        {
-          conversationId,
-          clientId: crypto.randomUUID(),
-          type: 'image',
-          text: 'Whiteboard snapshot',
-          attachment: {
-            key: uploaded.key,
-            name: uploaded.name,
-            size: uploaded.size,
-            mime: uploaded.mime,
+      getSocket()
+        .timeout(10_000)
+        .emit(
+          'message:send',
+          {
+            conversationId,
+            clientId: crypto.randomUUID(),
+            type: 'image',
+            text: 'Whiteboard snapshot',
+            attachment: {
+              key: uploaded.key,
+              name: uploaded.name,
+              size: uploaded.size,
+              mime: uploaded.mime,
+            },
           },
-        },
-        () => {
-          toast.success('Snapshot saved to chat');
-        },
-      );
+          (err, res) => {
+            if (!err && res?.ok) toast.success('Snapshot saved to chat');
+            else toast.error('Could not save snapshot');
+          },
+        );
     } catch {
       toast.error('Could not save snapshot');
     } finally {

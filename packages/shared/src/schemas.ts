@@ -794,6 +794,15 @@ export const deletePushSubscriptionSchema = z.object({
   endpoint: z.string().url().max(2048),
 });
 
+export const fcmTokenSchema = z.object({
+  token: z.string().trim().min(16).max(512),
+  platform: z.enum(['android', 'ios']).default('android'),
+});
+
+export const deleteFcmTokenSchema = z.object({
+  token: z.string().trim().min(16).max(512),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
@@ -840,6 +849,7 @@ export type CallCollabInput = z.infer<typeof callCollabSchema>;
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
 export type JoinRoomInput = z.infer<typeof joinRoomSchema>;
 export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
+export type FcmTokenInput = z.infer<typeof fcmTokenSchema>;
 export type PrivacySettingsInput = z.infer<typeof privacySettingsSchema>;
 export type LocationInput = z.infer<typeof locationInputSchema>;
 export type ContactCardInput = z.infer<typeof contactCardInputSchema>;

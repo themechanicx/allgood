@@ -331,7 +331,35 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
       .get('/api/push/status')
       .set('Authorization', `Bearer ${alice.accessToken}`)
       .expect(200);
-    expect(statusAfterSub.body).toEqual({ enabled: false, subscriptionCount: 1 });
+    expect(statusAfterSub.body).toEqual({
+      enabled: false,
+      fcmEnabled: false,
+      subscriptionCount: 1,
+      fcmTokenCount: 0,
+    });
+
+    await request(app)
+      .post('/api/push/fcm-token')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .send({ token: 'fcm_test_token_1234567890_abcdef', platform: 'android' })
+      .expect(200);
+
+    const statusAfterFcm = await request(app)
+      .get('/api/push/status')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .expect(200);
+    expect(statusAfterFcm.body).toEqual({
+      enabled: false,
+      fcmEnabled: false,
+      subscriptionCount: 1,
+      fcmTokenCount: 1,
+    });
+
+    await request(app)
+      .delete('/api/push/fcm-token')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .send({ token: 'fcm_test_token_1234567890_abcdef' })
+      .expect(200);
 
     const testPushRes = await request(app)
       .post('/api/push/test')
@@ -339,8 +367,11 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
       .expect(200);
     expect(testPushRes.body).toMatchObject({
       enabled: false,
+      fcmEnabled: false,
       subscriptionCount: 1,
+      fcmTokenCount: 0,
       sent: 0,
+      fcmSent: 0,
       failed: 0,
     });
 
@@ -354,7 +385,12 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
       .get('/api/push/status')
       .set('Authorization', `Bearer ${alice.accessToken}`)
       .expect(200);
-    expect(statusAfterDel.body).toEqual({ enabled: false, subscriptionCount: 0 });
+    expect(statusAfterDel.body).toEqual({
+      enabled: false,
+      fcmEnabled: false,
+      subscriptionCount: 0,
+      fcmTokenCount: 0,
+    });
 
     // Room cleanup deletes expired room & guest accounts
     const cleaned = await runCleanup(new Date(Date.now() + 2 * 60 * 60 * 1000));

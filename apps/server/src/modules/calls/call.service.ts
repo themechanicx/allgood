@@ -67,6 +67,7 @@ export interface CallService {
   leave(actorId: string, callId: string): Promise<void>;
   leaveByConversation(conversationId: string, userId: string): Promise<void>;
   handleUserDisconnect(userId: string): Promise<void>;
+  handleUserReconnect(userId: string): void;
   assertParticipant(callId: string, userId: string, peerUserId?: string): InternalCall | null;
   updateMediaState(
     userId: string,
@@ -108,6 +109,7 @@ export function createCallService({
   const callsById = new Map<string, InternalCall>();
   const callIdByConv = new Map<string, string>();
   const callIdsByUser = new Map<string, Set<string>>();
+  const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   function trackUser(userId: string, callId: string): void {
     let set = callIdsByUser.get(userId);
@@ -511,8 +513,25 @@ export function createCallService({
   async function handleUserDisconnect(userId: string): Promise<void> {
     const set = callIdsByUser.get(userId);
     if (!set || set.size === 0) return;
-    for (const callId of Array.from(set)) {
-      await leave(userId, callId);
+    if (disconnectTimers.has(userId)) return;
+    // Give mobile devices 15s to recover from Wi-Fi/5G handoffs or brief backgrounding before dropping the call.
+    const timer = setTimeout(() => {
+      disconnectTimers.delete(userId);
+      const current = callIdsByUser.get(userId);
+      if (!current || current.size === 0) return;
+      for (const callId of Array.from(current)) {
+        void leave(userId, callId);
+      }
+    }, 15_000);
+    timer.unref?.();
+    disconnectTimers.set(userId, timer);
+  }
+
+  function handleUserReconnect(userId: string): void {
+    const timer = disconnectTimers.get(userId);
+    if (timer) {
+      clearTimeout(timer);
+      disconnectTimers.delete(userId);
     }
   }
 
@@ -552,6 +571,10 @@ export function createCallService({
     for (const call of callsById.values()) {
       clearRingTimer(call);
     }
+    for (const timer of disconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    disconnectTimers.clear();
   }
 
   return {
@@ -563,6 +586,7 @@ export function createCallService({
     leave,
     leaveByConversation,
     handleUserDisconnect,
+    handleUserReconnect,
     assertParticipant,
     updateMediaState,
     getCallRecipients,

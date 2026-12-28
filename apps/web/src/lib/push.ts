@@ -16,7 +16,12 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 export async function getPushState(): Promise<PushStatus> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+  if (
+    typeof window === 'undefined' ||
+    typeof Notification === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
     return 'unsupported';
   }
   if (Notification.permission === 'denied') return 'denied';
@@ -46,13 +51,18 @@ function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
 
 export interface ServerPushStatus {
   enabled: boolean;
+  fcmEnabled?: boolean;
   subscriptionCount: number;
+  fcmTokenCount?: number;
 }
 
 export interface PushTestResult {
   enabled: boolean;
+  fcmEnabled?: boolean;
   subscriptionCount: number;
+  fcmTokenCount?: number;
   sent: number;
+  fcmSent?: number;
   failed: number;
   lastError: string | null;
 }
@@ -69,8 +79,28 @@ export async function sendTestPush(): Promise<PushTestResult> {
   return apiFetch<PushTestResult>('/api/push/test', { method: 'POST' });
 }
 
+export async function syncNativeFcmToken(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  try {
+    const token = window.RelayNative?.getFcmToken?.();
+    if (!token || token.length < 16) return false;
+    await apiFetch('/api/push/fcm-token', {
+      method: 'POST',
+      body: JSON.stringify({ token, platform: 'android' }),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function subscribeWebPush(): Promise<PushStatus> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+  if (
+    typeof window === 'undefined' ||
+    typeof Notification === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
     return 'unsupported';
   }
   const cfg = await apiFetch<{ enabled: boolean; publicKey: string | null }>(
@@ -80,7 +110,8 @@ export async function subscribeWebPush(): Promise<PushStatus> {
   if (!cfg.enabled || !cfg.publicKey) return 'unconfigured';
 
   const permission = await Notification.requestPermission();
-  if (permission !== 'granted') return 'denied';
+  if (permission === 'denied') return 'denied';
+  if (permission !== 'granted') return 'disabled';
 
   const reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
   void reg.update().catch(() => undefined);

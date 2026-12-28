@@ -1,0 +1,366 @@
+package com.relay.messenger
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Base64
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingShareJson: String = ""
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val cb = fileUploadCallback
+            fileUploadCallback = null
+            if (cb == null) return@registerForActivityResult
+            val data = result.data
+            if (result.resultCode != RESULT_OK || data == null) {
+                cb.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                cb.onReceiveValue(Array(clip.itemCount) { i -> clip.getItemAt(i).uri })
+            } else {
+                cb.onReceiveValue(data.data?.let { arrayOf(it) })
+            }
+        }
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            // Permissions updated; WebView prompts will now succeed cleanly.
+        }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NotificationChannels.ensureAll(this)
+        requestRuntimePermissions()
+        refreshFcmTokenIfConfigured()
+
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.userAgentString = "${settings.userAgentString} RelayAndroid/1.0"
+
+            addJavascriptInterface(RelayJsBridge(), "RelayNative")
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val uri = request?.url ?: return false
+                    val host = uri.host.orEmpty()
+                    if (host == "relay-two-woad.vercel.app" ||
+                        host == "relay-server-dq37.onrender.com" ||
+                        host.endsWith(".google.com") ||
+                        host.endsWith(".googleapis.com")
+                    ) {
+                        return false
+                    }
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_: Throwable) {
+                    }
+                    return true
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    deliverPendingShareToJs()
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    request ?: return
+                    runOnUiThread {
+                        request.grant(request.resources)
+                    }
+                }
+
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?
+                ) {
+                    callback?.invoke(origin, true, false)
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    fileUploadCallback?.onReceiveValue(null)
+                    fileUploadCallback = filePathCallback
+                    val chooser = fileChooserParams?.createIntent() ?: return false
+                    return try {
+                        fileChooserLauncher.launch(chooser)
+                        true
+                    } catch (_: Throwable) {
+                        fileUploadCallback = null
+                        false
+                    }
+                }
+            }
+        }
+
+        setContentView(webView)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) webView.goBack()
+                else moveTaskToBack(true)
+            }
+        })
+
+        val initialUrl = handleIncomingIntent(intent) ?: RELAY_START_URL
+        webView.loadUrl(initialUrl)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val navUrl = handleIncomingIntent(intent)
+        if (navUrl != null) {
+            webView.loadUrl(navUrl)
+        } else if (pendingShareJson.isNotBlank()) {
+            deliverPendingShareToJs()
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent?): String? {
+        intent ?: return null
+        val navUrl = intent.getStringExtra(EXTRA_NAV_URL)
+        if (!navUrl.isNullOrBlank() && navUrl.startsWith("https://relay-two-woad.vercel.app/")) {
+            return navUrl
+        }
+
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            val payload = JSONObject()
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            if (subject.isNotBlank()) payload.put("title", subject)
+            if (text.isNotBlank()) payload.put("text", text)
+
+            val uris = mutableListOf<Uri>()
+            if (intent.action == Intent.ACTION_SEND) {
+                val streamUri = getParcelableUri(intent, Intent.EXTRA_STREAM)
+                if (streamUri != null) uris.add(streamUri)
+            } else {
+                val list = getParcelableUriList(intent, Intent.EXTRA_STREAM)
+                if (list != null) uris.addAll(list)
+            }
+
+            if (uris.isNotEmpty()) {
+                val filesJson = JSONArray()
+                for (uri in uris.take(5)) {
+                    try {
+                        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                        val name = resolveFileName(uri)
+                        val bytes = readBytesLimited(uri, 8 * 1024 * 1024)
+                        if (bytes != null) {
+                            filesJson.put(
+                                JSONObject().apply {
+                                    put("name", name)
+                                    put("mime", mime)
+                                    put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                }
+                            )
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (filesJson.length() > 0) payload.put("files", filesJson)
+            }
+            if (payload.length() > 0) {
+                pendingShareJson = payload.toString()
+            }
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableUri(intent: Intent, key: String): Uri? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(key, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(key)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableUriList(intent: Intent, key: String): ArrayList<Uri>? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(key, Uri::class.java)
+        } else {
+            intent.getParcelableArrayListExtra(key)
+        }
+    }
+
+    private fun resolveFileName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val v = c.getString(idx)
+                    if (!v.isNullOrBlank()) return v
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "shared-file"
+    }
+
+    private fun readBytesLimited(uri: Uri, maxBytes: Int): ByteArray? {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+            return out.toByteArray()
+        }
+        return null
+    }
+
+    private fun deliverPendingShareToJs() {
+        val raw = pendingShareJson
+        if (raw.isBlank()) return
+        val quoted = JSONObject.quote(raw)
+        webView.post {
+            webView.evaluateJavascript(
+                "if (window.__relayReceiveShare) { window.__relayReceiveShare($quoted); 'ok'; } else { 'pending'; }"
+            ) { result ->
+                if (result == "\"ok\"" && pendingShareJson == raw) {
+                    pendingShareJson = ""
+                }
+            }
+        }
+    }
+
+    private fun requestRuntimePermissions() {
+        val needed = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+
+        // Android 14+ full-screen incoming call permission check (prompt once automatically)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val prefs = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+            if (!nm.canUseFullScreenIntent() && !prefs.getBoolean("asked_fsi", false)) {
+                prefs.edit().putBoolean("asked_fsi", true).apply()
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun refreshFcmTokenIfConfigured() {
+        try {
+            if (FirebaseApp.getApps(this).isEmpty()) return
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(RelayMessagingService.KEY_FCM_TOKEN, token)
+                    .apply()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    inner class RelayJsBridge {
+        @JavascriptInterface
+        fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun getFcmToken(): String {
+            return getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(RelayMessagingService.KEY_FCM_TOKEN, "")
+                .orEmpty()
+        }
+
+        @JavascriptInterface
+        fun consumePendingShare(): String {
+            val raw = pendingShareJson
+            pendingShareJson = ""
+            return raw
+        }
+
+        @JavascriptInterface
+        fun triggerTestIncomingCall() {
+            val svc = Intent(this@MainActivity, IncomingCallService::class.java).apply {
+                action = IncomingCallService.ACTION_START
+                putExtra(IncomingCallService.EXTRA_CALL_ID, "test-${System.currentTimeMillis()}")
+                putExtra(IncomingCallService.EXTRA_CALLER_NAME, "Relay Test Call")
+                putExtra(IncomingCallService.EXTRA_KIND, "video")
+                putExtra(IncomingCallService.EXTRA_CONVERSATION_ID, "")
+                putExtra(IncomingCallService.EXTRA_USER_ID, "")
+                putExtra(IncomingCallService.EXTRA_REJECT_TOKEN, "")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(this@MainActivity, svc)
+            } else {
+                startService(svc)
+            }
+        }
+    }
+
+    companion object {
+        const val RELAY_START_URL = "https://relay-two-woad.vercel.app/chat"
+        const val EXTRA_NAV_URL = "extra_nav_url"
+    }
+}

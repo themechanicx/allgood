@@ -24,6 +24,7 @@ export function CommunityWorkspace({ communityId }: { communityId: string }) {
   const queryClient = useQueryClient();
   const [topicName, setTopicName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [joining, setJoining] = useState(false);
 
   const { data: community, isLoading } = useQuery<CommunityDTO>({
     queryKey: ['community', communityId],
@@ -79,6 +80,24 @@ export function CommunityWorkspace({ communityId }: { communityId: string }) {
     }
   };
 
+  const handleJoinPublic = async () => {
+    setJoining(true);
+    try {
+      const res = await apiFetch<{ status: 'joined' | 'pending' }>(
+        `/api/communities/${encodeURIComponent(communityId)}/join`,
+        { method: 'POST' },
+      );
+      toast.success(
+        res.status === 'pending' ? 'Join request sent to community admins' : 'Joined community!',
+      );
+      refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not join community');
+    } finally {
+      setJoining(false);
+    }
+  };
+
   const handleModeration = async (userId: string, approve: boolean) => {
     try {
       await apiFetch(
@@ -112,7 +131,12 @@ export function CommunityWorkspace({ communityId }: { communityId: string }) {
             </p>
           </div>
         </div>
-        {community.inviteCode ? (
+        {!community.isMember ? (
+          <Button size="sm" disabled={joining} onClick={() => void handleJoinPublic()}>
+            {joining ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            Join Community
+          </Button>
+        ) : community.inviteCode ? (
           <Button variant="outline" size="sm" onClick={() => void handleCopyInvite()}>
             <Copy className="size-3.5" />
             Invite code
@@ -130,27 +154,46 @@ export function CommunityWorkspace({ communityId }: { communityId: string }) {
             Topics &amp; Announcements
           </h2>
           <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-            {community.topics.map((topic) => (
-              <Link
-                key={topic.conversationId}
-                href={`/chat/${topic.conversationId}`}
-                className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/60"
-              >
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  {topic.isAnnouncement ? (
-                    <Megaphone className="size-4" />
-                  ) : (
-                    <Hash className="size-4" />
-                  )}
+            {community.topics.map((topic) =>
+              community.isMember ? (
+                <Link
+                  key={topic.conversationId}
+                  href={`/chat/${topic.conversationId}`}
+                  className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/60"
+                >
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    {topic.isAnnouncement ? (
+                      <Megaphone className="size-4" />
+                    ) : (
+                      <Hash className="size-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{topic.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {topic.description || (topic.isAnnouncement ? 'Admin-only broadcasts' : 'Group topic chat')}
+                    </p>
+                  </div>
+                </Link>
+              ) : (
+                <div
+                  key={topic.conversationId}
+                  className="flex items-center gap-3 px-4 py-3 opacity-70"
+                >
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    {topic.isAnnouncement ? (
+                      <Megaphone className="size-4" />
+                    ) : (
+                      <Hash className="size-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{topic.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">Join community to view topic</p>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{topic.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {topic.description || (topic.isAnnouncement ? 'Admin-only broadcasts' : 'Group topic chat')}
-                  </p>
-                </div>
-              </Link>
-            ))}
+              ),
+            )}
           </div>
         </section>
 

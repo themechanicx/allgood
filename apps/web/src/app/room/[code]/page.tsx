@@ -26,7 +26,12 @@ export default function RoomJoinPage() {
   const queryClient = useQueryClient();
   const authUser = useAuth((s) => s.user);
   const authStatus = useAuth((s) => s.status);
+  const bootstrap = useAuth((s) => s.bootstrap);
   const setSession = useAuth((s) => s.setSession);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
 
   const code = typeof params?.code === 'string' ? params.code : '';
   const [info, setInfo] = useState<RoomInfoDTO | null>(null);
@@ -84,7 +89,7 @@ export default function RoomJoinPage() {
       </div>
 
       <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-sm">
-        {loading ? (
+        {loading || authStatus === 'loading' ? (
           <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted-foreground">
             <Loader2 className="size-5 animate-spin text-primary" aria-hidden="true" />
             Loading room…

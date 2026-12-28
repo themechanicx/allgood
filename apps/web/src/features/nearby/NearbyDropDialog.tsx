@@ -164,6 +164,15 @@ export function NearbyDropDialog({
     const identifier = parts[2] ?? '';
     if (!identifier) return;
     try {
+      if (/^[a-fA-F0-9]{24}$/.test(identifier)) {
+        const conv = await apiFetch<ConversationDTO>('/api/conversations/direct', {
+          method: 'POST',
+          body: JSON.stringify({ userId: identifier }),
+        });
+        onOpenChange(false);
+        router.push(`/chat/${conv.id}`);
+        return;
+      }
       if (identifier.startsWith('+') || /^\d{10,}$/.test(identifier)) {
         const res = await apiFetch<{ exists: boolean; user?: { id: string } }>(
           '/api/contacts/by-phone',

@@ -25,6 +25,9 @@ const AUDIO_MIMES = new Set([
   'audio/mpeg',
   'audio/wav',
   'audio/x-wav',
+  'audio/aac',
+  'audio/x-m4a',
+  'audio/mp4a-latm',
 ]);
 const DOC_MIMES = new Set([
   'application/pdf',
@@ -34,6 +37,7 @@ const DOC_MIMES = new Set([
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/zip',
+  'application/x-zip-compressed',
 ]);
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -47,6 +51,9 @@ const EXT_BY_MIME: Record<string, string> = {
   'audio/webm': 'webm',
   'audio/ogg': 'ogg',
   'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/mp4a-latm': 'm4a',
+  'audio/aac': 'aac',
   'audio/mpeg': 'mp3',
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
@@ -243,7 +250,7 @@ export function createStorageService(config: StorageConfig): StorageService {
       if (publicBase) {
         url = `${publicBase}/${key}`;
       } else {
-        const isDoc = !/\.(jpe?g|png|webp|gif|webm|ogg|m4a|mp3|wav)$/i.test(key);
+        const isDoc = !/\.(jpe?g|png|webp|gif|mp4|mov|webm|ogg|m4a|aac|mp3|wav)$/i.test(key);
         url = await getSignedUrl(
           s3Client,
           new GetObjectCommand({

@@ -15,11 +15,21 @@ const AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: { ideal: 1 },
 };
 
+export function canScreenShare(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  );
+}
+
 class RelayCallManager {
   private pcs = new Map<string, RTCPeerConnection>();
   private dataChannels = new Map<string, RTCDataChannel>();
   private iceQueue = new Map<string, RTCIceCandidateInit[]>();
   private remoteTrackStreams = new Map<string, MediaStream>();
+  private pendingRenegotiations = new Set<string>();
+  private iceRestartAttempts = new Map<string, number>();
+  private iceDisconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private iceServers: IceServerDTO[] = [
     { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
   ];
@@ -162,7 +172,10 @@ class RelayCallManager {
 
   private async renegotiateAllPeers(callId: string): Promise<void> {
     for (const [peerId, pc] of this.pcs.entries()) {
-      if (pc.signalingState !== 'stable') continue;
+      if (pc.signalingState !== 'stable') {
+        this.pendingRenegotiations.add(peerId);
+        continue;
+      }
       try {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -177,10 +190,58 @@ class RelayCallManager {
     }
   }
 
+  private async tryIceRestart(callId: string, peerId: string, pc: RTCPeerConnection): Promise<void> {
+    const myId = useAuth.getState().user?.id ?? '';
+    if (!myId || myId >= peerId) return; // Let lexicographically smaller peer drive restarts to avoid glare.
+    const tries = this.iceRestartAttempts.get(peerId) ?? 0;
+    if (tries >= 3 || pc.signalingState !== 'stable' || this.pcs.get(peerId) !== pc) return;
+    this.iceRestartAttempts.set(peerId, tries + 1);
+    try {
+      const offer = await pc.createOffer({ iceRestart: true });
+      await pc.setLocalDescription(offer);
+      getSocket().emit('call:offer', {
+        callId,
+        toUserId: peerId,
+        sdp: { type: offer.type, sdp: offer.sdp },
+      });
+    } catch {
+      // Ignore if peer closed mid-restart.
+    }
+  }
+
   async requestMediaAccess(kind?: CallKind): Promise<boolean> {
     const store = useCallStore.getState();
     const call = store.activeCall;
     const targetKind: CallKind = kind ?? call?.kind ?? 'audio';
+    const existingAudio = store.localStream?.getAudioTracks().find((t) => t.readyState === 'live') ?? null;
+
+    // Upgrading an active audio call to video must NOT stop/unmute the existing mic track.
+    if (targetKind === 'video' && existingAudio) {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        toast.warning('Camera not available in this browser');
+        return false;
+      }
+      try {
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: store.facingMode },
+        });
+        const camTrack = camStream.getVideoTracks()[0];
+        if (!camTrack) return false;
+        await this.replaceLocalVideoTrack(camTrack, this.resolveTrackFacing(camTrack, store.facingMode));
+        toast.success('Camera enabled');
+        return true;
+      } catch (err) {
+        const classified = await this.classifyMediaError(err, 'video');
+        if (classified === 'denied') {
+          toast.warning('Camera is blocked in browser settings — allow Camera permission to turn on video.');
+        } else {
+          toast.warning('Could not access camera');
+        }
+        return false;
+      }
+    }
+
     const mediaResult = await this.acquireLocalMedia(targetKind);
     if (!mediaResult.stream) {
       store.setMediaError(mediaResult.error);
@@ -227,7 +288,9 @@ class RelayCallManager {
     for (const pc of this.pcs.values()) {
       for (const track of [newAudio, newVideo]) {
         if (!track) continue;
-        const sender = pc.getSenders().find((s) => s.track?.kind === track.kind);
+        const sender =
+          pc.getSenders().find((s) => s.track?.kind === track.kind) ??
+          pc.getTransceivers().find((t) => t.receiver.track?.kind === track.kind)?.sender;
         if (sender) {
           await sender.replaceTrack(track).catch(() => undefined);
         } else {
@@ -340,6 +403,13 @@ class RelayCallManager {
       const sourceStream = ev.streams[0];
       const incomingTracks = sourceStream ? [...sourceStream.getTracks(), ev.track] : [ev.track];
       for (const track of incomingTracks) {
+        if (track.readyState === 'ended') continue;
+        // Evict stale tracks of the same kind so mid-call upgrades/screen shares render cleanly.
+        for (const old of accumulated.getTracks()) {
+          if (old.kind === track.kind && old.id !== track.id) {
+            accumulated.removeTrack(old);
+          }
+        }
         if (!accumulated.getTracks().some((t) => t.id === track.id)) {
           accumulated.addTrack(track);
         }
@@ -349,25 +419,58 @@ class RelayCallManager {
         if (this.pcs.get(peerId) !== pc) return;
         const latest = this.remoteTrackStreams.get(peerId);
         if (!latest) return;
-        useCallStore.getState().setRemoteStream(peerId, new MediaStream(latest.getTracks()));
+        const live = latest.getTracks().filter((t) => t.readyState !== 'ended');
+        useCallStore.getState().setRemoteStream(peerId, new MediaStream(live));
       };
       emitSnapshot();
       ev.track.onunmute = emitSnapshot;
+      ev.track.onended = () => {
+        accumulated.removeTrack(ev.track);
+        emitSnapshot();
+      };
     };
 
     const syncConnectionStatus = () => {
       const state = pc.connectionState;
       const iceState = pc.iceConnectionState;
+      const clearTimer = () => {
+        const t = this.iceDisconnectTimers.get(peerId);
+        if (t) {
+          clearTimeout(t);
+          this.iceDisconnectTimers.delete(peerId);
+        }
+      };
       if (state === 'connected' || iceState === 'connected' || iceState === 'completed') {
+        clearTimer();
+        this.iceRestartAttempts.delete(peerId);
         useCallStore.getState().setStatusText('Connected');
       } else if (state === 'connecting' || iceState === 'checking') {
         useCallStore.getState().setStatusText('Connecting…');
       } else if (state === 'failed' || iceState === 'failed') {
+        clearTimer();
         useCallStore.getState().setStatusText('Reconnecting…');
+        void this.tryIceRestart(callId, peerId, pc);
+      } else if (iceState === 'disconnected') {
+        useCallStore.getState().setStatusText('Reconnecting…');
+        if (!this.iceDisconnectTimers.has(peerId)) {
+          const timer = setTimeout(() => {
+            this.iceDisconnectTimers.delete(peerId);
+            if (pc.iceConnectionState === 'disconnected') {
+              void this.tryIceRestart(callId, peerId, pc);
+            }
+          }, 5_000);
+          this.iceDisconnectTimers.set(peerId, timer);
+        }
       }
     };
     pc.onconnectionstatechange = syncConnectionStatus;
     pc.oniceconnectionstatechange = syncConnectionStatus;
+    pc.onsignalingstatechange = () => {
+      if (pc.signalingState === 'stable' && this.pendingRenegotiations.delete(peerId)) {
+        const activeCall = useCallStore.getState().activeCall;
+        if (activeCall) void this.renegotiateAllPeers(activeCall.callId);
+      }
+    };
 
     pc.ondatachannel = (ev) => {
       this.wireDataChannel(peerId, ev.channel);
@@ -664,6 +767,10 @@ class RelayCallManager {
 
   toggleVideo(): void {
     const store = useCallStore.getState();
+    if (store.mediaState.screenSharing) {
+      void this.stopScreenShare();
+      return;
+    }
     const next = !store.mediaState.videoEnabled;
     if (next && (!store.localStream || store.localStream.getVideoTracks().length === 0)) {
       void this.requestMediaAccess('video');
@@ -690,6 +797,10 @@ class RelayCallManager {
       await this.stopScreenShare();
       return;
     }
+    if (!canScreenShare()) {
+      toast.info('Screen sharing is supported on desktop browsers (mobile browsers block screen capture).');
+      return;
+    }
     try {
       const screen = await navigator.mediaDevices.getDisplayMedia({ video: true });
       const screenTrack = screen.getVideoTracks()[0];
@@ -698,28 +809,43 @@ class RelayCallManager {
       screenTrack.onended = () => {
         void this.stopScreenShare();
       };
-      let replaced = false;
+
+      const audioTracks = store.localStream?.getAudioTracks() ?? [];
+      const combined = new MediaStream([...audioTracks, screenTrack]);
+      store.setLocalStream(combined);
+
+      let needsRenegotiation = false;
       for (const pc of this.pcs.values()) {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        const sender =
+          pc.getSenders().find((s) => s.track?.kind === 'video') ??
+          pc.getTransceivers().find((t) => t.receiver.track?.kind === 'video')?.sender;
         if (sender) {
-          await sender.replaceTrack(screenTrack);
-          replaced = true;
+          await sender.replaceTrack(screenTrack).catch(() => undefined);
+        } else {
+          pc.addTrack(screenTrack, combined);
+          needsRenegotiation = true;
         }
       }
-      if (!replaced && this.pcs.size > 0) {
-        toast.info('Screen sharing requires an active video call');
-        screenTrack.stop();
-        this.screenStream = null;
-        return;
-      }
-      store.setMediaState({ screenSharing: true });
+
+      const nextMedia = { ...store.mediaState, screenSharing: true };
+      store.setMediaState(nextMedia);
       getSocket().emit('call:media-state', {
         callId: store.activeCall.callId,
-        ...store.mediaState,
-        screenSharing: true,
+        ...nextMedia,
       });
-    } catch {
-      toast.error('Screen sharing canceled');
+      if (needsRenegotiation) {
+        await this.renegotiateAllPeers(store.activeCall.callId);
+      }
+    } catch (err: unknown) {
+      const errName =
+        typeof err === 'object' && err !== null && 'name' in err
+          ? String((err as { name?: unknown }).name ?? '')
+          : '';
+      if (errName === 'NotAllowedError' || errName === 'AbortError') {
+        toast.info('Screen sharing canceled');
+      } else {
+        toast.error('Screen sharing is unavailable on this browser or device');
+      }
     }
   }
 
@@ -727,18 +853,37 @@ class RelayCallManager {
     const store = useCallStore.getState();
     this.screenStream?.getTracks().forEach((t) => t.stop());
     this.screenStream = null;
-    if (this.cameraTrack) {
-      for (const pc of this.pcs.values()) {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) await sender.replaceTrack(this.cameraTrack);
+
+    const audioTracks = store.localStream?.getAudioTracks() ?? [];
+    const liveCamera =
+      this.cameraTrack && this.cameraTrack.readyState === 'live' ? this.cameraTrack : null;
+    if (liveCamera) {
+      liveCamera.enabled = store.mediaState.videoEnabled;
+      store.setLocalStream(new MediaStream([...audioTracks, liveCamera]));
+    } else {
+      this.cameraTrack = null;
+      store.setLocalStream(audioTracks.length > 0 ? new MediaStream(audioTracks) : null);
+    }
+
+    for (const pc of this.pcs.values()) {
+      const sender =
+        pc.getSenders().find((s) => s.track?.kind === 'video') ??
+        pc.getTransceivers().find((t) => t.receiver.track?.kind === 'video')?.sender;
+      if (sender) {
+        await sender.replaceTrack(liveCamera).catch(() => undefined);
       }
     }
-    store.setMediaState({ screenSharing: false });
+
+    const nextMedia = {
+      ...store.mediaState,
+      screenSharing: false,
+      videoEnabled: Boolean(liveCamera && store.mediaState.videoEnabled),
+    };
+    store.setMediaState(nextMedia);
     if (store.activeCall) {
       getSocket().emit('call:media-state', {
         callId: store.activeCall.callId,
-        ...store.mediaState,
-        screenSharing: false,
+        ...nextMedia,
       });
     }
   }
@@ -1099,6 +1244,10 @@ class RelayCallManager {
     this.pcs.clear();
     this.iceQueue.clear();
     this.remoteTrackStreams.clear();
+    this.pendingRenegotiations.clear();
+    this.iceRestartAttempts.clear();
+    for (const timer of this.iceDisconnectTimers.values()) clearTimeout(timer);
+    this.iceDisconnectTimers.clear();
     store.resetCall();
   }
 }

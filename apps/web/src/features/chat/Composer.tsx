@@ -311,6 +311,7 @@ export function Composer({
   };
 
   const startRecording = async () => {
+    if (recorderRef.current || isRecording) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       toast.error('Voice recording is not supported in this browser');
       return;
@@ -367,10 +368,11 @@ export function Composer({
     recorder.onstop = () => {
       recorder.stream.getTracks().forEach((t) => t.stop());
       if (send && chunksRef.current.length > 0) {
-        const baseMime = (recorder.mimeType || 'audio/webm').split(';')[0]!;
-        const ext = baseMime.includes('ogg') ? 'ogg' : baseMime.includes('mp4') ? 'm4a' : 'webm';
-        const blob = new Blob(chunksRef.current, { type: baseMime });
-        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: baseMime });
+        const baseMime = (recorder.mimeType || (MediaRecorder.isTypeSupported('audio/mp4') && !MediaRecorder.isTypeSupported('audio/webm') ? 'audio/mp4' : 'audio/webm')).split(';')[0]!;
+        const normalizedMime = baseMime === 'audio/x-m4a' || baseMime === 'audio/mp4a-latm' ? 'audio/mp4' : baseMime;
+        const ext = normalizedMime.includes('ogg') ? 'ogg' : normalizedMime.includes('mp4') ? 'm4a' : normalizedMime.includes('aac') ? 'aac' : 'webm';
+        const blob = new Blob(chunksRef.current, { type: normalizedMime });
+        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: normalizedMime });
         void handleUploadAndSend(file, 'voice', elapsedSec);
       }
       chunksRef.current = [];
@@ -520,7 +522,11 @@ export function Composer({
         setSilent(false);
         setLiveLocOpen(false);
       },
-      () => toast.error('Location permission denied'),
+      (err) => {
+        if (err.code === 1) toast.error('Location permission denied');
+        else if (err.code === 2) toast.error('Location unavailable — turn on GPS and retry');
+        else toast.error('Location request timed out — please try again');
+      },
       { timeout: 10_000 },
     );
   };

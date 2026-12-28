@@ -293,6 +293,7 @@ export function MessageBubble({
   const canEdit =
     isOwn &&
     !isDeleted &&
+    !message.encryptedPayload &&
     message.type === 'text' &&
     Date.now() - Date.parse(message.createdAt) <= 15 * 60 * 1000 &&
     !message.pending;
@@ -389,7 +390,7 @@ export function MessageBubble({
                       { method: 'POST' },
                     )
                       .then((res) => {
-                        setViewOnceOpenedLocally(true);
+                        if (!isOwn) setViewOnceOpenedLocally(true);
                         setViewOnceViewer(res);
                       })
                       .catch((err) =>
@@ -789,7 +790,7 @@ export function MessageBubble({
                     Copy text
                   </DropdownMenuItem>
                 ) : null}
-                {onForward && !message.ephemeral ? (
+                {onForward && !message.ephemeral && !message.encryptedPayload && !message.viewOnce ? (
                   <DropdownMenuItem onSelect={() => onForward(message)}>
                     <Forward className="size-4" aria-hidden="true" />
                     Forward

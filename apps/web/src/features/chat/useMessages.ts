@@ -38,6 +38,8 @@ function formatSendError(code: string | undefined): string {
       return 'You cannot message this user right now.';
     case 'VALIDATION_ERROR':
       return 'Message could not be sent (check length and try again).';
+    case 'ENCRYPTION_REQUIRED':
+      return 'Secret Chats only support encrypted text messages right now.';
     default:
       return 'Message failed to send. Tap Retry to try again.';
   }
@@ -247,6 +249,15 @@ export function useMessages(conversationId: string, opts?: { enabled?: boolean }
         location: input.location ?? null,
         contactCard: input.contactCard ?? null,
         sticker: input.sticker ?? null,
+        event: input.event
+          ? {
+              title: input.event.title,
+              description: input.event.description,
+              startsAt: input.event.startsAt,
+              location: input.event.location,
+              rsvps: { going: [], maybe: [], declined: [] },
+            }
+          : null,
         silent: Boolean(input.silent),
         pending: true,
         failed: false,
@@ -361,12 +372,22 @@ export function useMessages(conversationId: string, opts?: { enabled?: boolean }
           target.type === 'audio' ||
           target.type === 'poll' ||
           target.type === 'checklist' ||
+          target.type === 'event' ||
           target.type === 'location' ||
           target.type === 'contact' ||
           target.type === 'sticker'
             ? target.type
             : 'text',
         text: target.text,
+        replyToId: target.replyTo?.id,
+        event: target.event
+          ? {
+              title: target.event.title,
+              description: target.event.description,
+              startsAt: target.event.startsAt,
+              location: target.event.location,
+            }
+          : undefined,
         location: target.location ?? undefined,
         contactCard: target.contactCard ?? undefined,
         sticker: target.sticker ?? undefined,

@@ -304,6 +304,7 @@ export function StoryViewerModal({
           onPointerDown={() => setPaused(true)}
           onPointerUp={() => setPaused(false)}
           onPointerLeave={() => setPaused(false)}
+          onPointerCancel={() => setPaused(false)}
           className={cn(
             'relative flex min-h-0 flex-1 flex-col items-center justify-center bg-gradient-to-br p-5 text-center select-none',
             story.backgroundGradient,
@@ -317,7 +318,7 @@ export function StoryViewerModal({
               e.stopPropagation();
               goPrev();
             }}
-            className="absolute inset-y-0 left-0 z-10 w-1/3 cursor-pointer"
+            className="absolute inset-x-auto top-0 bottom-16 left-0 z-20 w-1/3 cursor-pointer"
           />
           <button
             type="button"
@@ -326,7 +327,7 @@ export function StoryViewerModal({
               e.stopPropagation();
               goNext();
             }}
-            className="absolute inset-y-0 right-0 z-10 w-1/3 cursor-pointer"
+            className="absolute inset-x-auto top-0 right-0 bottom-16 z-20 w-1/3 cursor-pointer"
           />
 
           {story.kind === 'image' && story.mediaUrl ? (
@@ -340,6 +341,7 @@ export function StoryViewerModal({
               src={story.mediaUrl}
               controls
               autoPlay
+              playsInline
               onEnded={goNext}
               className="relative z-20 max-h-full max-w-full rounded-xl"
             />

@@ -583,7 +583,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
             })
               .then((encryptedPayload) => {
                 const socket = getSocket();
-                socket.emit(
+                socket.timeout(10_000).emit(
                   'message:send',
                   {
                     conversationId,
@@ -594,9 +594,11 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
                     replyToId: opts?.replyToId,
                     silent: opts?.silent,
                   },
-                  (ack) => {
-                    if (!ack.ok) {
-                      toast.error(`Encrypted send failed: ${ack.error}`);
+                  (err, ack) => {
+                    if (err) {
+                      toast.error('Encrypted send timed out');
+                    } else if (!ack || !ack.ok) {
+                      toast.error(`Encrypted send failed: ${ack?.error ?? 'Unknown error'}`);
                     } else {
                       queryClient.setQueryData<MessagesInfiniteData>(
                         getMessagesQueryKey(conversationId),
