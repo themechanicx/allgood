@@ -30,7 +30,7 @@ export function ThemeSync() {
       }
       return;
     }
-    root.dataset.relayTheme = resolvedTheme === 'dark' ? 'executive-dark' : 'executive-charcoal';
+    root.dataset.relayTheme = resolvedTheme === 'dark' ? 'executive-dark' : 'executive-light';
   }, [hydrated, hasExplicitTheme, appTheme, resolvedTheme]);
 
   return null;

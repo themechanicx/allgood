@@ -31,7 +31,7 @@ export function ThemePickerDialog({ open, onOpenChange }: ThemePickerDialogProps
     ? appTheme
     : resolvedTheme === 'dark'
       ? 'executive-dark'
-      : 'executive-charcoal';
+      : 'executive-light';
 
   const handleSelect = (id: AppThemeId, mode: 'light' | 'dark') => {
     setAppTheme(id);

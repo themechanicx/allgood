@@ -5,56 +5,56 @@
 :root {
   color-scheme: light dark;
 
-  /* Default Executive Charcoal Palette (Image 1) */
-  --bg: #faf7f2;
+  /* Default Executive Light Palette (01) */
+  --bg: #f8fafc;
   --surface: #ffffff;
-  --surface-subtle: #f3efe9;
-  --surface-hover: #efeae2;
-  --border: #e6dfd5;
-  --border-strong: #c8beb0;
+  --surface-subtle: #f1f5f9;
+  --surface-hover: #e4ecf5;
+  --border: #dce4ee;
+  --border-strong: #b6c5d8;
 
-  --fg: #1c1e21;
-  --fg-muted: #5c5750;
-  --fg-subtle: #78726a;
+  --fg: #111827;
+  --fg-muted: #4b5563;
+  --fg-subtle: #64748b;
 
-  --primary: #2b3240;
-  --primary-hover: #1f2530;
+  --primary: #1b365d;
+  --primary-hover: #132847;
   --primary-fg: #ffffff;
   --brand-accent: #22c55e;
   --brand-accent-hover: #16a34a;
   --accent-dot: #22c55e;
-  --ring: #2b3240;
+  --ring: #1b365d;
 
-  --bubble-out: #2e3746;
+  --bubble-out: #1e3a63;
   --bubble-out-fg: #ffffff;
-  --bubble-in: #efece6;
-  --bubble-in-fg: #1c1e21;
-  --bubble-in-border: #e5dfd5;
+  --bubble-in: #f1f4f8;
+  --bubble-in-fg: #111827;
+  --bubble-in-border: #e2e8f0;
 
-  --tick-read: #3b82f6;
-  --tick-read-on-surface: #2563eb;
+  --tick-read: #2563eb;
+  --tick-read-on-surface: #1d4ed8;
   --tick-read-on-bubble: #93c5fd;
   --danger: #b42318;
   --danger-bg: #fef3f2;
   --danger-border: #f5c2be;
 
-  --wallpaper-bg: #faf8f5;
-  --wallpaper-ink: rgba(43, 50, 64, 0.04);
+  --wallpaper-bg: #f8fafc;
+  --wallpaper-ink: rgba(27, 54, 93, 0.04);
 
-  --rail-bg: #faf7f2;
-  --rail-fg: #1c1e21;
-  --rail-muted: #5c5750;
-  --rail-border: #e6dfd5;
-  --rail-active-bg: #2b3240;
+  --rail-bg: #f8fafc;
+  --rail-fg: #111827;
+  --rail-muted: #4b5563;
+  --rail-border: #dce4ee;
+  --rail-active-bg: #1b365d;
   --rail-active-fg: #ffffff;
   --rail-badge-bg: #ffffff;
-  --rail-badge-fg: #2b3240;
+  --rail-badge-fg: #1b365d;
 
-  --badge-bg: #3b342e;
+  --badge-bg: #1b365d;
   --badge-fg: #ffffff;
 
-  --scrollbar-track: #f3efe9;
-  --scrollbar-thumb: #c8beb0;
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #b6c5d8;
 }
 
 @media (prefers-color-scheme: dark) {

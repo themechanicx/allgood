@@ -52,7 +52,7 @@ export function SettingsPanel({
     ? appTheme
     : resolvedTheme === 'dark'
       ? 'executive-dark'
-      : 'executive-charcoal';
+      : 'executive-light';
   const activeTheme =
     APP_THEME_OPTIONS.find((t) => t.id === activeThemeId) ?? APP_THEME_OPTIONS[0]!;
 

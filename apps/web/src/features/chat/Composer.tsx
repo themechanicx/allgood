@@ -1090,7 +1090,7 @@ export function Composer({
                   type="button"
                   disabled={disabled || uploadPct !== null}
                   aria-label="More message options"
-                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
                 >
                   <Plus className="size-4.5" aria-hidden="true" />
                 </button>

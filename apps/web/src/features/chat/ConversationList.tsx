@@ -30,7 +30,6 @@ import {
   Phone,
   Pin,
   PinOff,
-  Plus,
   Radio,
   Search,
   Sparkles,
@@ -39,7 +38,6 @@ import {
   Sun,
   Trash2,
   Unlock,
-  User,
   UserCog,
   Users,
 } from 'lucide-react';
@@ -255,8 +253,8 @@ function ConversationRow({
         }
       }}
       className={cn(
-        'group/row relative mx-2 my-0.5 flex items-center rounded-2xl transition-colors',
-        isActive ? 'bg-accent ring-1 ring-primary/15' : 'hover:bg-accent/60',
+        'group/row relative mx-2 my-0.5 flex items-center rounded-xl transition-colors',
+        isActive ? 'bg-accent' : 'hover:bg-accent/60',
       )}
     >
       <Link
@@ -716,16 +714,6 @@ export function ConversationList() {
     activeSection === 'channels' ||
     activeSection === 'communities';
 
-  const handleFabClick = () => {
-    if (activeSection === 'channels') {
-      setNewChannelOpen(true);
-    } else if (activeSection === 'communities') {
-      setNewCommunityOpen(true);
-    } else {
-      setNewChatOpen(true);
-    }
-  };
-
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-card">
       {/* Header: Mobile shows Relay® logo + actions; Desktop shows active section heading + actions */}
@@ -760,10 +748,9 @@ export function ConversationList() {
                 variant="ghost"
                 size="icon"
                 aria-label="New conversation"
-                className="size-10 rounded-full text-foreground/80 md:size-9 lg:bg-accent/70 lg:text-primary lg:hover:bg-accent"
+                className="size-10 rounded-full text-foreground/80 md:size-9"
               >
-                <Plus className="size-5 lg:hidden" aria-hidden="true" />
-                <SquarePen className="hidden size-4.5 lg:block" aria-hidden="true" />
+                <SquarePen className="size-4.5" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
@@ -908,8 +895,11 @@ export function ConversationList() {
 
       {/* Search bar + Chats Filter Pills matching Executive reference designs */}
       {showSearchInput ? (
-        <div className="shrink-0 px-3 pt-2.5 pb-1.5">
-          <div className="relative">
+        <div className="shrink-0 px-3 pt-1.5 pb-1.5 lg:pt-2.5">
+          <h1 className="px-0.5 pb-2 text-xl font-bold tracking-tight text-foreground lg:hidden">
+            {SECTION_TITLES[activeSection]}
+          </h1>
+          <div className={cn('relative', activeSection === 'chats' ? 'hidden lg:block' : 'block')}>
             <Search
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -941,9 +931,9 @@ export function ConversationList() {
           </div>
 
           {activeSection === 'chats' ? (
-            <div className="mt-2.5 flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 lg:mt-2.5">
               <div
-                className="relay-scroll relay-chip-fade flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 pr-5"
+                className="relay-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5"
                 role="group"
                 aria-label="Chat filters"
               >
@@ -954,7 +944,7 @@ export function ConversationList() {
                     setChatChip('all');
                   }}
                   className={cn(
-                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    'shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors',
                     chatChip === 'all' && !showArchived
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
@@ -969,7 +959,7 @@ export function ConversationList() {
                     setChatChip('unread');
                   }}
                   className={cn(
-                    'inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors tabular-nums',
                     chatChip === 'unread' && !showArchived
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
@@ -996,14 +986,13 @@ export function ConversationList() {
                     setChatChip('favorites');
                   }}
                   className={cn(
-                    'inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    'shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors',
                     chatChip === 'favorites' && !showArchived
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <Star className="size-3" aria-hidden="true" />
-                  <span>Favorites</span>
+                  Favorites
                 </button>
                 <button
                   type="button"
@@ -1012,14 +1001,13 @@ export function ConversationList() {
                     setChatChip('groups');
                   }}
                   className={cn(
-                    'inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    'shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors',
                     chatChip === 'groups' && !showArchived
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <Users className="size-3" aria-hidden="true" />
-                  <span>Groups</span>
+                  Groups
                 </button>
                 {folders.map((folder) => {
                   const chipKey = `folder:${folder}` as const;
@@ -1033,7 +1021,7 @@ export function ConversationList() {
                         setChatChip(chipKey);
                       }}
                       className={cn(
-                        'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                        'shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors',
                         active
                           ? 'bg-primary text-primary-foreground'
                           : 'bg-muted text-muted-foreground hover:text-foreground',
@@ -1043,16 +1031,16 @@ export function ConversationList() {
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  aria-label="Manage folders"
+                  title="Manage folders"
+                  onClick={() => setFoldersOpen(true)}
+                  className="inline-flex size-6.5 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <FolderPlus className="size-3.5" aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                aria-label="Manage folders"
-                title="Manage folders"
-                onClick={() => setFoldersOpen(true)}
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <FolderPlus className="size-3.5" aria-hidden="true" />
-              </button>
             </div>
           ) : null}
         </div>
@@ -1156,58 +1144,37 @@ export function ConversationList() {
         )}
       </nav>
 
-      {/* Floating emerald FAB matching Image 1 */}
-      {(activeSection === 'chats' ||
-        activeSection === 'calls' ||
-        activeSection === 'communities' ||
-        activeSection === 'channels') ? (
-        <button
-          type="button"
-          onClick={handleFabClick}
-          aria-label={activeSection === 'calls' ? 'Start new call or chat' : 'Add contact or start chat'}
-          className="fixed right-5 bottom-20 z-20 flex size-13 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 hover:bg-primary-hover active:scale-95 lg:hidden"
-        >
-          {activeSection === 'calls' ? (
-            <Phone className="size-5" aria-hidden="true" />
-          ) : (
-            <SquarePen className="size-5" aria-hidden="true" />
-          )}
-        </button>
-      ) : null}
-
-      {/* Mobile bottom 5-tab bar matching reference Image 7 */}
+      {/* Mobile bottom 4-tab bar matching reference Image 2 */}
       <div
         aria-label="Mobile navigation"
-        className="grid shrink-0 grid-cols-5 border-t border-border bg-card px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
+        className="grid shrink-0 grid-cols-4 border-t border-border bg-card px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
       >
         {([
           { id: 'chats', label: 'Chats', icon: MessageCircle },
           { id: 'calls', label: 'Calls', icon: Phone },
           { id: 'communities', label: 'Communities', icon: Users },
           { id: 'apps', label: 'Apps', icon: LayoutGrid },
-          { id: 'profile', label: 'Profile', icon: User },
         ] as const).map(({ id, label, icon: Icon }) => {
           const active =
             activeSection === id ||
             (id === 'chats' && activeSection === 'updates') ||
-            (id === 'communities' && activeSection === 'channels') ||
-            (id === 'profile' && (activeSection === 'settings' || activeSection === 'saved'));
+            (id === 'communities' && activeSection === 'channels');
           return (
             <button
               key={id}
               type="button"
               onClick={() => setActiveSection(id)}
-              className="flex flex-col items-center gap-0.5 py-1"
+              className="flex flex-col items-center gap-1 py-1"
             >
               <span
                 className={cn(
-                  'relative flex h-7 w-11 items-center justify-center rounded-full transition-colors',
-                  active ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+                  'relative flex h-6 items-center justify-center transition-colors',
+                  active ? 'text-primary' : 'text-muted-foreground',
                 )}
               >
-                <Icon className="size-4.5" aria-hidden="true" />
+                <Icon className="size-5" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
                 {id === 'chats' && totalUnreadCount > 0 ? (
-                  <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--badge-bg)] px-1 text-[9px] font-bold leading-none text-[var(--badge-fg)] ring-1 ring-card tabular-nums">
+                  <span className="absolute -top-1 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--badge-bg)] px-1 text-[9px] font-bold leading-none text-[var(--badge-fg)] ring-1 ring-card tabular-nums">
                     {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                   </span>
                 ) : null}

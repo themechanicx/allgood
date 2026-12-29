@@ -240,7 +240,7 @@ export function ChatHeader({
               onClick={() => onStartCall('audio')}
               aria-label="Voice call"
               title="Voice call"
-              className="size-9 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground sm:bg-muted/60"
+              className="size-9 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Phone className="size-4" aria-hidden="true" />
             </Button>
@@ -250,11 +250,10 @@ export function ChatHeader({
               onClick={() => onStartCall('video')}
               aria-label="Video call"
               title="Video call"
-              className="size-9 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground sm:bg-muted/60"
+              className="size-9 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Video className="size-4" aria-hidden="true" />
             </Button>
-            <span aria-hidden="true" className="mx-0.5 hidden h-5 w-px bg-border sm:block" />
           </>
         ) : null}
 

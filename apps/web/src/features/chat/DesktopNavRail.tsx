@@ -3,9 +3,9 @@
 import Link from 'next/link';
 import {
   Bookmark,
-  ChevronRight,
   LayoutGrid,
   MessageCircle,
+  MoreVertical,
   Phone,
   Radio,
   Settings,
@@ -56,7 +56,7 @@ export function DesktopNavRail() {
     ? appTheme
     : resolvedTheme === 'dark'
       ? 'executive-dark'
-      : 'executive-charcoal';
+      : 'executive-light';
   const themeMeta = APP_THEME_OPTIONS.find((t) => t.id === effectiveThemeId);
   const isDarkRail = Boolean(themeMeta?.darkRail || themeMeta?.mode === 'dark');
 
@@ -155,10 +155,10 @@ export function DesktopNavRail() {
           <div className="min-w-0 flex-1 leading-tight">
             <p className="truncate text-sm font-semibold text-[var(--rail-fg)]">{user.name}</p>
             <p className="truncate text-xs text-[var(--rail-muted)]">
-              {user.username ? `@${user.username}` : 'Online'}
+              {user.email || user.phone || (user.username ? `@${user.username}` : 'Online')}
             </p>
           </div>
-          <ChevronRight className="size-4 shrink-0 text-[var(--rail-muted)]" aria-hidden="true" />
+          <MoreVertical className="size-4 shrink-0 text-[var(--rail-muted)]" aria-hidden="true" />
         </button>
       ) : null}
     </div>

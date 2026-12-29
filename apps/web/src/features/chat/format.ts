@@ -1,13 +1,11 @@
 import type { ConversationDTO, ConversationMemberDTO } from '@chat/shared';
 
 const AVATAR_TONES = [
-  'bg-teal-100 text-teal-900 dark:bg-teal-950/80 dark:text-teal-200',
-  'bg-slate-200 text-slate-900 dark:bg-slate-800 dark:text-slate-100',
-  'bg-sky-100 text-sky-900 dark:bg-sky-950/80 dark:text-sky-200',
-  'bg-indigo-100 text-indigo-900 dark:bg-indigo-950/80 dark:text-indigo-200',
-  'bg-amber-100 text-amber-900 dark:bg-amber-950/75 dark:text-amber-200',
-  'bg-rose-100 text-rose-900 dark:bg-rose-950/75 dark:text-rose-200',
-  'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/80 dark:text-emerald-200',
+  'bg-slate-200/80 text-slate-800 dark:bg-slate-800 dark:text-slate-100',
+  'bg-sky-100/80 text-slate-800 dark:bg-sky-950/75 dark:text-sky-100',
+  'bg-indigo-100/75 text-slate-800 dark:bg-indigo-950/75 dark:text-indigo-100',
+  'bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100',
+  'bg-blue-100/75 text-slate-800 dark:bg-blue-950/75 dark:text-blue-100',
 ] as const;
 
 export function getInitials(name: string): string {
