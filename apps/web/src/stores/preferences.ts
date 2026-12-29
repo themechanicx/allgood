@@ -55,17 +55,20 @@ interface PreferencesState {
   fontSize: ChatFontSize;
   chatTheme: ChatThemeId;
   perChatThemes: Record<string, ChatThemeId>;
+  perChatTranslateLang: Record<string, string>;
   hydrated: boolean;
   hydrate: () => void;
   setFontSize: (fontSize: ChatFontSize) => void;
   setChatTheme: (chatTheme: ChatThemeId) => void;
   setChatThemeForConversation: (conversationId: string, theme: ChatThemeId | null) => void;
+  setChatTranslateLang: (conversationId: string, lang: string | null) => void;
 }
 
 function persist(next: {
   fontSize: ChatFontSize;
   chatTheme: ChatThemeId;
   perChatThemes: Record<string, ChatThemeId>;
+  perChatTranslateLang: Record<string, string>;
 }) {
   if (typeof window === 'undefined') return;
   try {
@@ -79,6 +82,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   fontSize: 'md',
   chatTheme: 'emerald',
   perChatThemes: {},
+  perChatTranslateLang: {},
   hydrated: false,
 
   hydrate() {
@@ -90,6 +94,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
           fontSize: ChatFontSize;
           chatTheme: ChatThemeId;
           perChatThemes: Record<string, ChatThemeId>;
+          perChatTranslateLang: Record<string, string>;
         }>;
         const safePerChat: Record<string, ChatThemeId> = {};
         if (parsed.perChatThemes && typeof parsed.perChatThemes === 'object') {
@@ -99,6 +104,12 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
             }
           }
         }
+        const safeTranslate: Record<string, string> = {};
+        if (parsed.perChatTranslateLang && typeof parsed.perChatTranslateLang === 'object') {
+          for (const [k, v] of Object.entries(parsed.perChatTranslateLang)) {
+            if (typeof v === 'string' && v.trim()) safeTranslate[k] = v.trim();
+          }
+        }
         set({
           fontSize: parsed.fontSize === 'sm' || parsed.fontSize === 'lg' ? parsed.fontSize : 'md',
           chatTheme:
@@ -106,6 +117,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
               ? parsed.chatTheme
               : 'emerald',
           perChatThemes: safePerChat,
+          perChatTranslateLang: safeTranslate,
           hydrated: true,
         });
         return;
@@ -118,12 +130,22 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
 
   setFontSize(fontSize) {
     set({ fontSize });
-    persist({ fontSize, chatTheme: get().chatTheme, perChatThemes: get().perChatThemes });
+    persist({
+      fontSize,
+      chatTheme: get().chatTheme,
+      perChatThemes: get().perChatThemes,
+      perChatTranslateLang: get().perChatTranslateLang,
+    });
   },
 
   setChatTheme(chatTheme) {
     set({ chatTheme });
-    persist({ fontSize: get().fontSize, chatTheme, perChatThemes: get().perChatThemes });
+    persist({
+      fontSize: get().fontSize,
+      chatTheme,
+      perChatThemes: get().perChatThemes,
+      perChatTranslateLang: get().perChatTranslateLang,
+    });
   },
 
   setChatThemeForConversation(conversationId, theme) {
@@ -131,6 +153,24 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     if (theme) nextMap[conversationId] = theme;
     else delete nextMap[conversationId];
     set({ perChatThemes: nextMap });
-    persist({ fontSize: get().fontSize, chatTheme: get().chatTheme, perChatThemes: nextMap });
+    persist({
+      fontSize: get().fontSize,
+      chatTheme: get().chatTheme,
+      perChatThemes: nextMap,
+      perChatTranslateLang: get().perChatTranslateLang,
+    });
+  },
+
+  setChatTranslateLang(conversationId, lang) {
+    const nextMap = { ...get().perChatTranslateLang };
+    if (lang && lang !== 'off') nextMap[conversationId] = lang;
+    else delete nextMap[conversationId];
+    set({ perChatTranslateLang: nextMap });
+    persist({
+      fontSize: get().fontSize,
+      chatTheme: get().chatTheme,
+      perChatThemes: get().perChatThemes,
+      perChatTranslateLang: nextMap,
+    });
   },
 }));

@@ -123,6 +123,7 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
             poll: parsed.data.poll,
             checklist: parsed.data.checklist,
             viewOnce: parsed.data.viewOnce,
+            vault: parsed.data.vault,
             event: parsed.data.event,
             location: parsed.data.location,
             contactCard: parsed.data.contactCard,
@@ -167,6 +168,11 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
                 viewOnceState: mid === userId ? 'sent' : 'unopened',
               });
             }
+          } else if (message.vault) {
+            emitter.toConversation(convId, 'message:new', {
+              ...message,
+              attachment: message.attachment ? { ...message.attachment, url: '' } : null,
+            });
           } else {
             emitter.toConversation(convId, 'message:new', message);
           }

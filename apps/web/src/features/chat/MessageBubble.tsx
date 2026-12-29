@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import type { MessageDTO } from '@chat/shared';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { analyzeScamText, LIVE_DUB_LANGUAGES, type MessageDTO } from '@chat/shared';
 import {
   AlarmClock,
   AlertCircle,
@@ -18,6 +18,7 @@ import {
   Flag,
   Flame,
   Forward,
+  Languages,
   Lock,
   MapPin,
   MoreHorizontal,
@@ -26,6 +27,7 @@ import {
   Pin,
   Reply,
   RotateCcw,
+  ShieldAlert,
   Star,
   Trash2,
   UserRound,
@@ -41,6 +43,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { decryptMessagePayload } from '@/features/e2ee/e2eeStore';
 import { apiFetch } from '@/lib/api';
+import { translateText } from '@/lib/translate';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
 import { CHAT_THEME_OPTIONS, FONT_SIZE_CLASS, usePreferencesStore } from '@/stores/preferences';
@@ -52,6 +55,7 @@ import { PollCard } from './PollCard';
 import { RichText } from './RichText';
 import type { LocalMessage, MessageDeliveryStatus } from './ticks';
 import { VoicePlayer } from './VoicePlayer';
+import { ZeroLeakVaultViewer } from './ZeroLeakVaultViewer';
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
 
@@ -188,9 +192,13 @@ export function MessageBubble({
   onToggleSelect,
 }: MessageBubbleProps) {
   const disableLinkPreviews = useAuth((s) => Boolean(s.user?.privacy?.disableLinkPreviews));
+  const scamShieldEnabled = useAuth((s) => s.user?.privacy?.scamShieldEnabled ?? true);
   const fontSize = usePreferencesStore((s) => s.fontSize);
   const globalChatTheme = usePreferencesStore((s) => s.chatTheme);
   const perChatTheme = usePreferencesStore((s) => s.perChatThemes[message.conversationId]);
+  const autoTranslateLang = usePreferencesStore(
+    (s) => s.perChatTranslateLang[message.conversationId] ?? 'off',
+  );
   const chatTheme = perChatTheme ?? globalChatTheme;
   const hydratePrefs = usePreferencesStore((s) => s.hydrate);
   useEffect(() => {
@@ -201,6 +209,20 @@ export function MessageBubble({
   const [mediaRevealed, setMediaRevealed] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
   const [rsvpGuest, setRsvpGuest] = useState(false);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultViewer, setVaultViewer] = useState<{
+    url: string;
+    mime: string;
+    name: string;
+    watermarkText: string;
+    spotlightMode: boolean;
+    watermark: boolean;
+    lockOnCapture: boolean;
+  } | null>(null);
+  const [translatedText, setTranslatedText] = useState<string | null>(null);
+  const [translatedLang, setTranslatedLang] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [guardianAlerting, setGuardianAlerting] = useState(false);
   const [swipeDx, setSwipeDx] = useState(0);
   const swipeStartRef = useRef({ x: 0, y: 0 });
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -219,6 +241,39 @@ export function MessageBubble({
   const [burnLeft, setBurnLeft] = useState<number | null>(null);
   const [decryptedText, setDecryptedText] = useState<string | null>(null);
   const [decryptError, setDecryptError] = useState(false);
+
+  const translatableSource = useMemo(() => {
+    if (message.deletedAt || message.encryptedPayload) return '';
+    if (message.type === 'audio' && message.attachment?.transcript) {
+      return message.attachment.transcript.trim();
+    }
+    return message.text?.trim() ?? '';
+  }, [message.attachment?.transcript, message.deletedAt, message.encryptedPayload, message.text, message.type]);
+
+  const scamResult = useMemo(() => {
+    if (isOwn || !scamShieldEnabled || !translatableSource) return null;
+    const res = analyzeScamText(translatableSource);
+    return res.level === 'safe' ? null : res;
+  }, [isOwn, scamShieldEnabled, translatableSource]);
+
+  useEffect(() => {
+    if (isOwn || autoTranslateLang === 'off' || !translatableSource) return;
+    let cancelled = false;
+    setTranslating(true);
+    void translateText(translatableSource, autoTranslateLang)
+      .then((res) => {
+        if (!cancelled && !res.unavailable && res.result !== translatableSource) {
+          setTranslatedText(res.result);
+          setTranslatedLang(autoTranslateLang);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTranslating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoTranslateLang, isOwn, translatableSource]);
 
   useEffect(() => {
     if (!message.encryptedPayload || !meId) {
@@ -463,6 +518,132 @@ export function MessageBubble({
 
           {isDeleted ? (
             <p className="text-xs">Message unsent</p>
+          ) : message.vault ? (
+            <div className="mb-1 min-w-[230px] space-y-2 rounded-xl border border-emerald-500/40 bg-zinc-950/90 p-3 text-white shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400">
+                    <Lock className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold">
+                      {message.attachment?.name || 'Zero-Leak Vault file'}
+                    </p>
+                    <p className="text-[10px] text-emerald-300/90">
+                      Zero-Leak Vault
+                      {message.vault.maxViews
+                        ? ` · ${message.vault.viewCount}/${message.vault.maxViews} views`
+                        : ` · ${message.vault.viewCount} views`}
+                    </p>
+                  </div>
+                </div>
+                {message.vault.revokedAt ? (
+                  <span className="shrink-0 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                    {message.vault.revokedReason === 'capture_locked' ? 'Capture locked' : 'Revoked'}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap gap-1 text-[10px] text-white/75">
+                {message.vault.spotlightMode ? (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5">Spotlight</span>
+                ) : null}
+                {message.vault.watermark ? (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5">Watermarked</span>
+                ) : null}
+                {message.vault.lockOnCapture ? (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5">Anti-capture</span>
+                ) : null}
+                {message.vault.expiresAt ? (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5">
+                    Exp {new Date(message.vault.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                ) : null}
+              </div>
+
+              {message.vault.captureAlerts.length > 0 ? (
+                <p className="flex items-center gap-1 rounded bg-rose-500/15 px-2 py-1 text-[10px] text-rose-200">
+                  <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />
+                  {message.vault.captureAlerts.length} capture alert
+                  {message.vault.captureAlerts.length === 1 ? '' : 's'} · latest by{' '}
+                  {message.vault.captureAlerts[message.vault.captureAlerts.length - 1]!.userName}
+                </p>
+              ) : null}
+
+              <div className="flex flex-wrap gap-1.5">
+                {!message.vault.revokedAt ? (
+                  <button
+                    type="button"
+                    disabled={vaultBusy}
+                    onClick={() => {
+                      setVaultBusy(true);
+                      void apiFetch<{
+                        url: string;
+                        mime: string;
+                        name: string;
+                        watermarkText: string;
+                        spotlightMode: boolean;
+                        watermark: boolean;
+                        lockOnCapture: boolean;
+                      }>(
+                        `/api/conversations/${encodeURIComponent(message.conversationId)}/messages/${encodeURIComponent(message.id)}/vault/access`,
+                        { method: 'POST' },
+                      )
+                        .then((res) => setVaultViewer(res))
+                        .catch((err) =>
+                          toast.error(err instanceof Error ? err.message : 'Vault file unavailable'),
+                        )
+                        .finally(() => setVaultBusy(false));
+                    }}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-black hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    <Eye className="size-3.5" aria-hidden="true" />
+                    {vaultBusy ? 'Opening…' : 'Peek in Vault'}
+                  </button>
+                ) : (
+                  <span className="text-[11px] italic text-white/60">
+                    Access permanently revoked by owner
+                  </span>
+                )}
+                {isOwn && !message.vault.revokedAt ? (
+                  <button
+                    type="button"
+                    disabled={vaultBusy}
+                    onClick={() => {
+                      setVaultBusy(true);
+                      void apiFetch(
+                        `/api/conversations/${encodeURIComponent(message.conversationId)}/messages/${encodeURIComponent(message.id)}/vault/revoke`,
+                        { method: 'POST' },
+                      )
+                        .then(() => toast.success('Zero-Leak Vault access revoked permanently'))
+                        .catch(() => toast.error('Could not revoke file'))
+                        .finally(() => setVaultBusy(false));
+                    }}
+                    className="rounded-lg border border-rose-500/60 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                  >
+                    Kill Switch
+                  </button>
+                ) : null}
+              </div>
+
+              {vaultViewer ? (
+                <ZeroLeakVaultViewer
+                  open={Boolean(vaultViewer)}
+                  conversationId={message.conversationId}
+                  messageId={message.id}
+                  url={vaultViewer.url}
+                  mime={vaultViewer.mime}
+                  name={vaultViewer.name}
+                  watermarkText={vaultViewer.watermarkText}
+                  spotlightMode={vaultViewer.spotlightMode}
+                  watermark={vaultViewer.watermark}
+                  lockOnCapture={vaultViewer.lockOnCapture}
+                  isSender={isOwn}
+                  revokedAt={message.vault.revokedAt}
+                  onClose={() => setVaultViewer(null)}
+                />
+              ) : null}
+            </div>
           ) : message.viewOnce ? (
             <div className="mb-1">
               {message.viewOnceState === 'opened' || viewOnceOpenedLocally ? (
@@ -890,6 +1071,81 @@ export function MessageBubble({
                   ) : null}
                 </>
               ) : null}
+
+              {translatedText ? (
+                <div
+                  className={cn(
+                    'mt-1.5 rounded-lg border px-2 py-1 text-xs',
+                    isOwn
+                      ? 'border-white/20 bg-black/15 text-white/95'
+                      : 'border-emerald-500/30 bg-emerald-500/10 text-foreground',
+                  )}
+                >
+                  <span className="mr-1 inline-flex items-center gap-0.5 text-[10px] font-semibold uppercase opacity-75">
+                    <Languages className="size-2.5" aria-hidden="true" />
+                    {LIVE_DUB_LANGUAGES.find((l) => l.code === translatedLang)?.label ?? translatedLang}
+                  </span>
+                  <span>{translatedText}</span>
+                </div>
+              ) : translating ? (
+                <p className="mt-1 text-[10px] opacity-65">Translating…</p>
+              ) : null}
+
+              {scamResult ? (
+                <div className="mt-2 space-y-1.5 rounded-lg border border-rose-500/50 bg-rose-500/15 p-2 text-xs text-rose-950 dark:text-rose-100">
+                  <p className="flex items-center gap-1 font-semibold">
+                    <ShieldAlert className="size-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                    {scamResult.headline} ({scamResult.score}/100)
+                  </p>
+                  <p className="text-[11px] opacity-90">{scamResult.advice}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={guardianAlerting}
+                      onClick={() => {
+                        if (!scamResult.category) return;
+                        setGuardianAlerting(true);
+                        void apiFetch<{ guardianNotified: boolean; guardianName: string | null }>(
+                          '/api/safety/scam-alert',
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              source: 'message',
+                              category: scamResult.category,
+                              score: scamResult.score,
+                              signals: scamResult.signals,
+                              excerpt: translatableSource.slice(0, 180),
+                              suspectUserId: message.senderId ?? undefined,
+                              conversationId: message.conversationId,
+                            }),
+                          },
+                        )
+                          .then((res) =>
+                            toast.success(
+                              res.guardianNotified
+                                ? `Alerted Family Guardian (${res.guardianName ?? 'guardian'})`
+                                : 'Logged scam alert — set a Family Guardian in Settings > Security',
+                            ),
+                          )
+                          .catch(() => toast.error('Could not send scam alert'))
+                          .finally(() => setGuardianAlerting(false));
+                      }}
+                      className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                    >
+                      {guardianAlerting ? 'Alerting…' : 'Alert Guardian'}
+                    </button>
+                    {onReport ? (
+                      <button
+                        type="button"
+                        onClick={() => onReport(message)}
+                        className="rounded border border-rose-500/50 px-2 py-0.5 text-[10px] font-semibold hover:bg-rose-500/20"
+                      >
+                        Report scam
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </div>
           )}
 
@@ -981,7 +1237,25 @@ export function MessageBubble({
                     Reply privately
                   </DropdownMenuItem>
                 ) : null}
-                {onForward && !message.ephemeral && !message.encryptedPayload && !message.viewOnce ? (
+                {translatableSource ? (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      const target = autoTranslateLang !== 'off' ? autoTranslateLang : 'en';
+                      setTranslating(true);
+                      void translateText(translatableSource, target)
+                        .then((res) => {
+                          setTranslatedText(res.result);
+                          setTranslatedLang(target);
+                          if (res.unavailable) toast.info('Translation service busy — showing original');
+                        })
+                        .finally(() => setTranslating(false));
+                    }}
+                  >
+                    <Languages className="size-4" aria-hidden="true" />
+                    Translate message
+                  </DropdownMenuItem>
+                ) : null}
+                {onForward && !message.ephemeral && !message.encryptedPayload && !message.viewOnce && !message.vault ? (
                   <DropdownMenuItem onSelect={() => onForward(message)}>
                     <Forward className="size-4" aria-hidden="true" />
                     Forward

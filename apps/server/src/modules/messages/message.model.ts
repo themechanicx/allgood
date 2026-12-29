@@ -9,6 +9,8 @@ import type {
   MessageRevisionDTO,
   MessageType,
   StickerDTO,
+  VaultCaptureAlertDTO,
+  VaultDTO,
 } from '@chat/shared';
 import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 'mongoose';
 
@@ -84,6 +86,25 @@ export interface IMessageChecklistItem {
   doneBy?: Types.ObjectId | null;
 }
 
+export interface IMessageVaultCaptureAlert {
+  userId: string;
+  userName: string;
+  reason: VaultCaptureAlertDTO['reason'];
+  at: Date;
+}
+
+export interface IMessageVault {
+  spotlightMode: boolean;
+  watermark: boolean;
+  maxViews?: number | null;
+  expiresAt?: Date | null;
+  revokedAt?: Date | null;
+  revokedReason?: 'sender_revoked' | 'capture_locked' | null;
+  lockOnCapture: boolean;
+  viewCount: number;
+  captureAlerts: IMessageVaultCaptureAlert[];
+}
+
 export interface IMessageChecklist {
   title: string;
   items: IMessageChecklistItem[];
@@ -106,6 +127,7 @@ export interface IMessage {
   checklist?: IMessageChecklist | null;
   viewOnce?: boolean;
   viewedBy?: Types.ObjectId[];
+  vault?: IMessageVault | null;
   callInfo?: IMessageCallInfo | null;
   ephemeral?: IMessageEphemeral | null;
   silent?: boolean;
@@ -266,6 +288,44 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
     viewedBy: {
       type: [Schema.Types.ObjectId],
       default: [],
+    },
+    vault: {
+      type: new Schema<IMessageVault>(
+        {
+          spotlightMode: { type: Boolean, default: true },
+          watermark: { type: Boolean, default: true },
+          maxViews: { type: Number, default: null },
+          expiresAt: { type: Date, default: null },
+          revokedAt: { type: Date, default: null },
+          revokedReason: {
+            type: String,
+            enum: ['sender_revoked', 'capture_locked'],
+            default: null,
+          },
+          lockOnCapture: { type: Boolean, default: true },
+          viewCount: { type: Number, default: 0 },
+          captureAlerts: {
+            type: [
+              new Schema<IMessageVaultCaptureAlert>(
+                {
+                  userId: { type: String, required: true },
+                  userName: { type: String, required: true },
+                  reason: {
+                    type: String,
+                    enum: ['screenshot_key', 'visibility_hidden', 'context_menu', 'copy_attempt'],
+                    required: true,
+                  },
+                  at: { type: Date, required: true, default: () => new Date() },
+                },
+                { _id: false },
+              ),
+            ],
+            default: [],
+          },
+        },
+        { _id: false },
+      ),
+      default: null,
     },
     callInfo: {
       type: new Schema<IMessageCallInfo>(
@@ -477,6 +537,26 @@ messageSchema.method(
         ? {
             viewOnce: true,
             viewedBy: (this.viewedBy ?? []).map((id) => id.toString()),
+          }
+        : {}),
+      ...(this.vault
+        ? {
+            vault: {
+              spotlightMode: Boolean(this.vault.spotlightMode),
+              watermark: Boolean(this.vault.watermark),
+              maxViews: this.vault.maxViews ?? null,
+              expiresAt: this.vault.expiresAt ? this.vault.expiresAt.toISOString() : null,
+              revokedAt: this.vault.revokedAt ? this.vault.revokedAt.toISOString() : null,
+              revokedReason: this.vault.revokedReason ?? null,
+              lockOnCapture: Boolean(this.vault.lockOnCapture),
+              viewCount: this.vault.viewCount ?? 0,
+              captureAlerts: (this.vault.captureAlerts ?? []).map((a) => ({
+                userId: a.userId,
+                userName: a.userName,
+                reason: a.reason,
+                at: a.at instanceof Date ? a.at.toISOString() : String(a.at),
+              })),
+            } satisfies VaultDTO,
           }
         : {}),
       callInfo: this.callInfo

@@ -144,6 +144,13 @@ export function Composer({
   const [pendingEditImage, setPendingEditImage] = useState<File | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [videoNoteOpen, setVideoNoteOpen] = useState(false);
+  const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
+  const [vaultArmed, setVaultArmed] = useState(false);
+  const [vaultSpotlight, setVaultSpotlight] = useState(true);
+  const [vaultWatermark, setVaultWatermark] = useState(true);
+  const [vaultLockOnCapture, setVaultLockOnCapture] = useState(true);
+  const [vaultMaxViews, setVaultMaxViews] = useState<number | null>(2);
+  const [vaultTtlMinutes, setVaultTtlMinutes] = useState<number | null>(60);
   const [recordPaused, setRecordPaused] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -308,7 +315,10 @@ export function Composer({
       const isImage = uploaded.mime.startsWith('image/');
       const isVideo = uploaded.mime.startsWith('video/');
       const msgType = kind === 'voice' ? 'audio' : isImage ? 'image' : isVideo ? 'video' : 'file';
+      const allowVault =
+        vaultArmed && (msgType === 'image' || msgType === 'file' || msgType === 'video');
       const allowViewOnce =
+        !allowVault &&
         (viewOnce || (kind === 'voice' && viewOnceRef.current)) &&
         (msgType === 'image' || msgType === 'video' || msgType === 'audio');
       const sent = onSendRich(
@@ -328,14 +338,26 @@ export function Composer({
           ephemeralTtlSec: whisperTtl ?? undefined,
           silent: silent || undefined,
           viewOnce: allowViewOnce || undefined,
+          ...(allowVault
+            ? {
+                vault: {
+                  spotlightMode: vaultSpotlight,
+                  watermark: vaultWatermark,
+                  lockOnCapture: vaultLockOnCapture,
+                  maxViews: vaultMaxViews,
+                  ttlMinutes: vaultTtlMinutes,
+                },
+              }
+            : {}),
         },
-        uploaded.url,
+        allowVault ? '' : uploaded.url,
       );
       if (sent) {
         onCancelReply?.();
         setWhisperTtl(null);
         setSilent(false);
         setViewOnce(false);
+        setVaultArmed(false);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Upload failed');
@@ -348,7 +370,7 @@ export function Composer({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.type.startsWith('image/') && file.type !== 'image/gif' && !viewOnce) {
+    if (file.type.startsWith('image/') && file.type !== 'image/gif' && !viewOnce && !vaultArmed) {
       setPendingEditImage(file);
       return;
     }
@@ -1117,6 +1139,16 @@ export function Composer({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => {
+                    setViewOnce(false);
+                    setVaultDialogOpen(true);
+                  }}
+                >
+                  <Lock className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  Zero-Leak Vault (Protected)
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setVaultArmed(false);
                     setViewOnce(true);
                     fileInputRef.current?.click();
                   }}
@@ -1200,6 +1232,87 @@ export function Composer({
       </div>
 
       <CreatePollDialog open={pollOpen} onOpenChange={setPollOpen} onSubmit={handleCreatePoll} />
+      <Dialog open={vaultDialogOpen} onOpenChange={setVaultDialogOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Zero-Leak Vault</DialogTitle>
+            <DialogDescription>
+              Keep permanent ownership of sensitive IDs, quotes, or photos after sending.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <label className="flex items-center justify-between gap-2">
+              <span>Thumb-Spotlight Peek (anti-camera blur)</span>
+              <input
+                type="checkbox"
+                checked={vaultSpotlight}
+                onChange={(e) => setVaultSpotlight(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              <span>Dynamic forensic watermark</span>
+              <input
+                type="checkbox"
+                checked={vaultWatermark}
+                onChange={(e) => setVaultWatermark(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              <span>Auto-lock &amp; alert on capture attempt</span>
+              <input
+                type="checkbox"
+                checked={vaultLockOnCapture}
+                onChange={(e) => setVaultLockOnCapture(e.target.checked)}
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">Max views</span>
+                <select
+                  value={vaultMaxViews === null ? 'none' : String(vaultMaxViews)}
+                  onChange={(e) =>
+                    setVaultMaxViews(e.target.value === 'none' ? null : Number(e.target.value))
+                  }
+                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+                >
+                  <option value="1">1 view</option>
+                  <option value="2">2 views</option>
+                  <option value="5">5 views</option>
+                  <option value="none">Unlimited</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">Auto-expire</span>
+                <select
+                  value={vaultTtlMinutes === null ? 'none' : String(vaultTtlMinutes)}
+                  onChange={(e) =>
+                    setVaultTtlMinutes(e.target.value === 'none' ? null : Number(e.target.value))
+                  }
+                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+                >
+                  <option value="10">10 minutes</option>
+                  <option value="60">1 hour</option>
+                  <option value="1440">24 hours</option>
+                  <option value="none">Never</option>
+                </select>
+              </label>
+            </div>
+            <Button
+              type="button"
+              className="w-full"
+              onClick={() => {
+                setVaultArmed(true);
+                setViewOnce(false);
+                setVaultDialogOpen(false);
+                fileInputRef.current?.click();
+              }}
+            >
+              <Lock className="mr-1.5 size-4" aria-hidden="true" />
+              Choose protected file
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog open={checklistOpen} onOpenChange={setChecklistOpen}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>

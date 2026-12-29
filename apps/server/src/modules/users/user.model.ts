@@ -41,6 +41,7 @@ export interface IUser {
   contactUserIds: Types.ObjectId[];
   closeFriendIds: Types.ObjectId[];
   mutedStatusUserIds: Types.ObjectId[];
+  guardianUserId?: Types.ObjectId | null;
   chatFolders: string[];
   lastSeen?: Date;
   isDemo: boolean;
@@ -184,6 +185,8 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
           disableLinkPreviews: { type: Boolean, default: false },
           hideMessagePreview: { type: Boolean, default: false },
           defaultSecretChats: { type: Boolean, default: false },
+          scamShieldEnabled: { type: Boolean, default: true },
+          blockUnknownScreenShare: { type: Boolean, default: true },
         },
         { _id: false },
       ),
@@ -198,6 +201,8 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
         disableLinkPreviews: false,
         hideMessagePreview: false,
         defaultSecretChats: false,
+        scamShieldEnabled: true,
+        blockUnknownScreenShare: true,
       }),
     },
     blockedUserIds: {
@@ -215,6 +220,11 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
     mutedStatusUserIds: {
       type: [Schema.Types.ObjectId],
       default: [],
+    },
+    guardianUserId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     chatFolders: {
       type: [String],
@@ -291,6 +301,8 @@ userSchema.method(
         disableLinkPreviews: Boolean(this.privacy?.disableLinkPreviews),
         hideMessagePreview: Boolean(this.privacy?.hideMessagePreview),
         defaultSecretChats: Boolean(this.privacy?.defaultSecretChats),
+        scamShieldEnabled: this.privacy?.scamShieldEnabled ?? true,
+        blockUnknownScreenShare: this.privacy?.blockUnknownScreenShare ?? true,
       },
       chatFolders:
         Array.isArray(this.chatFolders) && this.chatFolders.length > 0
@@ -302,6 +314,7 @@ userSchema.method(
       ...(this.isGuest ? { isGuest: true } : {}),
       hasTwoStepPin: Boolean(this.twoStepPinHash),
       passkeyCount: (this.passkeys ?? []).length,
+      guardianUserId: this.guardianUserId ? this.guardianUserId.toString() : null,
     };
   },
 );

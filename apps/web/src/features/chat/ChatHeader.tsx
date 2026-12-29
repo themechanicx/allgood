@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import type { ActiveCallDTO, CallKind, ConversationDTO } from '@chat/shared';
+import { LIVE_DUB_LANGUAGES, type ActiveCallDTO, type CallKind, type ConversationDTO } from '@chat/shared';
 import { useNavStore } from '@/stores/nav';
 import {
   Archive,
@@ -16,6 +16,7 @@ import {
   Image as ImageIcon,
   Images,
   Info,
+  Languages,
   Lock,
   Mail,
   MoreVertical,
@@ -43,6 +44,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { usePreferencesStore } from '@/stores/preferences';
 import { ChatAvatar } from './ChatAvatar';
 import { formatLastSeen, getConversationTitle, getOtherMember } from './format';
 
@@ -112,6 +114,10 @@ export function ChatHeader({
   onOpenGroupInfo,
 }: ChatHeaderProps) {
   const router = useRouter();
+  const chatTranslateLang = usePreferencesStore(
+    (s) => s.perChatTranslateLang[conversation.id] ?? 'off',
+  );
+  const setChatTranslateLang = usePreferencesStore((s) => s.setChatTranslateLang);
   const isGroup = conversation.type === 'group';
   const other = isGroup ? null : getOtherMember(conversation, meId);
   const title = getConversationTitle(conversation, meId);
@@ -382,6 +388,21 @@ export function ChatHeader({
                   Chat bubble theme
                 </DropdownMenuItem>
               ) : null}
+              <DropdownMenuItem
+                onSelect={() => {
+                  const cycle = ['off', 'en', 'hi', 'ta', 'te', 'bn', 'es', 'fr', 'ja'];
+                  const idx = cycle.indexOf(chatTranslateLang);
+                  const next = cycle[(idx + 1) % cycle.length] ?? 'off';
+                  setChatTranslateLang(conversation.id, next === 'off' ? null : next);
+                }}
+              >
+                <Languages className="size-4" aria-hidden="true" />
+                Live translate:{' '}
+                {chatTranslateLang === 'off'
+                  ? 'Off'
+                  : (LIVE_DUB_LANGUAGES.find((l) => l.code === chatTranslateLang)?.label ??
+                    chatTranslateLang.toUpperCase())}
+              </DropdownMenuItem>
               {onExportChatHtml ? (
                 <DropdownMenuItem onSelect={onExportChatHtml}>
                   <Download className="size-4" aria-hidden="true" />

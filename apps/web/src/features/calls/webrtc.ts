@@ -361,6 +361,18 @@ class RelayCallManager {
       if (typeof h.raised === 'boolean') {
         store.setHandRaised(sender, h.raised);
       }
+    } else if (kind === 'caption' && payload && typeof payload === 'object') {
+      const c = payload as { id?: unknown; text?: unknown; lang?: unknown; isFinal?: unknown };
+      if (typeof c.id === 'string' && typeof c.text === 'string' && c.text.trim()) {
+        store.addCaption({
+          id: c.id.slice(0, 64),
+          fromUserId: sender,
+          text: c.text.trim().slice(0, 600),
+          lang: typeof c.lang === 'string' ? c.lang.slice(0, 16) : 'en',
+          isFinal: c.isFinal !== false,
+          at: Date.now(),
+        });
+      }
     }
   }
 
@@ -992,8 +1004,18 @@ class RelayCallManager {
   sendCollab(kind: 'reaction', payload: { emoji: string }): void;
   sendCollab(kind: 'hand', payload: { raised: boolean }): void;
   sendCollab(
+    kind: 'caption',
+    payload: { id: string; text: string; lang: string; isFinal: boolean },
+  ): void;
+  sendCollab(
     kind: CallCollabInput['kind'],
-    payload: StrokePayload | Record<string, unknown> | NotePayload | { emoji: string } | { raised: boolean },
+    payload:
+      | StrokePayload
+      | Record<string, unknown>
+      | NotePayload
+      | { emoji: string }
+      | { raised: boolean }
+      | { id: string; text: string; lang: string; isFinal: boolean },
   ): void {
     const call = useCallStore.getState().activeCall;
     if (!call) return;

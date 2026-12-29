@@ -155,6 +155,28 @@ export const privacySettingsSchema = z.object({
   disableLinkPreviews: z.boolean().optional(),
   hideMessagePreview: z.boolean().optional(),
   defaultSecretChats: z.boolean().optional(),
+  scamShieldEnabled: z.boolean().optional(),
+  blockUnknownScreenShare: z.boolean().optional(),
+});
+
+export const setGuardianSchema = z.object({
+  guardianUserId: nonEmptyId.nullable(),
+});
+
+export const scamAlertSchema = z.object({
+  source: z.enum(['call', 'message']),
+  category: z.enum([
+    'digital_arrest',
+    'otp_remote_access',
+    'upi_payment_trap',
+    'malicious_link',
+  ]),
+  score: z.number().int().min(1).max(100),
+  signals: z.array(z.string().trim().min(1).max(140)).max(6).default([]),
+  excerpt: z.string().trim().max(400).default(''),
+  suspectUserId: nonEmptyId.optional(),
+  conversationId: nonEmptyId.optional(),
+  callId: z.string().trim().min(1).max(120).optional(),
 });
 
 export const autoBackupModeSchema = z.enum(['off', 'daily', 'weekly']);
@@ -621,6 +643,20 @@ export const encryptedPayloadSchema = z.object({
   ciphertextB64: z.string().min(16).max(60_000),
 });
 
+export const vaultInputSchema = z.object({
+  spotlightMode: z.boolean().default(true),
+  watermark: z.boolean().default(true),
+  maxViews: z.number().int().min(1).max(20).nullable().optional(),
+  ttlMinutes: z.number().int().min(1).max(43_200).nullable().optional(),
+  lockOnCapture: z.boolean().default(true),
+});
+
+export const vaultCaptureAlertSchema = z.object({
+  reason: z
+    .enum(['screenshot_key', 'visibility_hidden', 'context_menu', 'copy_attempt'])
+    .default('screenshot_key'),
+});
+
 export const sendMessageSchema = z
   .object({
     conversationId: nonEmptyId,
@@ -645,6 +681,7 @@ export const sendMessageSchema = z
     poll: pollInputSchema.optional(),
     checklist: checklistInputSchema.optional(),
     viewOnce: z.boolean().optional(),
+    vault: vaultInputSchema.optional(),
     event: eventInputSchema.optional(),
     location: locationInputSchema.optional(),
     contactCard: contactCardInputSchema.optional(),
@@ -692,6 +729,22 @@ export const sendMessageSchema = z
         path: ['viewOnce'],
         message: 'View-once is only supported for image, video, and voice messages',
       });
+    }
+    if (val.vault) {
+      if (val.type !== 'image' && val.type !== 'file' && val.type !== 'video') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['vault'],
+          message: 'Zero-Leak Vault is only supported for image, video, and document files',
+        });
+      }
+      if (val.viewOnce) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['vault'],
+          message: 'Cannot combine Zero-Leak Vault with view-once mode',
+        });
+      }
     }
     if (val.type === 'event' && !val.event) {
       ctx.addIssue({
@@ -865,6 +918,16 @@ export const callCollabSchema = z.discriminatedUnion('kind', [
     kind: z.literal('hand'),
     payload: z.object({
       raised: z.boolean(),
+    }),
+  }),
+  z.object({
+    callId: nonEmptyId,
+    kind: z.literal('caption'),
+    payload: z.object({
+      id: z.string().trim().min(1).max(64),
+      text: z.string().trim().min(1).max(600),
+      lang: z.string().trim().min(2).max(16).default('en'),
+      isFinal: z.boolean().default(true),
     }),
   }),
 ]);
@@ -1175,9 +1238,15 @@ export const appointmentInputSchema = z.object({
 
 export const aiTextSchema = z.object({
   text: z.string().trim().min(1).max(8000),
+  sourceLang: z.string().trim().min(2).max(16).optional(),
   targetLang: z.string().trim().min(2).max(40).optional(),
   instruction: z.string().trim().max(200).optional(),
 });
+
+export type VaultInput = z.infer<typeof vaultInputSchema>;
+export type VaultCaptureAlertInput = z.infer<typeof vaultCaptureAlertSchema>;
+export type SetGuardianInput = z.infer<typeof setGuardianSchema>;
+export type ScamAlertInput = z.infer<typeof scamAlertSchema>;
 
 export type CreateBotInput = z.infer<typeof createBotSchema>;
 export type UpdateBotInput = z.infer<typeof updateBotSchema>;

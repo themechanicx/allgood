@@ -17,6 +17,8 @@ import type {
   PollInput,
   ScheduledMessageDTO,
   StickerDTO,
+  VaultCaptureAlertDTO,
+  VaultInput,
 } from '@chat/shared';
 import mongoose, { type Types } from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
@@ -55,6 +57,8 @@ function escapeRegExp(value: string): string {
 export function buildLastMessageSnapshot(doc: MessageDocument) {
   const fallbackText = doc.encryptedPayload
     ? 'Encrypted message'
+    : doc.vault
+      ? 'Zero-Leak Vault file'
       : doc.viewOnce
         ? doc.type === 'video'
           ? 'View-once video'
@@ -110,6 +114,7 @@ export interface CreateMessageInput {
   poll?: PollInput;
   checklist?: ChecklistInput;
   viewOnce?: boolean;
+  vault?: VaultInput;
   event?: EventInput;
   location?: LocationInput;
   contactCard?: ContactCardDTO;
@@ -192,6 +197,31 @@ export interface MessageService {
     conversationId: string,
     messageId: string,
   ): Promise<{ url: string; mime: string; name: string; message: MessageDTO }>;
+  openVaultMedia(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<{
+    url: string;
+    mime: string;
+    name: string;
+    watermarkText: string;
+    spotlightMode: boolean;
+    watermark: boolean;
+    lockOnCapture: boolean;
+    message: MessageDTO;
+  }>;
+  revokeVaultMedia(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<MessageDTO>;
+  reportVaultCaptureAttempt(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    reason: VaultCaptureAlertDTO['reason'],
+  ): Promise<MessageDTO>;
   createReminder(
     actorId: string,
     conversationId: string,
@@ -260,7 +290,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     if (docs.length === 0) return [];
 
     const keys = docs
-      .filter((d) => !d.deletedAt && !d.viewOnce && d.attachment?.key)
+      .filter((d) => !d.deletedAt && !d.viewOnce && !d.vault && d.attachment?.key)
       .map((d) => d.attachment!.key);
 
     const [urlMap, starredSet] = await Promise.all([
@@ -279,9 +309,10 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         !doc.ephemeral?.expiresAt &&
         doc.senderId?.toString() !== viewerUserId;
       const isViewOnce = Boolean(doc.viewOnce) && !doc.deletedAt;
+      const isVault = Boolean(doc.vault) && !doc.deletedAt;
       const isSender = Boolean(viewerUserId) && doc.senderId?.toString() === viewerUserId;
       const attachmentUrl =
-        !doc.deletedAt && !isLockedForViewer && !isViewOnce && doc.attachment?.key
+        !doc.deletedAt && !isLockedForViewer && !isViewOnce && !isVault && doc.attachment?.key
           ? (urlMap.get(doc.attachment.key) ?? '')
           : null;
       const dto = doc.toDTO({
@@ -291,6 +322,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       // Redact unrevealed whisper content server-side so recipients cannot sniff any payload before reveal.
       if (isLockedForViewer) {
         return redactUnrevealedWhisper(dto);
+      }
+      if (isVault && dto.attachment) {
+        dto.attachment = { ...dto.attachment, url: '' };
       }
       if (isViewOnce) {
         if (dto.attachment) {
@@ -378,6 +412,25 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
           ),
         }
       : null;
+
+    const vaultData =
+      input.vault &&
+      (input.type === 'image' || input.type === 'file' || input.type === 'video') &&
+      input.attachment
+        ? {
+            spotlightMode: input.vault.spotlightMode ?? true,
+            watermark: input.vault.watermark ?? true,
+            maxViews: input.vault.maxViews ?? null,
+            expiresAt: input.vault.ttlMinutes
+              ? new Date(Date.now() + input.vault.ttlMinutes * 60_000)
+              : null,
+            revokedAt: null,
+            revokedReason: null,
+            lockOnCapture: input.vault.lockOnCapture ?? true,
+            viewCount: 0,
+            captureAlerts: [],
+          }
+        : null;
 
     const ephemeralData =
       input.ephemeralTtlSec && (input.ephemeralTtlSec === 30 || input.ephemeralTtlSec === 300)
@@ -471,10 +524,12 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         poll: pollData,
         checklist: checklistData,
         viewOnce: Boolean(
-          input.viewOnce &&
+          !vaultData &&
+            input.viewOnce &&
             (input.type === 'image' || input.type === 'video' || input.type === 'audio'),
         ),
         viewedBy: [],
+        vault: vaultData,
         event: eventData,
         callInfo: callInfoData,
         ephemeral: resolvedEphemeral,
@@ -1045,6 +1100,165 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     };
   }
 
+  async function openVaultMedia(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<{
+    url: string;
+    mime: string;
+    name: string;
+    watermarkText: string;
+    spotlightMode: boolean;
+    watermark: boolean;
+    lockOnCapture: boolean;
+    message: MessageDTO;
+  }> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid }).exec();
+    if (!msg || !msg.vault || msg.deletedAt || !msg.attachment?.key) {
+      throw new HttpError(404, 'NOT_FOUND', 'Zero-Leak Vault file not found');
+    }
+    if (msg.vault.revokedAt) {
+      throw new HttpError(410, 'VAULT_REVOKED', 'Access to this Zero-Leak Vault file was revoked');
+    }
+    if (msg.vault.expiresAt && msg.vault.expiresAt.getTime() <= Date.now()) {
+      throw new HttpError(410, 'VAULT_EXPIRED', 'This Zero-Leak Vault file has expired');
+    }
+
+    const isSender = msg.senderId?.toString() === actorHex;
+    let updatedDoc = msg;
+    if (!isSender) {
+      const guardFilter: Record<string, unknown> = {
+        _id: msgOid,
+        conversationId: convOid,
+        'vault.revokedAt': null,
+      };
+      if (typeof msg.vault.maxViews === 'number' && msg.vault.maxViews > 0) {
+        guardFilter['vault.viewCount'] = { $lt: msg.vault.maxViews };
+      }
+      const bumped = await Message.findOneAndUpdate(
+        guardFilter,
+        { $inc: { 'vault.viewCount': 1 } },
+        { new: true },
+      ).exec();
+      if (!bumped) {
+        throw new HttpError(
+          410,
+          'VAULT_LIMIT_REACHED',
+          'Maximum view limit reached for this Zero-Leak Vault file',
+        );
+      }
+      updatedDoc = bumped;
+    }
+
+    const viewer = await User.findById(actorOid, { name: 1 }).lean();
+    const viewerName = (viewer?.name || 'Viewer').trim();
+    const ts = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+    const watermarkText = `${viewerName} • ${actorHex.slice(-6).toUpperCase()} • ${ts}`;
+
+    const url = storage ? await storage.getDownloadUrl(updatedDoc.attachment!.key) : '';
+    const dto = await hydrateMessage(updatedDoc, actorHex);
+    if (!isSender) {
+      emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+    }
+
+    return {
+      url,
+      mime: updatedDoc.attachment!.mime,
+      name: updatedDoc.attachment!.name,
+      watermarkText,
+      spotlightMode: Boolean(updatedDoc.vault!.spotlightMode),
+      watermark: Boolean(updatedDoc.vault!.watermark),
+      lockOnCapture: Boolean(updatedDoc.vault!.lockOnCapture),
+      message: dto,
+    };
+  }
+
+  async function revokeVaultMedia(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid }).exec();
+    if (!msg || !msg.vault || msg.deletedAt) {
+      throw new HttpError(404, 'NOT_FOUND', 'Zero-Leak Vault file not found');
+    }
+    if (!msg.senderId || msg.senderId.toString() !== actorId) {
+      throw new HttpError(403, 'FORBIDDEN', 'Only the sender can revoke a Zero-Leak Vault file');
+    }
+    const keyToDelete = msg.attachment?.key;
+    msg.vault.revokedAt = new Date();
+    msg.vault.revokedReason = 'sender_revoked';
+    msg.markModified('vault');
+    await msg.save();
+    if (keyToDelete && storage) {
+      await storage.deleteKeys([keyToDelete]).catch(() => undefined);
+    }
+    const dto = await hydrateMessage(msg, actorId);
+    emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+    return dto;
+  }
+
+  async function reportVaultCaptureAttempt(
+    actorId: string,
+    conversationId: string,
+    messageId: string,
+    reason: VaultCaptureAlertDTO['reason'],
+  ): Promise<MessageDTO> {
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const msgOid = parseObjectId(messageId, 'message ID');
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const msg = await Message.findOne({ _id: msgOid, conversationId: convOid }).exec();
+    if (!msg || !msg.vault || msg.deletedAt) {
+      throw new HttpError(404, 'NOT_FOUND', 'Zero-Leak Vault file not found');
+    }
+    const viewer = await User.findById(actorOid, { name: 1 }).lean();
+    const viewerName = (viewer?.name || 'Viewer').trim();
+    const isSender = msg.senderId?.toString() === actorId;
+
+    const alerts = [
+      ...(msg.vault.captureAlerts ?? []).slice(-19),
+      { userId: actorId, userName: viewerName, reason, at: new Date() },
+    ];
+    msg.vault.captureAlerts = alerts;
+
+    let keyToDelete: string | undefined;
+    if (!isSender && msg.vault.lockOnCapture && !msg.vault.revokedAt) {
+      msg.vault.revokedAt = new Date();
+      msg.vault.revokedReason = 'capture_locked';
+      keyToDelete = msg.attachment?.key;
+    }
+    msg.markModified('vault');
+    await msg.save();
+    if (keyToDelete && storage) {
+      await storage.deleteKeys([keyToDelete]).catch(() => undefined);
+    }
+
+    const dto = await hydrateMessage(msg, actorId);
+    emitter?.toConversation(convOid.toString(), 'message:updated', dto);
+
+    if (!isSender && msg.senderId && pushService?.enabled) {
+      void pushService
+        .notifyUser(msg.senderId.toString(), {
+          title: 'Zero-Leak Vault Alert',
+          body: `${viewerName} triggered a capture alert (${reason.replace('_', ' ')}).${msg.vault.lockOnCapture ? ' File auto-locked.' : ''}`,
+          url: `/chat/${convOid.toString()}`,
+          tag: `vault-${msg._id.toString()}`,
+          urgency: 'high',
+          ttl: 600,
+        })
+        .catch(() => undefined);
+    }
+    return dto;
+  }
+
   async function createReminder(
     actorId: string,
     conversationId: string,
@@ -1577,6 +1791,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     if (source.viewOnce) {
       throw new HttpError(400, 'BAD_REQUEST', 'View-once media cannot be forwarded');
     }
+    if (source.vault) {
+      throw new HttpError(400, 'BAD_REQUEST', 'Zero-Leak Vault files cannot be forwarded');
+    }
     if (source.ephemeral) {
       throw new HttpError(400, 'BAD_REQUEST', 'Whisper messages cannot be forwarded');
     }
@@ -1691,6 +1908,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     deleteMessageForMe,
     updateChecklist,
     openViewOnce,
+    openVaultMedia,
+    revokeVaultMedia,
+    reportVaultCaptureAttempt,
     createReminder,
     listReminders,
     cancelReminder,

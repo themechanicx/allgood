@@ -29,6 +29,8 @@ export interface PrivacySettingsDTO {
   disableLinkPreviews?: boolean;
   hideMessagePreview?: boolean;
   defaultSecretChats?: boolean;
+  scamShieldEnabled?: boolean;
+  blockUnknownScreenShare?: boolean;
 }
 
 export interface DeviceSessionDTO {
@@ -76,6 +78,37 @@ export interface EventDTO {
   rsvps: EventRsvpsDTO;
 }
 
+export interface VaultCaptureAlertDTO {
+  userId: string;
+  userName: string;
+  reason: 'screenshot_key' | 'visibility_hidden' | 'context_menu' | 'copy_attempt';
+  at: string;
+}
+
+export interface VaultDTO {
+  spotlightMode: boolean;
+  watermark: boolean;
+  maxViews: number | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revokedReason?: 'sender_revoked' | 'capture_locked' | null;
+  lockOnCapture: boolean;
+  viewCount: number;
+  captureAlerts: VaultCaptureAlertDTO[];
+}
+
+export interface ScamAlertEventDTO {
+  fromUserId: string;
+  fromUserName: string;
+  source: 'call' | 'message';
+  category: 'digital_arrest' | 'otp_remote_access' | 'upi_payment_trap' | 'malicious_link';
+  score: number;
+  signals: string[];
+  excerpt: string;
+  conversationId: string | null;
+  createdAt: string;
+}
+
 export interface MessageRevisionDTO {
   text: string;
   editedAt: string;
@@ -113,6 +146,8 @@ export interface PublicUser {
   isGuest?: boolean;
   hasTwoStepPin?: boolean;
   passkeyCount?: number;
+  guardianUserId?: string | null;
+  guardianName?: string | null;
 }
 
 export interface AuthProvidersDTO {
@@ -495,6 +530,7 @@ export interface MessageDTO {
   viewOnce?: boolean;
   viewOnceState?: 'unopened' | 'opened' | 'sent' | null;
   viewedBy?: string[];
+  vault?: VaultDTO | null;
   callInfo?: CallInfoDTO | null;
   ephemeral?: EphemeralDTO | null;
   silent?: boolean;
@@ -875,6 +911,7 @@ export interface ServerToClientEvents {
     call: ActiveCallDTO | null;
   }) => void;
   'reminder:due': (payload: MessageReminderDTO) => void;
+  'safety:scam-alert': (payload: ScamAlertEventDTO) => void;
 }
 
 export interface MergeAccountResultDTO {

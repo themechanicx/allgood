@@ -277,6 +277,22 @@ export function createApp(deps: AppDeps): express.Express {
     createSafetyRouter({
       redis: deps.redis,
       requireAuth,
+      emitter,
+      pushService,
+      conversationService,
+      messageService,
+    }),
+  );
+
+  app.use(
+    '/api/safety',
+    createSafetyRouter({
+      redis: deps.redis,
+      requireAuth,
+      emitter,
+      pushService,
+      conversationService,
+      messageService,
     }),
   );
 
@@ -395,7 +411,7 @@ export function createApp(deps: AppDeps): express.Express {
     }),
   );
 
-  app.use('/api/ai', createAiRouter({ requireAuth }));
+  app.use('/api/ai', createAiRouter({ requireAuth, redis: deps.redis, fetchFn: deps.fetchFn }));
   app.use('/api/link-preview', createLinkPreviewRouter({ requireAuth, redis: deps.redis }));
 
   app.use(

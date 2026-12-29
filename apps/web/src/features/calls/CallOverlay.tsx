@@ -2,9 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  analyzeScamText,
+  LIVE_DUB_LANGUAGES,
+  type PublicUser,
+  type ScamAnalysisResult,
+} from '@chat/shared';
+import {
   ChevronDown,
   CircleDot,
   Hand,
+  Languages,
   Lock,
   Maximize2,
   Mic,
@@ -15,6 +22,7 @@ import {
   Phone,
   PhoneOff,
   Settings2,
+  ShieldAlert,
   Signal,
   Smile,
   SwitchCamera,
@@ -24,6 +32,8 @@ import {
   Volume2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { apiFetch } from '@/lib/api';
+import { speakTranslated, translateText } from '@/lib/translate';
 import {
   Dialog,
   DialogContent,
@@ -244,6 +254,8 @@ export function CallOverlay() {
   const collabOpen = useCallStore((s) => s.collabOpen);
   const floatingReactions = useCallStore((s) => s.floatingReactions);
   const raisedHands = useCallStore((s) => s.raisedHands);
+  const captions = useCallStore((s) => s.captions);
+  const updateCaptionTranslation = useCallStore((s) => s.updateCaptionTranslation);
   const statusText = useCallStore((s) => s.statusText);
   const mediaError = useCallStore((s) => s.mediaError);
   const setMinimized = useCallStore((s) => s.setMinimized);
@@ -266,6 +278,17 @@ export function CallOverlay() {
   const [videoFilter, setVideoFilter] = useState<'none' | 'low-light' | 'warm' | 'bw' | 'soft-blur'>('none');
   const [noiseSuppressed, setNoiseSuppressed] = useState(true);
   const [consentOpen, setConsentOpen] = useState(false);
+  const [liveDubOpen, setLiveDubOpen] = useState(false);
+  const [liveDubActive, setLiveDubActive] = useState(false);
+  const [speakLang, setSpeakLang] = useState('hi');
+  const [targetLang, setTargetLang] = useState('en');
+  const [dubAudioEnabled, setDubAudioEnabled] = useState(true);
+  const [contactIds, setContactIds] = useState<Set<string> | null>(null);
+  const [scamAlert, setScamAlert] = useState<ScamAnalysisResult | null>(null);
+  const [scamAlertExcerpt, setScamAlertExcerpt] = useState('');
+  const [guardianSent, setGuardianSent] = useState(false);
+  const translatedIdsRef = useRef<Set<string>>(new Set());
+  const dubRecogRef = useRef<{ stop: () => void } | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
 
@@ -296,6 +319,18 @@ export function CallOverlay() {
     if (!activeCall) {
       setMoreOpen(false);
       setSpeakerOn(true);
+      setLiveDubOpen(false);
+      setLiveDubActive(false);
+      setScamAlert(null);
+      setScamAlertExcerpt('');
+      setGuardianSent(false);
+      translatedIdsRef.current.clear();
+      try {
+        dubRecogRef.current?.stop();
+      } catch {
+        // Ignore teardown errors.
+      }
+      dubRecogRef.current = null;
       const rec = recorderRef.current;
       if (rec && rec.state !== 'inactive') {
         recorderRef.current = null;
@@ -316,6 +351,160 @@ export function CallOverlay() {
   const isRinging = Boolean(activeCall && !activeCall.connectedAt && peers.length === 0);
   const anyTargetOnline = ringingTargets.length === 0 || ringingTargets.some((t) => t.online);
   const anyAudioBlocked = Object.values(blockedPeers).some(Boolean);
+  const peerId1to1 = !isGroup ? (peers[0]?.userId ?? primaryTarget?.userId ?? null) : null;
+  const isUnknownCaller = Boolean(
+    activeCall &&
+      !isGroup &&
+      !me?.isDemo &&
+      peerId1to1 &&
+      contactIds !== null &&
+      !contactIds.has(peerId1to1),
+  );
+  const scamShieldEnabled = me?.privacy?.scamShieldEnabled ?? true;
+  const blockUnknownScreenShare = me?.privacy?.blockUnknownScreenShare ?? true;
+
+  // Lazily fetch saved contacts so Family Scam Shield can spot unknown 1:1 callers.
+  useEffect(() => {
+    if (!activeCall || me?.isDemo || me?.isGuest) {
+      setContactIds(null);
+      return;
+    }
+    let cancelled = false;
+    void apiFetch<PublicUser[]>('/api/contacts')
+      .then((list) => {
+        if (!cancelled) setContactIds(new Set((list ?? []).map((u) => u.id)));
+      })
+      .catch(() => {
+        if (!cancelled) setContactIds(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCall?.callId, me?.isDemo, me?.isGuest]);
+
+  // Run SpeechRecognition when Live Dub is turned on during a connected call.
+  useEffect(() => {
+    if (!activeCall?.connectedAt || !liveDubActive) {
+      try {
+        dubRecogRef.current?.stop();
+      } catch {
+        // Ignore stop errors.
+      }
+      dubRecogRef.current = null;
+      return;
+    }
+    interface SrLike {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((ev: { resultIndex?: number; results: ArrayLike<ArrayLike<{ transcript?: string }> & { isFinal?: boolean }> }) => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SrLike;
+      webkitSpeechRecognition?: new () => SrLike;
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) {
+      toast.info('Live speech capture is unavailable in this browser — remote captions still translate.');
+      return;
+    }
+    let stopped = false;
+    const langMeta = LIVE_DUB_LANGUAGES.find((l) => l.code === speakLang);
+    const sr = new SR();
+    sr.lang = langMeta?.bcp47 ?? 'en-US';
+    sr.continuous = true;
+    sr.interimResults = false;
+    sr.onresult = (ev) => {
+      for (let i = ev.resultIndex ?? 0; i < ev.results.length; i += 1) {
+        const res = ev.results[i];
+        const text = res?.[0]?.transcript?.trim();
+        if (!text) continue;
+        const id = `cap-${Date.now()}-${i}`;
+        callManager.sendCollab('caption', { id, text, lang: speakLang, isFinal: true });
+      }
+    };
+    sr.onend = () => {
+      if (!stopped) {
+        try {
+          sr.start();
+        } catch {
+          // Ignore restart race errors.
+        }
+      }
+    };
+    try {
+      sr.start();
+      dubRecogRef.current = sr;
+    } catch {
+      toast.error('Could not start Live Dub speech recognition');
+    }
+    return () => {
+      stopped = true;
+      try {
+        sr.stop();
+      } catch {
+        // Ignore stop errors.
+      }
+      dubRecogRef.current = null;
+    };
+  }, [activeCall?.connectedAt, liveDubActive, speakLang]);
+
+  // Translate incoming remote captions + run Family Scam Shield analysis on final captions.
+  useEffect(() => {
+    if (!activeCall || captions.length === 0) return;
+    const latest = captions[captions.length - 1];
+    if (!latest || latest.fromUserId === me?.id) return;
+
+    if (scamShieldEnabled && latest.isFinal) {
+      const check = analyzeScamText(latest.text);
+      if (check.level === 'danger') {
+        setScamAlert(check);
+        setScamAlertExcerpt(latest.text.slice(0, 180));
+        if (!guardianSent && me?.guardianUserId && check.category) {
+          setGuardianSent(true);
+          void apiFetch('/api/safety/scam-alert', {
+            method: 'POST',
+            body: JSON.stringify({
+              source: 'call',
+              category: check.category,
+              score: check.score,
+              signals: check.signals,
+              excerpt: latest.text.slice(0, 180),
+              suspectUserId: latest.fromUserId,
+              conversationId: activeCall.conversationId,
+              callId: activeCall.callId,
+            }),
+          }).catch(() => undefined);
+        }
+      }
+    }
+
+    if (!liveDubActive || translatedIdsRef.current.has(latest.id)) return;
+    translatedIdsRef.current.add(latest.id);
+    const tgtMeta = LIVE_DUB_LANGUAGES.find((l) => l.code === targetLang);
+    void translateText(latest.text, targetLang, latest.lang).then((res) => {
+      if (res.result) {
+        updateCaptionTranslation(latest.id, res.result, targetLang);
+        if (dubAudioEnabled && latest.isFinal && !res.unavailable && res.result !== latest.text) {
+          speakTranslated(res.result, tgtMeta?.bcp47 ?? 'en-US');
+        }
+      }
+    });
+  }, [
+    activeCall,
+    captions,
+    dubAudioEnabled,
+    guardianSent,
+    liveDubActive,
+    me?.guardianUserId,
+    me?.id,
+    scamShieldEnabled,
+    targetLang,
+    updateCaptionTranslation,
+  ]);
   const isVideoMode = Boolean(
     activeCall &&
       (activeCall.kind === 'video' ||
@@ -860,6 +1049,78 @@ export function CallOverlay() {
             </div>
           )}
 
+          {/* Family Scam Shield Alert Banner */}
+          {scamAlert ? (
+            <div
+              role="alert"
+              className="pointer-events-auto absolute top-16 right-4 left-4 z-40 mx-auto max-w-lg rounded-2xl border border-rose-400 bg-rose-950/95 p-3 text-white shadow-2xl backdrop-blur-md"
+            >
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="mt-0.5 size-5 shrink-0 text-rose-300" aria-hidden="true" />
+                <div className="min-w-0 flex-1 text-xs">
+                  <p className="font-bold text-rose-100">
+                    {scamAlert.headline} ({scamAlert.score}/100)
+                  </p>
+                  <p className="mt-0.5 text-rose-100/90">{scamAlert.advice}</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const suspectId = peerId1to1;
+                        callManager.endCall();
+                        if (suspectId) {
+                          void apiFetch(`/api/users/me/blocks/${encodeURIComponent(suspectId)}`, {
+                            method: 'POST',
+                          })
+                            .then(() => toast.success('Call ended and caller blocked'))
+                            .catch(() => undefined);
+                        }
+                      }}
+                      className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-400"
+                    >
+                      End Call &amp; Block
+                    </button>
+                    <button
+                      type="button"
+                      disabled={guardianSent}
+                      onClick={() => {
+                        if (!scamAlert.category) return;
+                        setGuardianSent(true);
+                        void apiFetch<{ guardianNotified: boolean; guardianName: string | null }>(
+                          '/api/safety/scam-alert',
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              source: 'call',
+                              category: scamAlert.category,
+                              score: scamAlert.score,
+                              signals: scamAlert.signals,
+                              excerpt: scamAlertExcerpt,
+                              suspectUserId: peerId1to1 ?? undefined,
+                              conversationId: activeCall.conversationId,
+                              callId: activeCall.callId,
+                            }),
+                          },
+                        )
+                          .then((res) =>
+                            toast.success(
+                              res.guardianNotified
+                                ? `Alerted Family Guardian (${res.guardianName ?? 'guardian'})`
+                                : 'Logged scam alert',
+                            ),
+                          )
+                          .catch(() => setGuardianSent(false));
+                      }}
+                      className="rounded-lg border border-rose-300/60 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/10 disabled:opacity-60"
+                    >
+                      {guardianSent ? 'Guardian Alerted' : 'Alert Family Guardian'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           {/* Floating Call Reactions */}
           {floatingReactions.length > 0 ? (
             <div
@@ -879,6 +1140,79 @@ export function CallOverlay() {
 
           {/* Sleek Floating WhatsApp-Style Bottom Dock */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            {liveDubActive && captions.length > 0 ? (
+              <div
+                aria-live="polite"
+                className="pointer-events-none max-w-lg rounded-2xl border border-white/15 bg-black/75 px-3.5 py-2 text-center text-white shadow-xl backdrop-blur-md"
+              >
+                {captions.slice(-2).map((c) => (
+                  <div key={c.id} className="py-0.5">
+                    {c.translatedText ? (
+                      <>
+                        <p className="text-sm font-semibold text-emerald-300">{c.translatedText}</p>
+                        <p className="text-[11px] text-white/65">{c.text}</p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-white/90">{c.text}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {liveDubOpen ? (
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#182229]/95 px-3 py-2 text-xs text-white shadow-2xl backdrop-blur-md">
+                <label className="flex items-center gap-1">
+                  <span className="text-white/65">Speak</span>
+                  <select
+                    value={speakLang}
+                    onChange={(e) => setSpeakLang(e.target.value)}
+                    className="rounded bg-black/40 px-1.5 py-1 text-xs text-white"
+                  >
+                    {LIVE_DUB_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-1">
+                  <span className="text-white/65">Hear</span>
+                  <select
+                    value={targetLang}
+                    onChange={(e) => setTargetLang(e.target.value)}
+                    className="rounded bg-black/40 px-1.5 py-1 text-xs text-white"
+                  >
+                    {LIVE_DUB_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setDubAudioEnabled((v) => !v)}
+                  className={cn(
+                    'rounded-lg px-2 py-1 text-[11px] font-medium',
+                    dubAudioEnabled ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/10 text-white/75',
+                  )}
+                >
+                  {dubAudioEnabled ? 'Dub Audio ON' : 'Captions only'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLiveDubActive((v) => !v)}
+                  className={cn(
+                    'rounded-lg px-2.5 py-1 text-[11px] font-semibold',
+                    liveDubActive ? 'bg-emerald-500 text-black' : 'bg-white/15 text-white hover:bg-white/25',
+                  )}
+                >
+                  {liveDubActive ? 'Stop Dub' : 'Start Live Dub'}
+                </button>
+              </div>
+            ) : null}
+
             {reactOpen ? (
               <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/10 bg-[#182229]/95 px-3 py-1.5 shadow-2xl backdrop-blur-md">
                 {['👍', '❤️', '😂', '😮', '👏', '🎉'].map((emoji) => (
@@ -919,11 +1253,34 @@ export function CallOverlay() {
             ) : null}
 
             {moreOpen ? (
-              <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-white/10 bg-[#182229]/95 px-3 py-2 shadow-2xl backdrop-blur-md">
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#182229]/95 px-3 py-2 shadow-2xl backdrop-blur-md">
                 <button
                   type="button"
                   onClick={() => {
                     setMoreOpen(false);
+                    setLiveDubOpen((v) => !v);
+                  }}
+                  aria-label="Relay Live Dub translation"
+                  className={cn(
+                    'flex flex-col items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-medium transition-colors',
+                    liveDubActive || liveDubOpen
+                      ? 'bg-[#25D366]/20 text-[#25D366]'
+                      : 'text-white/90 hover:bg-white/10',
+                  )}
+                >
+                  <Languages className="size-4.5" aria-hidden="true" />
+                  <span>Live Dub</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    if (blockUnknownScreenShare && isUnknownCaller && !mediaState.screenSharing) {
+                      toast.warning(
+                        'Scam Shield blocked screen sharing with an unknown caller. Save them as a contact first or turn off this protection in Settings > Security.',
+                      );
+                      return;
+                    }
                     void callManager.toggleScreenShare();
                   }}
                   aria-label="Share screen"

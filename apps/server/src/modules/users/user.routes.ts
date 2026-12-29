@@ -3,6 +3,7 @@ import {
   cloudBackupInputSchema,
   normalizePhone,
   restoreBackupSchema,
+  setGuardianSchema,
   twoStepDisableSchema,
   twoStepEnableSchema,
   updateFoldersSchema,
@@ -13,6 +14,7 @@ import {
   type CloudBackupInput,
   type RestoreBackupInput,
   type RestoreBackupResultDTO,
+  type SetGuardianInput,
   type StorageBreakdownDTO,
   type TwoStepDisableInput,
   type TwoStepEnableInput,
@@ -226,6 +228,10 @@ export function createUserRouter({
             input.privacy.hideMessagePreview ?? user.privacy?.hideMessagePreview ?? false,
           defaultSecretChats:
             input.privacy.defaultSecretChats ?? user.privacy?.defaultSecretChats ?? false,
+          scamShieldEnabled:
+            input.privacy.scamShieldEnabled ?? user.privacy?.scamShieldEnabled ?? true,
+          blockUnknownScreenShare:
+            input.privacy.blockUnknownScreenShare ?? user.privacy?.blockUnknownScreenShare ?? true,
         };
       }
 
@@ -945,6 +951,53 @@ export function createUserRouter({
         conversations: items,
       };
       res.status(200).json(dto);
+    }),
+  );
+
+  router.patch(
+    '/me/guardian',
+    requireAuth,
+    validate(setGuardianSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const { guardianUserId } = req.body as SetGuardianInput;
+
+      const user = await User.findById(actorOid).exec();
+      if (!user) {
+        throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      }
+
+      if (guardianUserId === null) {
+        user.guardianUserId = null;
+        await user.save();
+        const avatarUrl =
+          user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
+        const pub = user.toPublic(avatarUrl);
+        emitter?.toUser(req.userId, 'user:updated', pub);
+        res.status(200).json({ guardianUserId: null, guardianName: null });
+        return;
+      }
+
+      if (guardianUserId === req.userId) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Choose someone else as your Family Guardian');
+      }
+      const guardianOid = parseObjectId(guardianUserId, 'guardian user ID');
+      const guardian = await User.findById(guardianOid, { name: 1, isBot: 1, isGuest: 1 }).lean();
+      if (!guardian || guardian.isBot || guardian.isGuest) {
+        throw new HttpError(404, 'NOT_FOUND', 'Guardian user not found');
+      }
+      user.guardianUserId = guardianOid;
+      await user.save();
+      const avatarUrl =
+        user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
+      emitter?.toUser(req.userId, 'user:updated', {
+        ...user.toPublic(avatarUrl),
+        guardianName: guardian.name,
+      });
+      res.status(200).json({ guardianUserId, guardianName: guardian.name });
     }),
   );
 

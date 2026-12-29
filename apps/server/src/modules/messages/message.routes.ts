@@ -5,12 +5,14 @@ import {
   liveLocationUpdateSchema,
   rsvpSchema,
   scheduleMessageSchema,
+  vaultCaptureAlertSchema,
   type ChecklistActionInput,
   type CreateReminderInput,
   type ForwardMessageInput,
   type LiveLocationUpdateInput,
   type RsvpInput,
   type ScheduleMessageInput,
+  type VaultCaptureAlertInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
@@ -168,6 +170,52 @@ export function createMessageRouter({
       await conversationService.assertMember(conversationId, req.userId);
       const result = await messageService.openViewOnce(req.userId, conversationId, messageId);
       res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/vault/access',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const result = await messageService.openVaultMedia(req.userId, conversationId, messageId);
+      res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/vault/revoke',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const message = await messageService.revokeVaultMedia(req.userId, conversationId, messageId);
+      res.status(200).json(message);
+    }),
+  );
+
+  router.post(
+    '/:id/messages/:messageId/vault/capture-alert',
+    requireAuth,
+    validate(vaultCaptureAlertSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const conversationId = req.params.id ?? '';
+      const messageId = req.params.messageId ?? '';
+      await conversationService.assertMember(conversationId, req.userId);
+      const body = req.body as VaultCaptureAlertInput;
+      const message = await messageService.reportVaultCaptureAttempt(
+        req.userId,
+        conversationId,
+        messageId,
+        body.reason,
+      );
+      res.status(200).json(message);
     }),
   );
 

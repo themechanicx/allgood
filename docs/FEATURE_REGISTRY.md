@@ -166,6 +166,16 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 
 ---
 
+## King Feature Trio (Signature Flagship Capabilities)
+
+| Feature | State | Details |
+| --- | --- | --- |
+| **Zero-Leak Vault** (Thumb-Spotlight Peek, Dynamic Forensic Watermark, View Budget, Expiry, Anytime Remote Kill Switch & Capture Alerts) | `IMPLEMENTED` | `message.model.ts`, `message.service.ts` (`openVaultMedia`, `revokeVaultMedia`, `reportVaultCaptureAttempt`, storage key deletion), `message.routes.ts` `/vault/*`, `ZeroLeakVaultViewer.tsx`, `Composer.tsx`, `MessageBubble.tsx` |
+| **Relay Live Dub** (Live bilingual call captions & optional TTS voice dubbing + per-chat auto-translate & 1-tap message/transcript translate) | `IMPLEMENTED` | `ai.routes.ts` (`POST /api/ai/translate` w/ Redis cache + Gemini → LibreTranslate → zero-key MyMemory fallback), `callCollabSchema` `'caption'`, `useCallStore.ts`, `webrtc.ts`, `CallOverlay.tsx`, `ChatHeader.tsx`, `lib/translate.ts` |
+| **Family Scam Shield** (Digital Arrest / OTP / Remote-Access / UPI / APK analyzer in EN + Hinglish, unknown-caller screen-share lock, call & chat banners, Family Guardian alerts) | `IMPLEMENTED` | `packages/shared/src/scamShield.ts`, `safety.routes.ts` (`POST /api/safety/scam-alert`), `user.routes.ts` (`PATCH /api/users/me/guardian`), `safety:scam-alert` socket event, `ProfileSettingsDialog.tsx`, `CallOverlay.tsx`, `MessageBubble.tsx` |
+
+---
+
 ## Externally Gated / Out-of-Free-Tier Scope
 
 | Feature | State | Blocker |

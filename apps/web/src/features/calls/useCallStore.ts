@@ -20,6 +20,17 @@ export interface CallReactionBurst {
   fromUserId: string;
 }
 
+export interface CallCaptionItem {
+  id: string;
+  fromUserId: string;
+  text: string;
+  lang: string;
+  translatedText?: string;
+  translatedLang?: string;
+  isFinal: boolean;
+  at: number;
+}
+
 interface CallStoreState {
   incomingCall: ActiveCallDTO | null;
   activeCall: ActiveCallDTO | null;
@@ -34,6 +45,7 @@ interface CallStoreState {
   note: NotePayload;
   floatingReactions: CallReactionBurst[];
   raisedHands: Record<string, boolean>;
+  captions: CallCaptionItem[];
   statusText: string;
   mediaError: 'denied' | 'gesture_required' | 'unavailable' | null;
 
@@ -56,6 +68,8 @@ interface CallStoreState {
   addFloatingReaction: (emoji: string, fromUserId: string) => void;
   removeFloatingReaction: (id: string) => void;
   setHandRaised: (userId: string, raised: boolean) => void;
+  addCaption: (caption: CallCaptionItem) => void;
+  updateCaptionTranslation: (id: string, translatedText: string, translatedLang: string) => void;
   setStatusText: (text: string) => void;
   setMediaError: (err: 'denied' | 'gesture_required' | 'unavailable' | null) => void;
   resetCall: () => void;
@@ -81,6 +95,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
   note: { text: '// Shared call notes\n', language: 'ts' },
   floatingReactions: [],
   raisedHands: {},
+  captions: [],
   statusText: '',
   mediaError: null,
 
@@ -189,6 +204,22 @@ export const useCallStore = create<CallStoreState>((set) => ({
       else delete next[userId];
       return { raisedHands: next };
     }),
+  addCaption: (caption) =>
+    set((s) => {
+      const idx = s.captions.findIndex((c) => c.id === caption.id);
+      if (idx !== -1) {
+        const next = [...s.captions];
+        next[idx] = { ...next[idx]!, ...caption };
+        return { captions: next.slice(-6) };
+      }
+      return { captions: [...s.captions.slice(-5), caption] };
+    }),
+  updateCaptionTranslation: (id, translatedText, translatedLang) =>
+    set((s) => ({
+      captions: s.captions.map((c) =>
+        c.id === id ? { ...c, translatedText, translatedLang } : c,
+      ),
+    })),
   setStatusText: (statusText) => set({ statusText }),
   setMediaError: (mediaError) => set({ mediaError }),
   resetCall: () =>
@@ -205,6 +236,7 @@ export const useCallStore = create<CallStoreState>((set) => ({
       note: { text: '// Shared call notes\n', language: 'ts' },
       floatingReactions: [],
       raisedHands: {},
+      captions: [],
       statusText: '',
       mediaError: null,
     }),

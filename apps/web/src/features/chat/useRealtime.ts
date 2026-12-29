@@ -13,6 +13,7 @@ import type {
   MessageDTO,
   MessageReminderDTO,
   PublicUser,
+  ScamAlertEventDTO,
 } from '@chat/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -540,6 +541,21 @@ export function useRealtime(): void {
       });
     };
 
+    const onScamAlert = (alert: ScamAlertEventDTO) => {
+      toast.error(
+        `🛡️ Family Scam Shield Alert: ${alert.fromUserName} may face a ${alert.category.replace(/_/g, ' ')} (${alert.score}/100) during a ${alert.source}.`,
+        {
+          duration: 15_000,
+          action: alert.conversationId
+            ? {
+                label: 'Open chat',
+                onClick: () => router.push(`/chat/${alert.conversationId}`),
+              }
+            : undefined,
+        },
+      );
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('message:new', onMessageNew);
@@ -565,6 +581,7 @@ export function useRealtime(): void {
     socket.on('call:ended', onCallEnded);
     socket.on('conversation:call-active', onConversationCallActive);
     socket.on('reminder:due', onReminderDue);
+    socket.on('safety:scam-alert', onScamAlert);
 
     const onOnline = () => {
       flushOutbox();
@@ -601,6 +618,7 @@ export function useRealtime(): void {
       socket.off('call:ended', onCallEnded);
       socket.off('conversation:call-active', onConversationCallActive);
       socket.off('reminder:due', onReminderDue);
+      socket.off('safety:scam-alert', onScamAlert);
 
       window.removeEventListener('focus', onFocusOrVisibility);
       window.removeEventListener('online', onOnline);

@@ -96,6 +96,15 @@ export function ProfileSettingsDialog({
   const [defaultSecretChats, setDefaultSecretChats] = useState(
     Boolean(user?.privacy?.defaultSecretChats),
   );
+  const [scamShieldEnabled, setScamShieldEnabled] = useState(
+    user?.privacy?.scamShieldEnabled ?? true,
+  );
+  const [blockUnknownScreenShare, setBlockUnknownScreenShare] = useState(
+    user?.privacy?.blockUnknownScreenShare ?? true,
+  );
+  const [guardianUserId, setGuardianUserId] = useState<string>(user?.guardianUserId ?? '');
+  const [guardianSaving, setGuardianSaving] = useState(false);
+  const [contactsList, setContactsList] = useState<PublicUser[]>([]);
   const [storageStats, setStorageStats] = useState<StorageBreakdownDTO | null>(null);
   const [browserQuotaMb, setBrowserQuotaMb] = useState<number | null>(null);
   const [twoStepPinInput, setTwoStepPinInput] = useState('');
@@ -146,6 +155,9 @@ export function ProfileSettingsDialog({
     setDisableLinkPreviews(Boolean(user?.privacy?.disableLinkPreviews));
     setHideMessagePreview(Boolean(user?.privacy?.hideMessagePreview));
     setDefaultSecretChats(Boolean(user?.privacy?.defaultSecretChats));
+    setScamShieldEnabled(user?.privacy?.scamShieldEnabled ?? true);
+    setBlockUnknownScreenShare(user?.privacy?.blockUnknownScreenShare ?? true);
+    setGuardianUserId(user?.guardianUserId ?? '');
     if (user?.id) {
       setHideLockedChats(Boolean(getChatLockConfig(user.id)?.hideLockedChats));
     }
@@ -201,10 +213,14 @@ export function ProfileSettingsDialog({
       Promise.all([
         ensureDeviceKeyRegistered(user.id).catch(() => null),
         apiFetch<AuditLogDTO[]>('/api/users/me/audit-log').catch(() => []),
+        !user.isDemo && !user.isGuest
+          ? apiFetch<PublicUser[]>('/api/contacts').catch(() => [])
+          : Promise.resolve([] as PublicUser[]),
       ])
-        .then(([idInfo, logs]) => {
+        .then(([idInfo, logs, contacts]) => {
           setMyFingerprint(idInfo?.fingerprint ?? null);
           setAuditLogs(logs);
+          setContactsList(Array.isArray(contacts) ? contacts : []);
         })
         .finally(() => setLoadingTab(false));
     }
@@ -269,6 +285,8 @@ export function ProfileSettingsDialog({
       disableLinkPreviews: next.disableLinkPreviews ?? disableLinkPreviews,
       hideMessagePreview: next.hideMessagePreview ?? hideMessagePreview,
       defaultSecretChats: next.defaultSecretChats ?? defaultSecretChats,
+      scamShieldEnabled: next.scamShieldEnabled ?? scamShieldEnabled,
+      blockUnknownScreenShare: next.blockUnknownScreenShare ?? blockUnknownScreenShare,
     };
     const prev = {
       showLastSeen,
@@ -291,6 +309,8 @@ export function ProfileSettingsDialog({
     setDisableLinkPreviews(Boolean(merged.disableLinkPreviews));
     setHideMessagePreview(Boolean(merged.hideMessagePreview));
     setDefaultSecretChats(Boolean(merged.defaultSecretChats));
+    setScamShieldEnabled(merged.scamShieldEnabled ?? true);
+    setBlockUnknownScreenShare(merged.blockUnknownScreenShare ?? true);
     try {
       const updated = await apiFetch<PublicUser>('/api/users/me', {
         method: 'PATCH',
@@ -1357,6 +1377,86 @@ export function ProfileSettingsDialog({
                 </Button>
               </div>
             ) : null}
+
+            <div className="space-y-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs">
+              <p className="font-semibold text-foreground">Family Scam Shield</p>
+              <label className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>Detect Digital Arrest, OTP &amp; phishing scams</span>
+                <input
+                  type="checkbox"
+                  checked={scamShieldEnabled}
+                  onChange={(e) => void handleSavePrivacy({ scamShieldEnabled: e.target.checked })}
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>Block screen sharing to unknown callers</span>
+                <input
+                  type="checkbox"
+                  checked={blockUnknownScreenShare}
+                  onChange={(e) =>
+                    void handleSavePrivacy({ blockUnknownScreenShare: e.target.checked })
+                  }
+                />
+              </label>
+              {!user.isDemo && !user.isGuest ? (
+                <div className="space-y-1 pt-1">
+                  <label htmlFor="family-guardian-select" className="text-[11px] font-medium text-foreground">
+                    Family Guardian (auto-alerted on high-risk scams)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      id="family-guardian-select"
+                      value={guardianUserId}
+                      onChange={(e) => setGuardianUserId(e.target.value)}
+                      className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-xs"
+                    >
+                      <option value="">None selected</option>
+                      {contactsList.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.phone ? `(${c.phone})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={guardianSaving}
+                      onClick={() => {
+                        setGuardianSaving(true);
+                        void apiFetch<{ guardianUserId: string | null; guardianName: string | null }>(
+                          '/api/users/me/guardian',
+                          {
+                            method: 'PATCH',
+                            body: JSON.stringify({
+                              guardianUserId: guardianUserId || null,
+                            }),
+                          },
+                        )
+                          .then((res) => {
+                            updateUser({
+                              ...user,
+                              guardianUserId: res.guardianUserId,
+                              guardianName: res.guardianName,
+                            });
+                            toast.success(
+                              res.guardianName
+                                ? `Family Guardian set to ${res.guardianName}`
+                                : 'Family Guardian cleared',
+                            );
+                          })
+                          .catch((err) =>
+                            toast.error(err instanceof Error ? err.message : 'Could not update guardian'),
+                          )
+                          .finally(() => setGuardianSaving(false));
+                      }}
+                    >
+                      {guardianSaving ? 'Saving…' : 'Save'}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
 
             <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
               <p className="font-semibold text-foreground">Secret code for locked chats</p>
