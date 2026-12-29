@@ -292,6 +292,10 @@ function SignupFormInner() {
       </div>
 
       <p className="mt-5 text-center text-[11px] leading-relaxed text-muted-foreground">
+        Already signed up with Email or Google? Sign in and add your phone in Settings instead of creating a second account.
+      </p>
+
+      <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground">
         By continuing, you agree to Relay&apos;s Terms of Service and Privacy Policy.
       </p>
 

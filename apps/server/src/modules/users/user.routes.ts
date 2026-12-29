@@ -158,6 +158,25 @@ export function createUserRouter({
         }
       }
 
+      if (input.email !== undefined && input.email !== user.email) {
+        if (input.email.endsWith('@phone.relay.local')) {
+          throw new HttpError(400, 'VALIDATION_ERROR', 'Enter a valid personal email address');
+        }
+        const clash = await User.exists({
+          email: input.email,
+          _id: { $ne: actorOid },
+        });
+        if (clash) {
+          throw new HttpError(
+            409,
+            'EMAIL_TAKEN',
+            'That email is already linked to another account. Use "Merge duplicate account" in Settings to combine them.',
+          );
+        }
+        user.email = input.email;
+      }
+
+      const prevPhone = user.phone;
       if (input.phone !== undefined) {
         if (input.phone === null) {
           user.phone = undefined;
@@ -167,7 +186,11 @@ export function createUserRouter({
             _id: { $ne: actorOid },
           });
           if (clash) {
-            throw new HttpError(409, 'PHONE_TAKEN', 'That phone number is already linked to another account');
+            throw new HttpError(
+              409,
+              'PHONE_TAKEN',
+              'That phone number is already linked to another account. Use "Merge duplicate account" in Settings to combine them.',
+            );
           }
           user.phone = input.phone;
         }
@@ -203,6 +226,28 @@ export function createUserRouter({
       }
 
       await user.save();
+      if (!user.isDemo && !user.isGuest && user.phone && user.phone !== prevPhone) {
+        const pendingInvites = await PhoneInvite.find({
+          phone: user.phone,
+          status: 'pending',
+        }).exec();
+        const now = new Date();
+        for (const inv of pendingInvites) {
+          inv.status = 'accepted';
+          inv.acceptedUserId = user._id;
+          inv.acceptedAt = now;
+          await inv.save();
+          const inviterId = inv.inviterId.toString();
+          if (inviterId === actorHex) continue;
+          await Promise.all([
+            User.updateOne({ _id: inv.inviterId }, { $addToSet: { contactUserIds: user._id } }),
+            User.updateOne({ _id: user._id }, { $addToSet: { contactUserIds: inv.inviterId } }),
+          ]);
+          if (conversationService) {
+            await conversationService.createDirect(inviterId, actorHex).catch(() => undefined);
+          }
+        }
+      }
       if (prevAvatarToDelete && storage) {
         await storage.deleteKeys([prevAvatarToDelete]).catch(() => undefined);
       }

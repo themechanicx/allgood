@@ -68,6 +68,7 @@ export interface AppDeps {
   messageService?: MessageService;
   webOrigin?: string;
   googleClientId?: string;
+  fetchFn?: typeof fetch;
   logger?: Logger;
   jwtAccessSecret: string;
   jwtRefreshSecret: string;
@@ -126,6 +127,8 @@ export function createApp(deps: AppDeps): express.Express {
   const authService = createAuthService(tokens, storage, {
     googleClientId: deps.googleClientId,
     conversationService,
+    emitter,
+    fetchFn: deps.fetchFn,
   });
   const requireAuth = createRequireAuth(tokens.verifyAccess);
   const demoService = createDemoService({

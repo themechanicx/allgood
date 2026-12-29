@@ -5,10 +5,12 @@ import type {
   StoryGroupDTO,
   StoryViewerDTO,
 } from '@chat/shared';
+import { Types } from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import { Channel } from '../channels/channel.model.js';
+import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
 import { areUsersBlocked } from '../safety/blocks.js';
@@ -60,20 +62,154 @@ export function createStoryService({
     };
   }
 
+  interface ViewerLean {
+    _id: Types.ObjectId;
+    contactUserIds?: Types.ObjectId[];
+    blockedUserIds?: Types.ObjectId[];
+    isDemo: boolean;
+    demoPairId?: string;
+  }
+
+  interface ChannelVisLean {
+    _id: Types.ObjectId;
+    isPublic: boolean;
+    ownerId: Types.ObjectId;
+    adminIds?: Types.ObjectId[];
+    followerIds?: Types.ObjectId[];
+  }
+
+  async function getDirectPeerIds(userOid: Types.ObjectId): Promise<Set<string>> {
+    const userHex = userOid.toString();
+    const convs = await Conversation.find({
+      type: 'direct',
+      'members.userId': userOid,
+    })
+      .select({ 'members.userId': 1 })
+      .lean();
+    const peers = new Set<string>();
+    for (const c of convs) {
+      for (const m of c.members) {
+        const id = m.userId.toString();
+        if (id !== userHex) peers.add(id);
+      }
+    }
+    return peers;
+  }
+
+  function canViewStory(
+    doc: Pick<StoryDocument, 'authorId' | 'channelId' | 'privacy'>,
+    author: Pick<UserDocument, '_id' | 'isDemo' | 'demoPairId' | 'contactUserIds' | 'closeFriendIds' | 'blockedUserIds'>,
+    viewerDoc: ViewerLean,
+    viewerDirectPeerIds: Set<string>,
+    channelDoc?: ChannelVisLean | null,
+  ): boolean {
+    const viewerId = viewerDoc._id.toString();
+    const authorId = doc.authorId.toString();
+    if (authorId === viewerId) return true;
+
+    if (doc.channelId) {
+      if (!channelDoc) return false;
+      if (channelDoc.isPublic) return true;
+      if (channelDoc.ownerId.toString() === viewerId) return true;
+      if (channelDoc.adminIds?.some((id) => id.toString() === viewerId)) return true;
+      return Boolean(channelDoc.followerIds?.some((id) => id.toString() === viewerId));
+    }
+
+    if (!conversationService.canTalk(viewerDoc, author)) return false;
+    if (viewerDoc.blockedUserIds?.some((b) => b.toString() === authorId)) return false;
+    if (author.blockedUserIds?.some((b) => b.toString() === viewerId)) return false;
+    if (viewerDoc.isDemo && author.isDemo) return true;
+
+    if (doc.privacy === 'close_friends') {
+      return Boolean(author.closeFriendIds?.some((id) => id.toString() === viewerId));
+    }
+
+    // Personal statuses (including legacy privacy === 'everyone') require WhatsApp-style mutual contacts or direct chat.
+    const viewerHasAuthor =
+      Boolean(viewerDoc.contactUserIds?.some((id) => id.toString() === authorId)) ||
+      viewerDirectPeerIds.has(authorId);
+    const authorHasViewer =
+      Boolean(author.contactUserIds?.some((id) => id.toString() === viewerId)) ||
+      viewerDirectPeerIds.has(authorId);
+    return viewerHasAuthor && authorHasViewer;
+  }
+
+  async function assertCanInteractWithStory(
+    actorId: string,
+    doc: Pick<StoryDocument, 'authorId' | 'channelId' | 'privacy'>,
+  ): Promise<void> {
+    if (doc.authorId.toString() === actorId) return;
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const [author, viewerDoc, viewerDirectPeerIds, channelDoc] = await Promise.all([
+      User.findById(doc.authorId).exec(),
+      User.findById(actorOid, {
+        contactUserIds: 1,
+        blockedUserIds: 1,
+        isDemo: 1,
+        demoPairId: 1,
+      }).lean(),
+      getDirectPeerIds(actorOid),
+      doc.channelId
+        ? Channel.findById(doc.channelId, {
+            isPublic: 1,
+            ownerId: 1,
+            adminIds: 1,
+            followerIds: 1,
+          }).lean()
+        : Promise.resolve(null),
+    ]);
+    if (!author || !viewerDoc || !canViewStory(doc, author, viewerDoc, viewerDirectPeerIds, channelDoc)) {
+      throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to view this status');
+    }
+  }
+
   async function listFeed(
     viewerId: string,
     opts?: { channelId?: string; album?: string },
   ): Promise<StoryGroupDTO[]> {
     const viewerOid = parseObjectId(viewerId, 'user ID');
+    const viewerDoc = await User.findById(viewerOid, {
+      contactUserIds: 1,
+      blockedUserIds: 1,
+      isDemo: 1,
+      demoPairId: 1,
+    }).lean();
+    if (!viewerDoc) return [];
+
     const now = new Date();
     const filter: Record<string, unknown> = {
       expiresAt: { $gt: now },
       $or: [{ publishAt: { $lte: now } }, { authorId: viewerOid }],
     };
+    let channelDoc: ChannelVisLean | null = null;
+    let viewerDirectPeerIds = new Set<string>();
+
     if (opts?.channelId) {
-      filter.channelId = parseObjectId(opts.channelId, 'channel ID');
+      const channelOid = parseObjectId(opts.channelId, 'channel ID');
+      filter.channelId = channelOid;
+      channelDoc = await Channel.findById(channelOid, {
+        isPublic: 1,
+        ownerId: 1,
+        adminIds: 1,
+        followerIds: 1,
+      }).lean();
+      if (!channelDoc) return [];
     } else {
       filter.channelId = null;
+      const [directPeers, closeFriendOwners, demoPeers] = await Promise.all([
+        getDirectPeerIds(viewerOid),
+        User.find({ closeFriendIds: viewerOid }, { _id: 1 }).lean(),
+        viewerDoc.isDemo && viewerDoc.demoPairId
+          ? User.find({ isDemo: true, demoPairId: viewerDoc.demoPairId }, { _id: 1 }).lean()
+          : Promise.resolve([]),
+      ]);
+      viewerDirectPeerIds = directPeers;
+      const candidateSet = new Set<string>([viewerId]);
+      for (const id of viewerDoc.contactUserIds ?? []) candidateSet.add(id.toString());
+      for (const id of viewerDirectPeerIds) candidateSet.add(id);
+      for (const u of closeFriendOwners) candidateSet.add(u._id.toString());
+      for (const u of demoPeers) candidateSet.add(u._id.toString());
+      filter.authorId = { $in: Array.from(candidateSet).map((id) => new Types.ObjectId(id)) };
     }
     if (opts?.album) {
       filter.albumName = opts.album;
@@ -83,10 +219,7 @@ export function createStoryService({
     if (docs.length === 0) return [];
 
     const authorIds = Array.from(new Set(docs.map((d) => d.authorId.toString())));
-    const [authors, viewerDoc] = await Promise.all([
-      User.find({ _id: { $in: authorIds } }).exec(),
-      User.findById(viewerOid, { blockedUserIds: 1, isDemo: 1, demoPairId: 1 }).lean(),
-    ]);
+    const authors = await User.find({ _id: { $in: authorIds } }).exec();
     const authorMap = new Map(authors.map((a) => [a._id.toString(), a]));
 
     const visibleDocs: StoryDocument[] = [];
@@ -98,14 +231,7 @@ export function createStoryService({
       }
       const author = authorMap.get(aid);
       if (!author) continue;
-      if (viewerDoc && !conversationService.canTalk(viewerDoc, author)) continue;
-      if (viewerDoc?.blockedUserIds?.some((b) => b.toString() === aid)) continue;
-      if (author.blockedUserIds?.some((b) => b.toString() === viewerId)) continue;
-      if (doc.privacy === 'close_friends') {
-        if (!author.closeFriendIds?.some((id) => id.toString() === viewerId)) continue;
-      } else if (doc.privacy === 'contacts') {
-        if (!author.contactUserIds?.some((id) => id.toString() === viewerId)) continue;
-      }
+      if (!canViewStory(doc, author, viewerDoc, viewerDirectPeerIds, channelDoc)) continue;
       visibleDocs.push(doc);
     }
 
@@ -202,6 +328,7 @@ export function createStoryService({
       throw new HttpError(404, 'NOT_FOUND', 'Story not found or expired');
     }
     if (doc.authorId.toString() !== actorId) {
+      await assertCanInteractWithStory(actorId, doc);
       const already = doc.viewers.some((v) => v.userId.toString() === actorId);
       if (!already) {
         doc.viewers.push({ userId: actorOid, viewedAt: new Date() });
@@ -244,6 +371,7 @@ export function createStoryService({
     if (!doc || doc.expiresAt.getTime() <= Date.now()) {
       throw new HttpError(404, 'NOT_FOUND', 'Story not found');
     }
+    await assertCanInteractWithStory(actorId, doc);
     const existing = doc.reactions.find((r) => r.emoji === emoji);
     if (existing) {
       const idx = existing.userIds.findIndex((id) => id.toString() === actorId);
@@ -282,6 +410,7 @@ export function createStoryService({
     if (await areUsersBlocked(actorId, authorId)) {
       throw new HttpError(403, 'BLOCKED', 'Cannot reply to a blocked user');
     }
+    await assertCanInteractWithStory(actorId, doc);
     const { conversation } = await conversationService.createDirect(actorId, authorId);
     const snippet = doc.text ? ` "${doc.text.slice(0, 60)}"` : '';
     const { message } = await messageService.create({

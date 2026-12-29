@@ -1,9 +1,11 @@
 import {
   googleAuthSchema,
   loginSchema,
+  mergeAccountSchema,
   registerSchema,
   type GoogleAuthInput,
   type LoginInput,
+  type MergeAccountInput,
   type RegisterInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
@@ -23,6 +25,7 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
   const router = Router();
   const registerLimit = rateLimit(redis, 'auth:register', 10, 60);
   const loginLimit = rateLimit(redis, 'auth:login', 10, 60);
+  const mergeLimit = rateLimit(redis, 'auth:merge', 5, 60);
 
   router.get('/providers', (_req, res) => {
     res.status(200).json(authService.getProviders());
@@ -35,6 +38,31 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
     asyncHandler(async (req, res) => {
       const { idToken } = req.body as GoogleAuthInput;
       const result = await authService.googleAuth(res, idToken, req);
+      res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/link-google',
+    requireAuth,
+    loginLimit,
+    validate(googleAuthSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const { idToken } = req.body as GoogleAuthInput;
+      const user = await authService.linkGoogle(req.userId, idToken);
+      res.status(200).json({ user });
+    }),
+  );
+
+  router.post(
+    '/merge-account',
+    requireAuth,
+    mergeLimit,
+    validate(mergeAccountSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const result = await authService.mergeAccount(req.userId, req.body as MergeAccountInput);
       res.status(200).json(result);
     }),
   );

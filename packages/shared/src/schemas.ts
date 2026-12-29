@@ -241,6 +241,17 @@ export const updateProfileSchema = z
   .object({
     name: z.string().trim().min(1).max(50).optional(),
     username: usernameSchema.nullable().optional(),
+    email: z.preprocess(
+      (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+      z
+        .string()
+        .trim()
+        .toLowerCase()
+        .email('Enter a valid email address')
+        .max(254)
+        .refine((e) => !e.endsWith('@phone.relay.local'), 'Enter a valid personal email address')
+        .optional(),
+    ),
     phone: z.preprocess(
       (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
       phoneSchema.nullable().optional(),
@@ -264,6 +275,7 @@ export const updateProfileSchema = z
     (v) =>
       v.name !== undefined ||
       v.username !== undefined ||
+      v.email !== undefined ||
       v.phone !== undefined ||
       v.websiteLink !== undefined ||
       v.avatarKey !== undefined ||
@@ -273,6 +285,23 @@ export const updateProfileSchema = z
       message: 'Provide at least one profile field to update',
     },
   );
+
+export const mergeAccountSchema = z
+  .object({
+    identifier: z.string().trim().min(1).max(254).optional(),
+    password: z.string().min(1).max(128).optional(),
+    googleIdToken: z.string().min(10).max(4096).optional(),
+  })
+  .superRefine((v, ctx) => {
+    const hasCreds = Boolean(v.identifier && v.password);
+    const hasGoogle = Boolean(v.googleIdToken);
+    if (!hasCreds && !hasGoogle) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide either the other account email/phone + password or a Google sign-in token',
+      });
+    }
+  });
 
 export const groupSettingsSchema = z
   .object({
@@ -305,7 +334,7 @@ export const createStorySchema = z
     mediaMime: z.string().trim().min(1).max(128).optional(),
     stickerOverlay: z.string().trim().max(16).optional(),
     musicLabel: z.string().trim().max(80).optional(),
-    privacy: z.enum(['everyone', 'contacts', 'close_friends']).default('everyone'),
+    privacy: z.enum(['everyone', 'contacts', 'close_friends']).default('contacts'),
     albumName: z.string().trim().max(40).optional(),
     ttlHours: z.union([z.literal(6), z.literal(12), z.literal(24), z.literal(48)]).default(24),
     publishAt: z.string().datetime().optional(),
@@ -880,6 +909,7 @@ export type EventInput = z.infer<typeof eventInputSchema>;
 export type RsvpInput = z.infer<typeof rsvpSchema>;
 export type LiveLocationUpdateInput = z.infer<typeof liveLocationUpdateSchema>;
 export type GroupSettingsInput = z.infer<typeof groupSettingsSchema>;
+export type MergeAccountInput = z.infer<typeof mergeAccountSchema>;
 export type CreateStoryInput = z.infer<typeof createStorySchema>;
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;
 export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;

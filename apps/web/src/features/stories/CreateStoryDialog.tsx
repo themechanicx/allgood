@@ -54,7 +54,7 @@ export function CreateStoryDialog({
   const [text, setText] = useState('');
   const [gradient, setGradient] = useState(GRADIENTS[0]!);
   const [fontStyle, setFontStyle] = useState<(typeof FONT_STYLES)[number]['id']>('sans');
-  const [privacy, setPrivacy] = useState<StoryPrivacy>('everyone');
+  const [privacy, setPrivacy] = useState<StoryPrivacy>(channelId ? 'everyone' : 'contacts');
   const [ttlHours, setTtlHours] = useState<6 | 12 | 24 | 48>(24);
   const [stickerOverlay, setStickerOverlay] = useState('');
   const [musicLabel, setMusicLabel] = useState('');
@@ -110,7 +110,7 @@ export function CreateStoryDialog({
     setAlbumName('');
     setPublishAt('');
     setTtlHours(24);
-    setPrivacy('everyone');
+    setPrivacy(channelId ? 'everyone' : 'contacts');
     setShowAdvanced(false);
   };
 
@@ -322,9 +322,9 @@ export function CreateStoryDialog({
                 onChange={(e) => setPrivacy(e.target.value as StoryPrivacy)}
                 className="h-9 w-full rounded-lg border border-input bg-background px-2 text-xs"
               >
-                <option value="everyone">Everyone</option>
-                <option value="contacts">Contacts only</option>
+                <option value="contacts">My contacts</option>
                 <option value="close_friends">Close Friends</option>
+                {channelId ? <option value="everyone">Everyone (Channel)</option> : null}
               </select>
             </div>
             <div>

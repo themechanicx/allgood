@@ -48,7 +48,7 @@ const storySchema = new Schema<IStory, StoryModel>(
     privacy: {
       type: String,
       enum: ['everyone', 'contacts', 'close_friends'],
-      default: 'everyone',
+      default: 'contacts',
     },
     albumName: { type: String, default: null, maxlength: 40 },
     viewers: {

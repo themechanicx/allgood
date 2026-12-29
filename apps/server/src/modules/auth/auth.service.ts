@@ -4,6 +4,8 @@ import {
   type AuthProvidersDTO,
   type DeviceSessionDTO,
   type LoginInput,
+  type MergeAccountInput,
+  type MergeAccountResultDTO,
   type PublicUser,
   type RegisterInput,
 } from '@chat/shared';
@@ -12,9 +14,11 @@ import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
 import type { StorageService } from '../../lib/storage.js';
+import type { RealtimeEmitter } from '../../realtime/types.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { PhoneInvite } from '../users/phoneInvite.model.js';
 import { User, type UserDocument } from '../users/user.model.js';
+import { mergeUserAccounts } from './accountMerge.service.js';
 import { RefreshToken } from './refreshToken.model.js';
 import {
   hashRefreshToken,
@@ -38,6 +42,7 @@ export interface AuthSessionResult {
 export interface AuthServiceOptions {
   googleClientId?: string;
   conversationService?: ConversationService;
+  emitter?: RealtimeEmitter;
   fetchFn?: typeof fetch;
 }
 
@@ -45,6 +50,8 @@ export interface AuthService {
   register(res: Response, input: RegisterInput, req?: Request): Promise<AuthSessionResult>;
   login(res: Response, input: LoginInput, req?: Request): Promise<AuthSessionResult>;
   googleAuth(res: Response, idToken: string, req?: Request): Promise<AuthSessionResult>;
+  linkGoogle(userId: string, idToken: string): Promise<PublicUser>;
+  mergeAccount(targetUserId: string, input: MergeAccountInput): Promise<MergeAccountResultDTO>;
   getProviders(): AuthProvidersDTO;
   refresh(req: Request, res: Response): Promise<{ accessToken: string }>;
   logout(req: Request, res: Response): Promise<void>;
@@ -208,7 +215,11 @@ export function createAuthService(
     };
   }
 
-  async function googleAuth(res: Response, idToken: string, req?: Request): Promise<AuthSessionResult> {
+  async function verifyGoogleIdToken(idToken: string): Promise<{
+    sub: string;
+    email: string;
+    name?: string;
+  }> {
     if (!googleClientId) {
       throw new HttpError(
         503,
@@ -239,16 +250,33 @@ export function createAuthService(
     }
 
     const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
-    if (
-      !payload.sub ||
-      !payload.email ||
-      !emailVerified ||
-      payload.aud !== googleClientId
-    ) {
+    if (!payload.sub || !payload.email || !emailVerified || payload.aud !== googleClientId) {
       throw new HttpError(401, 'INVALID_GOOGLE_TOKEN', 'Google token is invalid or unverified');
     }
 
-    const normalizedEmail = payload.email.trim().toLowerCase();
+    return {
+      sub: payload.sub,
+      email: payload.email.trim().toLowerCase(),
+      name: payload.name,
+    };
+  }
+
+  async function findUserByIdentifier(identifier: string): Promise<UserDocument | null> {
+    const trimmed = identifier.trim();
+    if (trimmed.includes('@')) {
+      return User.findOne({ email: trimmed.toLowerCase() });
+    }
+    const normPhone = normalizePhone(trimmed);
+    if (normPhone) {
+      const byPhone = await User.findOne({ phone: normPhone });
+      if (byPhone) return byPhone;
+    }
+    return User.findOne({ username: trimmed.replace(/^@/, '').toLowerCase() });
+  }
+
+  async function googleAuth(res: Response, idToken: string, req?: Request): Promise<AuthSessionResult> {
+    const payload = await verifyGoogleIdToken(idToken);
+    const normalizedEmail = payload.email;
     let user = await User.findOne({ $or: [{ googleId: payload.sub }, { email: normalizedEmail }] });
 
     if (user) {
@@ -280,6 +308,70 @@ export function createAuthService(
       user: await toPublicWithAvatar(user),
       accessToken: tokens.signAccess(userId),
     };
+  }
+
+  async function linkGoogle(userId: string, idToken: string): Promise<PublicUser> {
+    const payload = await verifyGoogleIdToken(idToken);
+    const user = await User.findById(userId).exec();
+    if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    if (user.isBot || user.isDemo || user.isGuest) {
+      throw new HttpError(403, 'FORBIDDEN', 'This account cannot link Google Sign-In');
+    }
+
+    const clash = await User.exists({
+      _id: { $ne: user._id },
+      $or: [{ googleId: payload.sub }, { email: payload.email }],
+    });
+    if (clash) {
+      throw new HttpError(
+        409,
+        'ACCOUNT_EXISTS',
+        'That Google account already belongs to another Relay account. Use "Merge duplicate account" in Settings to combine them.',
+      );
+    }
+
+    user.googleId = payload.sub;
+    if (user.email.endsWith('@phone.relay.local')) {
+      user.email = payload.email;
+    }
+    await user.save();
+    return toPublicWithAvatar(user);
+  }
+
+  async function mergeAccount(
+    targetUserId: string,
+    input: MergeAccountInput,
+  ): Promise<MergeAccountResultDTO> {
+    let source: UserDocument | null = null;
+
+    if (input.googleIdToken) {
+      const payload = await verifyGoogleIdToken(input.googleIdToken);
+      source = await User.findOne({ $or: [{ googleId: payload.sub }, { email: payload.email }] }).exec();
+      if (!source) {
+        throw new HttpError(404, 'NOT_FOUND', 'No Relay account found for that Google login');
+      }
+    } else if (input.identifier && input.password) {
+      source = await findUserByIdentifier(input.identifier);
+      if (!source || source.isBot) {
+        const dummyHash = await dummyPasswordHashPromise;
+        await bcrypt.compare(input.password, dummyHash);
+        throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email/phone or password for the other account');
+      }
+      const valid = await bcrypt.compare(input.password, source.passwordHash);
+      if (!valid) {
+        throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email/phone or password for the other account');
+      }
+    } else {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Provide credentials or Google sign-in for the duplicate account');
+    }
+
+    return mergeUserAccounts({
+      targetUserId,
+      sourceUserId: source._id.toString(),
+      conversationService: options.conversationService,
+      emitter: options.emitter,
+      storage,
+    });
   }
 
   async function refresh(req: Request, res: Response): Promise<{ accessToken: string }> {
@@ -373,6 +465,8 @@ export function createAuthService(
     register,
     login,
     googleAuth,
+    linkGoogle,
+    mergeAccount,
     getProviders,
     refresh,
     logout,

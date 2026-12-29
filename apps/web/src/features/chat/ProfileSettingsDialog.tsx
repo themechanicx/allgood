@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import type { AuditLogDTO, DeviceSessionDTO, PublicUser } from '@chat/shared';
-import { Bell, BellOff, Camera, KeyRound, Laptop, Loader2, LogOut, PhoneCall, ShieldBan, Trash2, Volume2 } from 'lucide-react';
+import type { AuditLogDTO, DeviceSessionDTO, MergeAccountResultDTO, PublicUser } from '@chat/shared';
+import { Bell, BellOff, Camera, ChevronDown, KeyRound, Laptop, Loader2, LogOut, Merge, PhoneCall, ShieldBan, Trash2, Volume2 } from 'lucide-react';
+import { GoogleSignInButton } from '@/features/auth/GoogleSignInButton';
 import { previewCallRingtone, previewNotificationTone } from '@/features/calls/ringtone';
 import { ensureDeviceKeyRegistered, rotateDeviceKey } from '@/features/e2ee/e2eeStore';
 import { toast } from 'sonner';
@@ -55,8 +56,13 @@ export function ProfileSettingsDialog({
   const [tab, setTab] = useState<SettingsTab>('profile');
   const [name, setName] = useState(user?.name ?? '');
   const [username, setUsername] = useState(user?.username ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [websiteLink, setWebsiteLink] = useState(user?.websiteLink ?? '');
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeIdentifier, setMergeIdentifier] = useState('');
+  const [mergePassword, setMergePassword] = useState('');
+  const [merging, setMerging] = useState(false);
   const [bio, setBio] = useState(user?.bio ?? '');
   const [showLastSeen, setShowLastSeen] = useState<'everyone' | 'contacts' | 'nobody'>(
     user?.privacy?.showLastSeen ?? 'everyone',
@@ -81,8 +87,12 @@ export function ProfileSettingsDialog({
     setTab(initialTab);
     setName(user?.name ?? '');
     setUsername(user?.username ?? '');
+    setEmail(user?.email ?? '');
     setPhone(user?.phone ?? '');
     setWebsiteLink(user?.websiteLink ?? '');
+    setMergeOpen(false);
+    setMergeIdentifier('');
+    setMergePassword('');
     setBio(user?.bio ?? '');
     setShowLastSeen(user?.privacy?.showLastSeen ?? 'everyone');
     setSendReadReceipts(user?.privacy?.sendReadReceipts ?? true);
@@ -100,7 +110,7 @@ export function ProfileSettingsDialog({
         setServerSubCount(null);
       }
     });
-  }, [open, initialTab, user?.name, user?.username, user?.phone, user?.websiteLink, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
+  }, [open, initialTab, user?.name, user?.username, user?.email, user?.phone, user?.websiteLink, user?.bio, user?.privacy?.showLastSeen, user?.privacy?.sendReadReceipts]);
 
   useEffect(() => {
     if (!open) return;
@@ -148,11 +158,13 @@ export function ProfileSettingsDialog({
       const rawLink = websiteLink.trim();
       const normalizedLink =
         rawLink && !/^https?:\/\//i.test(rawLink) ? `https://${rawLink}` : rawLink;
+      const cleanEmail = email.trim().toLowerCase();
       const updated = await apiFetch<PublicUser>('/api/users/me', {
         method: 'PATCH',
         body: JSON.stringify({
           name: trimmed,
           username: cleanUsername || null,
+          ...(cleanEmail && cleanEmail !== (user.email ?? '').toLowerCase() ? { email: cleanEmail } : {}),
           phone: phone.trim() || null,
           websiteLink: normalizedLink || null,
           bio: bio.trim() || null,
@@ -312,9 +324,40 @@ export function ProfileSettingsDialog({
     }
   };
 
+  const runMerge = async (payload: { identifier?: string; password?: string; googleIdToken?: string }) => {
+    const confirmed = window.confirm(
+      'Merge that duplicate account into this account? Its chats, messages, contacts, and stories will move here and the duplicate login will be deleted.',
+    );
+    if (!confirmed) return;
+    setMerging(true);
+    try {
+      const res = await apiFetch<MergeAccountResultDTO>('/api/auth/merge-account', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      updateUser(res.user);
+      setMergeOpen(false);
+      setMergeIdentifier('');
+      setMergePassword('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: ['stories'] }),
+        queryClient.invalidateQueries({ queryKey: ['contacts'] }),
+      ]);
+      toast.success(
+        `Accounts merged (${res.mergedConversations} ${res.mergedConversations === 1 ? 'chat' : 'chats'}, ${res.mergedMessages} messages)`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not merge accounts');
+    } finally {
+      setMerging(false);
+    }
+  };
+
   const dirty =
     name.trim() !== user.name ||
     username.trim().toLowerCase().replace(/^@/, '') !== (user.username ?? '') ||
+    email.trim().toLowerCase() !== (user.email ?? '').toLowerCase() ||
     phone.trim() !== (user.phone ?? '') ||
     websiteLink.trim() !== (user.websiteLink ?? '') ||
     (bio.trim() || '') !== (user.bio ?? '');
@@ -461,9 +504,26 @@ export function ProfileSettingsDialog({
                   />
                 </div>
               </div>
+              {!user.isDemo && !user.isGuest ? (
+                <div className="space-y-1">
+                  <label htmlFor="profile-email" className="text-xs font-medium text-muted-foreground">
+                    Email address
+                  </label>
+                  <Input
+                    id="profile-email"
+                    name="email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                  />
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-2">
                 {!user.isDemo && !user.isGuest ? (
-                  <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    Link both phone and email here so contacts see one chat.
+                  </p>
                 ) : (
                   <span />
                 )}
@@ -472,6 +532,69 @@ export function ProfileSettingsDialog({
                 </Button>
               </div>
             </form>
+
+            {!user.isDemo && !user.isGuest ? (
+              <div className="rounded-lg border border-border bg-muted/30 p-3">
+                <button
+                  type="button"
+                  onClick={() => setMergeOpen((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 text-left text-sm font-medium text-foreground"
+                >
+                  <span className="flex items-center gap-2">
+                    <Merge className="size-4 text-primary" aria-hidden="true" />
+                    Merge duplicate account
+                  </span>
+                  <ChevronDown
+                    className={cn('size-4 text-muted-foreground transition-transform', mergeOpen && 'rotate-180')}
+                    aria-hidden="true"
+                  />
+                </button>
+                {mergeOpen ? (
+                  <div className="mt-3 space-y-2.5 border-t border-border/60 pt-2.5">
+                    <p className="text-xs text-muted-foreground">
+                      Already signed up separately with Email/Google and a phone number? Merge the other account into this one so chats, messages, and contacts combine under one person.
+                    </p>
+                    <Input
+                      aria-label="Other account email or phone"
+                      placeholder="Other account email or phone (+91…)"
+                      value={mergeIdentifier}
+                      onChange={(e) => setMergeIdentifier(e.target.value)}
+                      disabled={merging}
+                    />
+                    <Input
+                      aria-label="Other account password"
+                      type="password"
+                      placeholder="Other account password"
+                      value={mergePassword}
+                      onChange={(e) => setMergePassword(e.target.value)}
+                      disabled={merging}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="w-full"
+                      disabled={merging || !mergeIdentifier.trim() || !mergePassword}
+                      onClick={() =>
+                        void runMerge({
+                          identifier: mergeIdentifier.trim(),
+                          password: mergePassword,
+                        })
+                      }
+                    >
+                      {merging ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                      {merging ? 'Merging…' : 'Merge into this account'}
+                    </Button>
+                    <div className="pt-1">
+                      <GoogleSignInButton
+                        buttonLabel="Merge with Google account"
+                        onCredential={(idToken) => runMerge({ googleIdToken: idToken })}
+                        onError={(msg) => toast.error(msg)}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             <div className="space-y-2.5 rounded-lg border border-border bg-muted/40 p-3">
               <div className="flex items-center justify-between gap-3">

@@ -800,3 +800,9 @@ export interface ServerToClientEvents {
   }) => void;
   'reminder:due': (payload: MessageReminderDTO) => void;
 }
+
+export interface MergeAccountResultDTO {
+  user: PublicUser;
+  mergedConversations: number;
+  mergedMessages: number;
+}

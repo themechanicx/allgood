@@ -72,7 +72,15 @@ function loadGsiScript(): Promise<void> {
   });
 }
 
-export function GoogleSignInButton({ onError }: { onError: (msg: string) => void }) {
+export function GoogleSignInButton({
+  onError,
+  onCredential,
+  buttonLabel = 'Continue with Google',
+}: {
+  onError: (msg: string) => void;
+  onCredential?: (idToken: string) => Promise<void> | void;
+  buttonLabel?: string;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const setSession = useAuth((s) => s.setSession);
@@ -84,6 +92,8 @@ export function GoogleSignInButton({ onError }: { onError: (msg: string) => void
   const buttonHostRef = useRef<HTMLDivElement>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onCredentialRef = useRef(onCredential);
+  onCredentialRef.current = onCredential;
 
   useEffect(() => {
     let active = true;
@@ -117,6 +127,15 @@ export function GoogleSignInButton({ onError }: { onError: (msg: string) => void
             return;
           }
           setLoading(true);
+          const customHandler = onCredentialRef.current;
+          if (customHandler) {
+            Promise.resolve(customHandler(res.credential))
+              .catch((err) => {
+                onErrorRef.current(err instanceof ApiError ? err.message : 'Google verification failed.');
+              })
+              .finally(() => setLoading(false));
+            return;
+          }
           apiFetch<{ user: PublicUser; accessToken: string }>('/api/auth/google', {
             method: 'POST',
             body: JSON.stringify({ idToken: res.credential }),
@@ -217,7 +236,7 @@ export function GoogleSignInButton({ onError }: { onError: (msg: string) => void
               />
             </svg>
           )}
-          <span>{loading ? 'Signing in with Google…' : 'Continue with Google'}</span>
+          <span>{loading ? 'Verifying with Google…' : buttonLabel}</span>
         </button>
       ) : null}
       {provider && !provider.enabled ? (

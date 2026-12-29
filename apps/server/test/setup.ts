@@ -81,6 +81,8 @@ export function makeApp(overrides?: {
   jwtAccessSecret?: string;
   jwtRefreshSecret?: string;
   isProd?: boolean;
+  googleClientId?: string;
+  fetchFn?: typeof fetch;
 }): MakeAppResult {
   const redis = sharedRedis ?? new RedisMock();
   const emitter = overrides?.emitter ?? createNoopEmitter();
@@ -93,6 +95,8 @@ export function makeApp(overrides?: {
     jwtAccessSecret: overrides?.jwtAccessSecret ?? TEST_JWT_ACCESS_SECRET,
     jwtRefreshSecret: overrides?.jwtRefreshSecret ?? TEST_JWT_REFRESH_SECRET,
     isProd: overrides?.isProd ?? false,
+    googleClientId: overrides?.googleClientId,
+    fetchFn: overrides?.fetchFn,
   });
 
   return { app, redis, emitter, presence };

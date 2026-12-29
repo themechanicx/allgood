@@ -105,6 +105,65 @@ describe('Milestone 2: Stories, Channels, Communities, Events, Live Location, Co
       .delete(`/api/stories/${storyId}`)
       .set('Authorization', `Bearer ${alice.token}`)
       .expect(204);
+
+    // WhatsApp-style contacts-only enforcement: strangers cannot see even legacy 'everyone' or 'contacts' status
+    const publicAttempt = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ kind: 'text', text: 'Contacts only check', privacy: 'everyone', ttlHours: 24 });
+    expect(publicAttempt.status).toBe(201);
+    const pubId = publicAttempt.body.id as string;
+
+    // One-way contact (Alice saved Dave, Dave did NOT save Alice, no DM) cannot see it
+    const dave = await register(app, 'dave@m2.test', 'Dave');
+    await request(app)
+      .post('/api/contacts')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ userId: dave.id })
+      .expect(201);
+    const daveOneWay = await request(app)
+      .get('/api/stories')
+      .set('Authorization', `Bearer ${dave.token}`);
+    expect(daveOneWay.body).toHaveLength(0);
+
+    // Stranger (Carol) cannot see or interact with it
+    const carolStranger = await request(app)
+      .get('/api/stories')
+      .set('Authorization', `Bearer ${carol.token}`);
+    expect(carolStranger.body).toHaveLength(0);
+    await request(app)
+      .post(`/api/stories/${pubId}/view`)
+      .set('Authorization', `Bearer ${carol.token}`)
+      .expect(403);
+    await request(app)
+      .post(`/api/stories/${pubId}/react`)
+      .set('Authorization', `Bearer ${carol.token}`)
+      .send({ emoji: '❤️' })
+      .expect(403);
+    await request(app)
+      .post(`/api/stories/${pubId}/reply`)
+      .set('Authorization', `Bearer ${carol.token}`)
+      .send({ text: 'Stranger reply' })
+      .expect(403);
+
+    // Default privacy is now 'contacts'; mutual contact (Dave adds Alice) CAN see both statuses
+    const defaultStory = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ kind: 'text', text: 'Default mutual status', ttlHours: 24 });
+    expect(defaultStory.status).toBe(201);
+    expect(defaultStory.body.privacy).toBe('contacts');
+
+    await request(app)
+      .post('/api/contacts')
+      .set('Authorization', `Bearer ${dave.token}`)
+      .send({ userId: alice.id })
+      .expect(201);
+    const daveMutual = await request(app)
+      .get('/api/stories')
+      .set('Authorization', `Bearer ${dave.token}`);
+    expect(daveMutual.body).toHaveLength(1);
+    expect(daveMutual.body[0].stories).toHaveLength(2);
   });
 
   it('supports Broadcast Channels, polls, comments, analytics, and live broadcast room', async () => {
