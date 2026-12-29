@@ -79,7 +79,9 @@ interface StatusTicksProps {
 export function StatusTicks({ status, variant = 'bubble' }: StatusTicksProps) {
   const isBubble = variant === 'bubble';
   const mutedClass = isBubble ? 'text-bubble-out-foreground/70' : 'text-muted-foreground';
-  const readClass = isBubble ? 'text-tick-read' : 'text-tick-read-on-surface';
+  const readClass = isBubble
+    ? 'text-[var(--tick-read-on-bubble)]'
+    : 'text-tick-read-on-surface';
 
   switch (status) {
     case 'pending':

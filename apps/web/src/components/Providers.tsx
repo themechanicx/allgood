@@ -7,6 +7,7 @@ import { Toaster } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ServerWaking } from '@/components/ServerWaking';
 import { PwaUpdateWatcher } from '@/components/PwaUpdateWatcher';
+import { ThemeSync } from '@/components/ThemeSync';
 
 interface ProvidersProps {
   children: ReactNode;
@@ -37,6 +38,7 @@ export function Providers({ children }: ProvidersProps) {
         <TooltipProvider delayDuration={300}>
           <ServerWaking />
           <PwaUpdateWatcher />
+          <ThemeSync />
           {children}
           <Toaster position="top-center" richColors closeButton />
         </TooltipProvider>

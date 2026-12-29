@@ -1083,14 +1083,14 @@ export function Composer({
             </div>
           </div>
         ) : (
-          <div className="flex items-end gap-2 rounded-2xl border border-border/80 bg-card/95 p-1.5 shadow-sm backdrop-blur-xs">
+          <div className="flex items-end gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   disabled={disabled || uploadPct !== null}
                   aria-label="More message options"
-                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-border/70 bg-accent/70 text-primary transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
                 >
                   <Plus className="size-4.5" aria-hidden="true" />
                 </button>
@@ -1298,7 +1298,7 @@ export function Composer({
 
             <div
               className={cn(
-                'flex min-h-10 flex-1 items-end rounded-xl border border-transparent bg-muted/55 px-3.5 py-2 transition-colors focus-within:border-ring/50 focus-within:bg-card',
+                'flex min-h-10 flex-1 items-end gap-1 rounded-full border border-border bg-card py-1.5 pr-2 pl-4 shadow-xs transition-colors focus-within:border-ring/60',
                 disabled && 'opacity-65',
               )}
             >
@@ -1316,8 +1316,28 @@ export function Composer({
                 maxLength={4000}
                 placeholder={whisperTtl ? 'Whisper message…' : 'Message'}
                 aria-label="Message"
-                className="relay-scroll max-h-[140px] w-full resize-none bg-transparent py-0.5 text-base leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:text-sm sm:leading-5"
+                className="relay-scroll max-h-[140px] w-full resize-none bg-transparent py-1 text-base leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:text-sm sm:leading-5"
               />
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => setStickerOpen(true)}
+                aria-label="Stickers"
+                title="Stickers"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+              >
+                <Smile className="size-4.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={disabled || uploadPct !== null}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach file"
+                title="Attach photo, video or file"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+              >
+                <Paperclip className="size-4" aria-hidden="true" />
+              </button>
             </div>
 
             {hasText || editingMessage ? (
@@ -1340,7 +1360,7 @@ export function Composer({
                 onClick={() => void startRecording()}
                 disabled={disabled || uploadPct !== null}
                 aria-label="Record voice message"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs transition-colors hover:bg-[#054c44] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45 dark:bg-[#179c67] dark:text-[#041913]"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45"
               >
                 <Mic className="size-4.5" aria-hidden="true" />
               </button>

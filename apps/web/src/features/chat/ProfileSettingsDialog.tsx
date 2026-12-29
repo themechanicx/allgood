@@ -9,6 +9,7 @@ import { previewCallRingtone, previewNotificationTone } from '@/features/calls/r
 import { ensureDeviceKeyRegistered, rotateDeviceKey } from '@/features/e2ee/e2eeStore';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
+import { useTheme } from 'next-themes';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -32,7 +33,12 @@ import {
 } from '@/lib/push';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
-import { CHAT_THEME_OPTIONS, usePreferencesStore, type ChatFontSize } from '@/stores/preferences';
+import {
+  APP_THEME_OPTIONS,
+  CHAT_THEME_OPTIONS,
+  usePreferencesStore,
+  type ChatFontSize,
+} from '@/stores/preferences';
 import { ChatAvatar } from './ChatAvatar';
 import { uploadFile } from './upload';
 import { CONVERSATIONS_QUERY_KEY } from './useConversations';
@@ -121,9 +127,18 @@ export function ProfileSettingsDialog({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [clearingCache, setClearingCache] = useState(false);
   const fontSize = usePreferencesStore((s) => s.fontSize);
+  const appTheme = usePreferencesStore((s) => s.appTheme);
+  const hasExplicitTheme = usePreferencesStore((s) => s.hasExplicitTheme);
+  const setAppTheme = usePreferencesStore((s) => s.setAppTheme);
   const chatTheme = usePreferencesStore((s) => s.chatTheme);
   const setFontSize = usePreferencesStore((s) => s.setFontSize);
   const setChatTheme = usePreferencesStore((s) => s.setChatTheme);
+  const { setTheme, resolvedTheme } = useTheme();
+  const activeAppThemeId = hasExplicitTheme
+    ? appTheme
+    : resolvedTheme === 'dark'
+      ? 'executive-dark'
+      : 'executive-charcoal';
   const hydratePrefs = usePreferencesStore((s) => s.hydrate);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -758,8 +773,57 @@ export function ProfileSettingsDialog({
                   ))}
                 </div>
               </div>
+              <div className="space-y-2 border-t border-border/60 pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">
+                    App Theme (Executive Styles)
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {APP_THEME_OPTIONS.find((o) => o.id === activeAppThemeId)?.label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                  {APP_THEME_OPTIONS.map((opt) => {
+                    const active = activeAppThemeId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setAppTheme(opt.id);
+                          setTheme(opt.mode);
+                        }}
+                        className={cn(
+                          'flex flex-col gap-1 rounded-xl border p-1.5 text-left transition-all',
+                          active
+                            ? 'border-primary bg-accent/60 ring-1 ring-primary/30'
+                            : 'border-border bg-card hover:border-primary/40',
+                        )}
+                      >
+                        <span
+                          className="flex h-5 w-full overflow-hidden rounded-md border border-black/10"
+                          style={{ backgroundColor: opt.swatches[0] }}
+                        >
+                          <span
+                            className="h-full w-2.5 shrink-0"
+                            style={{ backgroundColor: opt.swatches[1] }}
+                          />
+                          <span
+                            className="ml-auto h-full w-4"
+                            style={{ backgroundColor: opt.swatches[2] }}
+                          />
+                        </span>
+                        <span className="truncate text-[10px] font-medium text-foreground">
+                          {opt.label.replace(/^Executive\s+/, 'Exec ')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">Chat bubble theme</span>
+                <span className="text-xs text-muted-foreground">Chat bubble override</span>
                 <div className="flex items-center gap-1.5">
                   {CHAT_THEME_OPTIONS.map((t) => (
                     <button

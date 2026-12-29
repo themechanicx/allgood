@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import {
   Bookmark,
+  ChevronRight,
   LayoutGrid,
   MessageCircle,
   Phone,
@@ -10,10 +11,12 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
+import { useTheme } from 'next-themes';
 import { BrandMark } from '@/components/BrandMark';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
 import { useNavStore, type NavSection } from '@/stores/nav';
+import { APP_THEME_OPTIONS, usePreferencesStore } from '@/stores/preferences';
 import { ChatAvatar } from './ChatAvatar';
 import { useConversations } from './useConversations';
 
@@ -42,14 +45,25 @@ export function DesktopNavRail() {
   const user = useAuth((s) => s.user);
   const activeSection = useNavStore((s) => s.activeSection);
   const setActiveSection = useNavStore((s) => s.setActiveSection);
+  const appTheme = usePreferencesStore((s) => s.appTheme);
+  const hasExplicitTheme = usePreferencesStore((s) => s.hasExplicitTheme);
+  const { resolvedTheme } = useTheme();
   const { data: conversations = [] } = useConversations();
 
   const totalUnread = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
 
+  const effectiveThemeId = hasExplicitTheme
+    ? appTheme
+    : resolvedTheme === 'dark'
+      ? 'executive-dark'
+      : 'executive-charcoal';
+  const themeMeta = APP_THEME_OPTIONS.find((t) => t.id === effectiveThemeId);
+  const isDarkRail = Boolean(themeMeta?.darkRail || themeMeta?.mode === 'dark');
+
   return (
     <div
       aria-label="Primary navigation"
-      className="hidden h-full w-[212px] shrink-0 flex-col justify-between border-r border-border bg-card px-3 py-3 lg:flex"
+      className="hidden h-full w-[216px] shrink-0 flex-col justify-between border-r border-[var(--rail-border)] bg-[var(--rail-bg)] px-3 py-3 text-[var(--rail-fg)] lg:flex"
     >
       <div className="flex flex-col gap-1">
         <Link
@@ -57,7 +71,7 @@ export function DesktopNavRail() {
           onClick={() => setActiveSection('chats')}
           className="mb-3 inline-flex items-center rounded-xl px-2 py-1 focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <BrandMark size="sm" />
+          <BrandMark size="sm" variant={isDarkRail ? 'inverted' : 'default'} />
         </Link>
 
         <nav className="flex flex-col gap-1" aria-label="Workspace sections">
@@ -72,8 +86,8 @@ export function DesktopNavRail() {
                 className={cn(
                   'flex min-h-10 items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                   active
-                    ? 'bg-accent text-primary font-semibold'
-                    : 'text-muted-foreground hover:bg-accent/55 hover:text-foreground',
+                    ? 'bg-[var(--rail-active-bg)] font-semibold text-[var(--rail-active-fg)] shadow-xs'
+                    : 'text-[var(--rail-muted)] hover:bg-[var(--rail-active-bg)]/10 hover:text-[var(--rail-fg)]',
                 )}
               >
                 <span className="inline-flex items-center gap-2.5">
@@ -83,7 +97,12 @@ export function DesktopNavRail() {
                 {id === 'chats' && totalUnread > 0 ? (
                   <span
                     aria-label={`${totalUnread} unread`}
-                    className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[11px] font-bold text-[#05362e] tabular-nums"
+                    className={cn(
+                      'inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums',
+                      active
+                        ? 'bg-[var(--rail-badge-bg)] text-[var(--rail-badge-fg)]'
+                        : 'bg-[var(--badge-bg)] text-[var(--badge-fg)]',
+                    )}
                   >
                     {totalUnread > 99 ? '99+' : totalUnread}
                   </span>
@@ -92,7 +111,7 @@ export function DesktopNavRail() {
             );
           })}
 
-          <div className="my-2 border-t border-border/70" />
+          <div className="my-2 border-t border-[var(--rail-border)]" />
 
           {SECONDARY_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = activeSection === id;
@@ -105,8 +124,8 @@ export function DesktopNavRail() {
                 className={cn(
                   'flex min-h-10 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                   active
-                    ? 'bg-accent text-primary font-semibold'
-                    : 'text-muted-foreground hover:bg-accent/55 hover:text-foreground',
+                    ? 'bg-[var(--rail-active-bg)] font-semibold text-[var(--rail-active-fg)] shadow-xs'
+                    : 'text-[var(--rail-muted)] hover:bg-[var(--rail-active-bg)]/10 hover:text-[var(--rail-fg)]',
                 )}
               >
                 <Icon className="size-[18px] shrink-0" aria-hidden="true" />
@@ -122,8 +141,8 @@ export function DesktopNavRail() {
           type="button"
           onClick={() => setActiveSection('profile')}
           className={cn(
-            'flex items-center gap-2.5 rounded-xl border-t border-border/60 px-2 pt-3 pb-1 text-left transition-colors hover:bg-accent/55 focus-visible:outline-2 focus-visible:outline-ring',
-            activeSection === 'profile' && 'bg-accent',
+            'flex items-center gap-2.5 rounded-xl border-t border-[var(--rail-border)] px-2 pt-3 pb-1.5 text-left transition-colors hover:bg-[var(--rail-active-bg)]/10 focus-visible:outline-2 focus-visible:outline-ring',
+            activeSection === 'profile' && 'bg-[var(--rail-active-bg)]/15',
           )}
         >
           <ChatAvatar
@@ -134,11 +153,12 @@ export function DesktopNavRail() {
             size="sm"
           />
           <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate text-sm font-semibold text-foreground">{user.name}</p>
-            <p className="truncate text-xs text-muted-foreground">
-              {user.username ? `@${user.username}` : user.phone || user.email || 'Relay Member'}
+            <p className="truncate text-sm font-semibold text-[var(--rail-fg)]">{user.name}</p>
+            <p className="truncate text-xs text-[var(--rail-muted)]">
+              {user.username ? `@${user.username}` : 'Online'}
             </p>
           </div>
+          <ChevronRight className="size-4 shrink-0 text-[var(--rail-muted)]" aria-hidden="true" />
         </button>
       ) : null}
     </div>

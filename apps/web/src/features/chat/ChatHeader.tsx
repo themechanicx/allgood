@@ -278,7 +278,7 @@ export function ChatHeader({
             onClick={onToggleAi}
             aria-label="On-device AI assistant"
             title="On-device AI"
-            className="hidden size-9 rounded-full text-muted-foreground hover:bg-accent hover:text-[#075E54] sm:inline-flex dark:hover:text-[#25D366]"
+            className="hidden size-9 rounded-full text-muted-foreground hover:bg-accent hover:text-primary sm:inline-flex"
           >
             <Sparkles className="size-4" aria-hidden="true" />
           </Button>
@@ -475,7 +475,7 @@ export function ChatHeader({
               ) : null}
               {isGroup && onStartVoiceLounge && !activeCall ? (
                 <DropdownMenuItem onSelect={onStartVoiceLounge}>
-                  <Radio className="size-4 text-[#25D366]" aria-hidden="true" />
+                  <Radio className="size-4 text-primary" aria-hidden="true" />
                   Start Voice Lounge
                 </DropdownMenuItem>
               ) : null}

@@ -71,11 +71,11 @@ export function DemoBanner() {
       role="region"
       aria-label="Demo session"
       data-friend-url={friendLoginUrl ?? undefined}
-      className="flex min-h-9 w-full shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-emerald-50 py-1.5 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] text-xs text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-50 sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1rem,env(safe-area-inset-left))]"
+      className="flex min-h-9 w-full shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-muted/85 py-1.5 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] text-xs text-foreground sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1rem,env(safe-area-inset-left))]"
     >
       <div className="flex min-w-0 items-center gap-2 font-medium">
         <Clock
-          className="size-3.5 shrink-0 text-emerald-800 dark:text-emerald-300"
+          className="size-3.5 shrink-0 text-primary"
           aria-hidden="true"
         />
         <span>
@@ -90,7 +90,7 @@ export function DemoBanner() {
           <button
             type="button"
             onClick={handleOpenFriend}
-            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-emerald-700 bg-white/85 px-2.5 py-1 text-xs font-medium text-emerald-950 transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:border-emerald-400 dark:bg-emerald-900/50 dark:text-emerald-50 dark:hover:bg-emerald-900/80 [@media(pointer:coarse)]:min-h-11"
+            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border-strong bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11"
           >
             <span>Open Friend in New Tab</span>
             <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
@@ -99,7 +99,7 @@ export function DemoBanner() {
           <button
             type="button"
             onClick={() => void handleCopyLink()}
-            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-emerald-700 bg-transparent px-2.5 py-1 text-xs font-medium text-emerald-950 transition-colors hover:bg-emerald-100/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:border-emerald-400 dark:text-emerald-50 dark:hover:bg-emerald-900/50 [@media(pointer:coarse)]:min-h-11"
+            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border-strong bg-transparent px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11"
           >
             {copied ? (
               <Check className="size-3.5 shrink-0" aria-hidden="true" />

@@ -12,18 +12,19 @@ import {
   Lock,
   LogOut,
   MessageSquare,
-  Moon,
+  Palette,
   QrCode,
   ShieldCheck,
-  Sun,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 import { useAuth } from '@/stores/auth';
 import { useNavStore } from '@/stores/nav';
+import { APP_THEME_OPTIONS, usePreferencesStore } from '@/stores/preferences';
 import { ChatAvatar } from '../chat/ChatAvatar';
 import { NearbyDropDialog } from '../nearby/NearbyDropDialog';
 import { ChatLockSettingsDialog } from './ChatLockSettingsDialog';
+import { ThemePickerDialog } from './ThemePickerDialog';
 import { WallpaperPickerDialog } from './WallpaperPickerDialog';
 
 export function SettingsPanel({
@@ -37,12 +38,23 @@ export function SettingsPanel({
 }) {
   const user = useAuth((s) => s.user);
   const setActiveSection = useNavStore((s) => s.setActiveSection);
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme } = useTheme();
+  const appTheme = usePreferencesStore((s) => s.appTheme);
+  const hasExplicitTheme = usePreferencesStore((s) => s.hasExplicitTheme);
   const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [chatLockOpen, setChatLockOpen] = useState(false);
   const [nearbyOpen, setNearbyOpen] = useState(false);
 
   if (!user) return null;
+
+  const activeThemeId = hasExplicitTheme
+    ? appTheme
+    : resolvedTheme === 'dark'
+      ? 'executive-dark'
+      : 'executive-charcoal';
+  const activeTheme =
+    APP_THEME_OPTIONS.find((t) => t.id === activeThemeId) ?? APP_THEME_OPTIONS[0]!;
 
   const handleQrClick = () => {
     setNearbyOpen(true);
@@ -74,16 +86,28 @@ export function SettingsPanel({
       onClick: () => setWallpaperOpen(true),
     },
     {
+      icon: Palette,
+      title: 'Appearance & Themes',
+      subtitle: `${activeTheme.label} (${activeTheme.mode === 'dark' ? 'Dark' : 'Light'})`,
+      onClick: () => setThemePickerOpen(true),
+      trailing: (
+        <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+          <span
+            className="size-3.5 rounded-full border border-black/15"
+            style={{ backgroundColor: activeTheme.swatches[1] }}
+          />
+          <span
+            className="size-3.5 rounded-full border border-black/15"
+            style={{ backgroundColor: activeTheme.swatches[2] }}
+          />
+        </span>
+      ),
+    },
+    {
       icon: MessageSquare,
-      title: 'Chats',
-      subtitle: `Theme: ${theme === 'dark' ? 'Dark' : theme === 'light' ? 'Light' : 'System'}`,
-      onClick: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
-      trailing:
-        theme === 'dark' ? (
-          <Sun className="size-4 text-primary" aria-hidden="true" />
-        ) : (
-          <Moon className="size-4 text-muted-foreground" aria-hidden="true" />
-        ),
+      title: 'Chat Preferences',
+      subtitle: 'Fonts, bubble colors & language',
+      onClick: onOpenProfileDialog,
     },
     {
       icon: Bell,
@@ -169,6 +193,7 @@ export function SettingsPanel({
       </button>
 
       <WallpaperPickerDialog open={wallpaperOpen} onOpenChange={setWallpaperOpen} />
+      <ThemePickerDialog open={themePickerOpen} onOpenChange={setThemePickerOpen} />
       <ChatLockSettingsDialog
         open={chatLockOpen}
         onOpenChange={setChatLockOpen}

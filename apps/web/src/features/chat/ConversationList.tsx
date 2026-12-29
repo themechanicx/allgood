@@ -85,6 +85,7 @@ import { disconnectSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
 import { useNavStore, type NavSection } from '@/stores/nav';
+import { usePreferencesStore } from '@/stores/preferences';
 import { ChatAvatar } from './ChatAvatar';
 import {
   formatListTime,
@@ -309,7 +310,7 @@ function ConversationRow({
                 <span className="truncate text-xs font-medium text-primary">{typingLabel}</span>
               ) : draftText ? (
                 <span className="truncate text-xs">
-                  <span className="font-semibold text-[#25D366]">Draft: </span>
+                  <span className="font-semibold text-primary">Draft: </span>
                   <span className="text-muted-foreground">{draftText}</span>
                 </span>
               ) : (
@@ -341,7 +342,7 @@ function ConversationRow({
               {conversation.unreadCount > 0 ? (
                 <span
                   aria-label={`${conversation.unreadCount} unread`}
-                  className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[0.6875rem] font-bold leading-none text-[#05362e] tabular-nums"
+                  className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--badge-bg)] px-1.5 text-[0.6875rem] font-bold leading-none text-[var(--badge-fg)] tabular-nums"
                 >
                   {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
                 </span>
@@ -540,6 +541,19 @@ export function ConversationList() {
   const activeId = typeof params?.id === 'string' ? params.id : null;
   const meId = user?.id ?? '';
 
+  const clearExplicitTheme = usePreferencesStore((s) => s.clearExplicitTheme);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   useEffect(() => {
     const q = filter.trim();
     if (!q || !meId) {
@@ -702,9 +716,6 @@ export function ConversationList() {
     activeSection === 'channels' ||
     activeSection === 'communities';
 
-  const showMobileTopTabs =
-    activeSection === 'chats' || activeSection === 'calls' || activeSection === 'updates';
-
   const handleFabClick = () => {
     if (activeSection === 'channels') {
       setNewChannelOpen(true);
@@ -850,17 +861,32 @@ export function ConversationList() {
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Theme</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => setTheme('light')}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  clearExplicitTheme();
+                  setTheme('light');
+                }}
+              >
                 <Sun className="size-4" aria-hidden="true" />
                 <span className="flex-1">Light</span>
                 {theme === 'light' ? <Check className="size-4 text-primary" aria-hidden="true" /> : null}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setTheme('dark')}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  clearExplicitTheme();
+                  setTheme('dark');
+                }}
+              >
                 <Moon className="size-4" aria-hidden="true" />
                 <span className="flex-1">Dark</span>
                 {theme === 'dark' ? <Check className="size-4 text-primary" aria-hidden="true" /> : null}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setTheme('system')}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  clearExplicitTheme();
+                  setTheme('system');
+                }}
+              >
                 <Monitor className="size-4" aria-hidden="true" />
                 <span className="flex-1">System</span>
                 {theme === 'system' || !theme ? (
@@ -880,50 +906,7 @@ export function ConversationList() {
         </div>
       </header>
 
-      {/* Mobile green-underlined top tab strip (Image 1: Chats [n] | Calls | Updates) */}
-      {showMobileTopTabs ? (
-        <div
-          role="tablist"
-          aria-label="Mobile sections"
-          className="grid shrink-0 grid-cols-3 border-b border-border/70 px-2 lg:hidden"
-        >
-          {([
-            ['chats', 'Chats'],
-            ['calls', 'Calls'],
-            ['updates', 'Updates'],
-          ] as const).map(([id, label]) => {
-            const active = activeSection === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveSection(id)}
-                className={cn(
-                  'relative flex items-center justify-center gap-1.5 py-2.5 text-sm font-semibold transition-colors',
-                  active ? 'text-[#075E54] dark:text-[#25D366]' : 'text-muted-foreground',
-                )}
-              >
-                <span>{label}</span>
-                {id === 'chats' && totalUnreadCount > 0 ? (
-                  <span className="rounded-full bg-[#25D366] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#05362e] tabular-nums">
-                    {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
-                  </span>
-                ) : null}
-                {active ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-4 bottom-0 left-4 h-0.5 rounded-full bg-[#075E54] dark:bg-[#25D366]"
-                  />
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {/* Search bar + Chats Filter Pills (All | Unread | Groups) */}
+      {/* Search bar + Chats Filter Pills matching Executive reference designs */}
       {showSearchInput ? (
         <div className="shrink-0 px-3 pt-2.5 pb-1.5">
           <div className="relative">
@@ -945,8 +928,16 @@ export function ConversationList() {
                     : 'Search chats'
               }
               aria-label="Search conversations"
-              className="h-9 w-full rounded-full border border-border bg-muted/75 pr-3.5 pl-9 text-sm text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring/40"
+              className="h-9 w-full rounded-full border border-border bg-muted/75 pr-16 pl-9 text-sm text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring/40"
             />
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Open global search"
+              className="hidden items-center rounded-md border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground transition-colors hover:text-foreground sm:inline-flex absolute top-1/2 right-2.5 -translate-y-1/2"
+            >
+              Ctrl K
+            </button>
           </div>
 
           {activeSection === 'chats' ? (
@@ -965,7 +956,7 @@ export function ConversationList() {
                   className={cn(
                     'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
                     chatChip === 'all' && !showArchived
-                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -978,13 +969,25 @@ export function ConversationList() {
                     setChatChip('unread');
                   }}
                   className={cn(
-                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
                     chatChip === 'unread' && !showArchived
-                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Unread{totalUnreadChats > 0 ? ` ${totalUnreadChats}` : ''}
+                  <span>Unread</span>
+                  {totalUnreadChats > 0 ? (
+                    <span
+                      className={cn(
+                        'inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none',
+                        chatChip === 'unread' && !showArchived
+                          ? 'bg-primary-foreground text-primary'
+                          : 'bg-[var(--badge-bg)] text-[var(--badge-fg)]',
+                      )}
+                    >
+                      {totalUnreadChats}
+                    </span>
+                  ) : null}
                 </button>
                 <button
                   type="button"
@@ -993,13 +996,14 @@ export function ConversationList() {
                     setChatChip('favorites');
                   }}
                   className={cn(
-                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    'inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
                     chatChip === 'favorites' && !showArchived
-                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Favorites
+                  <Star className="size-3" aria-hidden="true" />
+                  <span>Favorites</span>
                 </button>
                 <button
                   type="button"
@@ -1008,13 +1012,14 @@ export function ConversationList() {
                     setChatChip('groups');
                   }}
                   className={cn(
-                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    'inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
                     chatChip === 'groups' && !showArchived
-                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Groups
+                  <Users className="size-3" aria-hidden="true" />
+                  <span>Groups</span>
                 </button>
                 {folders.map((folder) => {
                   const chipKey = `folder:${folder}` as const;
@@ -1030,7 +1035,7 @@ export function ConversationList() {
                       className={cn(
                         'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
                         active
-                          ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                          ? 'bg-primary text-primary-foreground'
                           : 'bg-muted text-muted-foreground hover:text-foreground',
                       )}
                     >
@@ -1160,7 +1165,7 @@ export function ConversationList() {
           type="button"
           onClick={handleFabClick}
           aria-label={activeSection === 'calls' ? 'Start new call or chat' : 'Add contact or start chat'}
-          className="fixed right-5 bottom-20 z-20 flex size-13 items-center justify-center rounded-2xl bg-[#075E54] text-white shadow-lg transition-transform hover:scale-105 hover:bg-[#054c44] active:scale-95 lg:hidden dark:bg-[#25D366] dark:text-[#04241a]"
+          className="fixed right-5 bottom-20 z-20 flex size-13 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 hover:bg-primary-hover active:scale-95 lg:hidden"
         >
           {activeSection === 'calls' ? (
             <Phone className="size-5" aria-hidden="true" />
@@ -1170,20 +1175,21 @@ export function ConversationList() {
         </button>
       ) : null}
 
-      {/* Mobile bottom 4-tab bar (Image 1: Chats | Communities | Apps | Profile) */}
+      {/* Mobile bottom 5-tab bar matching reference Image 7 */}
       <div
         aria-label="Mobile navigation"
-        className="grid shrink-0 grid-cols-4 border-t border-border bg-card px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
+        className="grid shrink-0 grid-cols-5 border-t border-border bg-card px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
       >
         {([
           { id: 'chats', label: 'Chats', icon: MessageCircle },
+          { id: 'calls', label: 'Calls', icon: Phone },
           { id: 'communities', label: 'Communities', icon: Users },
           { id: 'apps', label: 'Apps', icon: LayoutGrid },
           { id: 'profile', label: 'Profile', icon: User },
         ] as const).map(({ id, label, icon: Icon }) => {
           const active =
             activeSection === id ||
-            (id === 'chats' && (activeSection === 'calls' || activeSection === 'updates')) ||
+            (id === 'chats' && activeSection === 'updates') ||
             (id === 'communities' && activeSection === 'channels') ||
             (id === 'profile' && (activeSection === 'settings' || activeSection === 'saved'));
           return (
@@ -1195,16 +1201,21 @@ export function ConversationList() {
             >
               <span
                 className={cn(
-                  'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
-                  active ? 'bg-accent text-[#075E54] dark:text-[#25D366]' : 'text-muted-foreground',
+                  'relative flex h-7 w-11 items-center justify-center rounded-full transition-colors',
+                  active ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
                 )}
               >
-                <Icon className="size-5" aria-hidden="true" />
+                <Icon className="size-4.5" aria-hidden="true" />
+                {id === 'chats' && totalUnreadCount > 0 ? (
+                  <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--badge-bg)] px-1 text-[9px] font-bold leading-none text-[var(--badge-fg)] ring-1 ring-card tabular-nums">
+                    {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+                  </span>
+                ) : null}
               </span>
               <span
                 className={cn(
                   'text-[10px] font-semibold',
-                  active ? 'text-[#075E54] dark:text-[#25D366]' : 'text-muted-foreground',
+                  active ? 'text-primary' : 'text-muted-foreground',
                 )}
               >
                 {label}
