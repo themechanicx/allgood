@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import {
   Bookmark,
+  ChevronRight,
+  CircleDashed,
   LayoutGrid,
   MessageCircle,
-  MoreVertical,
   Phone,
   Radio,
   Settings,
@@ -27,6 +28,7 @@ const PRIMARY_ITEMS: ReadonlyArray<{
 }> = [
   { id: 'chats', label: 'Chats', icon: MessageCircle },
   { id: 'calls', label: 'Calls', icon: Phone },
+  { id: 'updates', label: 'Status', icon: CircleDashed },
   { id: 'communities', label: 'Communities', icon: Users },
   { id: 'channels', label: 'Channels', icon: Radio },
   { id: 'apps', label: 'Apps', icon: LayoutGrid },
@@ -56,7 +58,7 @@ export function DesktopNavRail() {
     ? appTheme
     : resolvedTheme === 'dark'
       ? 'executive-dark'
-      : 'executive-light';
+      : 'executive-charcoal';
   const themeMeta = APP_THEME_OPTIONS.find((t) => t.id === effectiveThemeId);
   const isDarkRail = Boolean(themeMeta?.darkRail || themeMeta?.mode === 'dark');
 
@@ -76,7 +78,7 @@ export function DesktopNavRail() {
 
         <nav className="flex flex-col gap-1" aria-label="Workspace sections">
           {PRIMARY_ITEMS.map(({ id, label, icon: Icon }) => {
-            const active = activeSection === id || (id === 'channels' && activeSection === 'updates');
+            const active = activeSection === id;
             return (
               <button
                 key={id}
@@ -158,7 +160,7 @@ export function DesktopNavRail() {
               {user.email || user.phone || (user.username ? `@${user.username}` : 'Online')}
             </p>
           </div>
-          <MoreVertical className="size-4 shrink-0 text-[var(--rail-muted)]" aria-hidden="true" />
+          <ChevronRight className="size-4 shrink-0 text-[var(--rail-muted)]" aria-hidden="true" />
         </button>
       ) : null}
     </div>

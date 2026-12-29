@@ -138,7 +138,7 @@ export function ProfileSettingsDialog({
     ? appTheme
     : resolvedTheme === 'dark'
       ? 'executive-dark'
-      : 'executive-light';
+      : 'executive-charcoal';
   const hydratePrefs = usePreferencesStore((s) => s.hydrate);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);

@@ -15,6 +15,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleDashed,
   CloudUpload,
   FolderPlus,
   LayoutGrid,
@@ -73,7 +74,6 @@ import { BackupDialog } from '@/features/settings/BackupDialog';
 import { ProfilePanel } from '@/features/settings/ProfilePanel';
 import { SavedMessagesPanel } from '@/features/settings/SavedMessagesPanel';
 import { SettingsPanel } from '@/features/settings/SettingsPanel';
-import { StoriesBar } from '@/features/stories/StoriesBar';
 import { UpdatesPanel } from '@/features/updates/UpdatesPanel';
 import { apiFetch } from '@/lib/api';
 import { shouldHideLockedChats, useChatLockStore, verifyChatLockSecretCode } from '@/lib/chatLock';
@@ -123,7 +123,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
   calls: 'Calls',
   communities: 'Communities',
   channels: 'Channels',
-  updates: 'Updates',
+  updates: 'Status',
   apps: 'Apps',
   saved: 'Saved',
   settings: 'Settings',
@@ -717,7 +717,7 @@ export function ConversationList() {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-card">
       {/* Header: Mobile shows Relay® logo + actions; Desktop shows active section heading + actions */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-3.5 lg:border-b lg:border-border/60">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <Link
             href="/chat"
@@ -893,12 +893,13 @@ export function ConversationList() {
         </div>
       </header>
 
+      <h1 className="shrink-0 px-3.5 pt-1 pb-1.5 text-xl font-bold tracking-tight text-foreground lg:hidden">
+        {SECTION_TITLES[activeSection]}
+      </h1>
+
       {/* Search bar + Chats Filter Pills matching Executive reference designs */}
       {showSearchInput ? (
-        <div className="shrink-0 px-3 pt-1.5 pb-1.5 lg:pt-2.5">
-          <h1 className="px-0.5 pb-2 text-xl font-bold tracking-tight text-foreground lg:hidden">
-            {SECTION_TITLES[activeSection]}
-          </h1>
+        <div className="shrink-0 px-3 pt-1 pb-1.5 lg:pt-2.5">
           <div className={cn('relative', activeSection === 'chats' ? 'hidden lg:block' : 'block')}>
             <Search
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
@@ -1046,11 +1047,9 @@ export function ConversationList() {
         </div>
       ) : null}
 
-      {activeSection === 'chats' ? <StoriesBar /> : null}
-
       <nav
         aria-label="Conversations"
-        className="relay-scroll min-h-0 flex-1 overflow-y-auto pb-20 lg:pb-4"
+        className="relay-scroll min-h-0 flex-1 overflow-y-auto pb-4"
       >
         {activeSection === 'calls' ? (
           <CallsPanel />
@@ -1144,20 +1143,20 @@ export function ConversationList() {
         )}
       </nav>
 
-      {/* Mobile bottom 4-tab bar matching reference Image 2 */}
+      {/* Mobile bottom 5-tab bar: Chats, Status, Calls, Communities, Apps */}
       <div
         aria-label="Mobile navigation"
-        className="grid shrink-0 grid-cols-4 border-t border-border bg-card px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
+        className="grid shrink-0 grid-cols-5 border-t border-border bg-card px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
       >
         {([
           { id: 'chats', label: 'Chats', icon: MessageCircle },
+          { id: 'updates', label: 'Status', icon: CircleDashed },
           { id: 'calls', label: 'Calls', icon: Phone },
           { id: 'communities', label: 'Communities', icon: Users },
           { id: 'apps', label: 'Apps', icon: LayoutGrid },
         ] as const).map(({ id, label, icon: Icon }) => {
           const active =
             activeSection === id ||
-            (id === 'chats' && activeSection === 'updates') ||
             (id === 'communities' && activeSection === 'channels');
           return (
             <button

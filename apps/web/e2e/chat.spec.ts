@@ -292,7 +292,12 @@ test.describe.serial('Relay Full Suite E2E', () => {
   });
 
   test('Milestone 2: story creation, broadcast channel posting, and community topics', async () => {
-    // 1. Create and verify a text story
+    // 0. Ensure Status is NOT shown inside Chats, and open the dedicated Status panel
+    await expect(pageA.getByRole('button', { name: 'Add story' })).toBeHidden();
+    const rail = pageA.getByRole('navigation', { name: 'Workspace sections' });
+    await rail.getByRole('button', { name: /^Status$/i }).click();
+
+    // 1. Create and verify a text story inside Status panel
     await pageA.getByRole('button', { name: 'Add story' }).click();
     const storyDialog = pageA.getByRole('dialog', { name: 'New story' });
     await expect(storyDialog).toBeVisible();
@@ -302,6 +307,7 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await pageA.getByRole('button', { name: /My story/i }).click();
     await expect(pageA.getByRole('dialog', { name: /story/i }).getByText('Relay M2 Story!')).toBeVisible();
     await pageA.getByRole('button', { name: 'Close story viewer' }).click();
+    await rail.getByRole('button', { name: /^Chats/i }).click();
 
     // 2. Create a Broadcast Channel & publish a post
     await pageA.getByRole('button', { name: 'New conversation' }).click();

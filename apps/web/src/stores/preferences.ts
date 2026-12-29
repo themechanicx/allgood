@@ -30,18 +30,18 @@ export interface AppThemeOption {
 
 export const APP_THEME_OPTIONS: ReadonlyArray<AppThemeOption> = [
   {
-    id: 'executive-light',
-    label: 'Executive Light',
-    description: 'Default crisp navy & white',
-    mode: 'light',
-    swatches: ['#F8FAFC', '#F8FAFC', '#1B365D', '#1E3A63'],
-  },
-  {
     id: 'executive-charcoal',
     label: 'Executive Charcoal',
-    description: 'Warm ivory & charcoal',
+    description: 'Default warm ivory & charcoal',
     mode: 'light',
     swatches: ['#FAF7F2', '#FAF7F2', '#2B3240', '#2E3746'],
+  },
+  {
+    id: 'executive-light',
+    label: 'Executive Light',
+    description: 'Crisp navy & pure white',
+    mode: 'light',
+    swatches: ['#F8FAFC', '#F8FAFC', '#1B365D', '#1E3A63'],
   },
   {
     id: 'executive-dark',
@@ -111,7 +111,7 @@ export const CHAT_THEME_OPTIONS: Array<{
   {
     id: 'emerald',
     label: 'Theme Default',
-    swatch: '#1B365D',
+    swatch: '#2B3240',
     bubbleClass: '',
   },
   {
@@ -181,7 +181,7 @@ function persist(next: {
 
 export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   fontSize: 'md',
-  appTheme: 'executive-light',
+  appTheme: 'executive-charcoal',
   hasExplicitTheme: false,
   chatTheme: 'emerald',
   perChatThemes: {},
@@ -218,7 +218,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
         const validAppTheme =
           parsed.appTheme && APP_THEME_OPTIONS.some((t) => t.id === parsed.appTheme)
             ? parsed.appTheme
-            : 'executive-light';
+            : 'executive-charcoal';
         set({
           fontSize: parsed.fontSize === 'sm' || parsed.fontSize === 'lg' ? parsed.fontSize : 'md',
           appTheme: validAppTheme,
