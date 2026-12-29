@@ -6,7 +6,13 @@ import type { ActiveCallDTO, CallLinkDTO, ConversationDTO } from '@chat/shared';
 import { Bell, WifiOff, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
-import { getPushState, subscribeWebPush, syncNativeFcmToken, syncPushSubscriptionIfGranted } from '@/lib/push';
+import {
+  getPushState,
+  subscribeWebPush,
+  syncNativeBackgroundStream,
+  syncNativeFcmToken,
+  syncPushSubscriptionIfGranted,
+} from '@/lib/push';
 import { cn } from '@/lib/utils';
 import { DemoBanner } from '@/features/demo/DemoBanner';
 import { CallOverlay } from '@/features/calls/CallOverlay';
@@ -126,6 +132,7 @@ export function ChatShell({ children }: ChatShellProps) {
     }
     if (meId && !isDemo) {
       void syncNativeFcmToken();
+      void syncNativeBackgroundStream();
       void syncPushSubscriptionIfGranted().then((status) => {
         if (status === 'disabled') {
           const dismissed =

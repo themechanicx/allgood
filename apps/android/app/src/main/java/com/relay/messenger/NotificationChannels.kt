@@ -10,6 +10,7 @@ import android.os.Build
 object NotificationChannels {
     const val CALLS_CHANNEL_ID = "relay_calls_v1"
     const val MESSAGES_CHANNEL_ID = "relay_messages_v1"
+    const val CONNECTION_CHANNEL_ID = "relay_connection_v1"
 
     fun ensureAll(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -47,7 +48,19 @@ object NotificationChannels {
             setSound(messageSoundUri, messageAudioAttrs)
         }
 
+        val connectionChannel = NotificationChannel(
+            CONNECTION_CHANNEL_ID,
+            "Background Call Connection",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "Keeps Relay connected so incoming calls ring immediately"
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
+
         manager.createNotificationChannel(callChannel)
         manager.createNotificationChannel(messageChannel)
+        manager.createNotificationChannel(connectionChannel)
     }
 }

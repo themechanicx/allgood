@@ -43,6 +43,9 @@ declare global {
       getFcmToken?: () => string;
       consumePendingShare?: () => string;
       triggerTestIncomingCall?: () => void;
+      startBackgroundConnection?: (streamToken: string) => void;
+      stopBackgroundConnection?: () => void;
+      isBackgroundConnected?: () => boolean;
     };
     __relayReceiveShare?: (rawJson: string) => void;
   }

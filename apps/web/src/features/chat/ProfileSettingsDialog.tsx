@@ -26,6 +26,7 @@ import {
   getPushState,
   getServerPushStatus,
   sendTestPush,
+  stopNativeBackgroundStream,
   subscribeWebPush,
   syncPushSubscriptionIfGranted,
   unsubscribeWebPush,
@@ -1734,6 +1735,7 @@ export function ProfileSettingsDialog({
                         body: JSON.stringify(payload),
                       })
                         .then(() => {
+                          stopNativeBackgroundStream();
                           clearSession();
                           queryClient.clear();
                           toast.success('Account deleted');

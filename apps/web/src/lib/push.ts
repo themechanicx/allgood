@@ -94,6 +94,31 @@ export async function syncNativeFcmToken(): Promise<boolean> {
   }
 }
 
+export async function syncNativeBackgroundStream(): Promise<boolean> {
+  if (typeof window === 'undefined' || !window.RelayNative?.startBackgroundConnection) {
+    return false;
+  }
+  try {
+    const res = await apiFetch<{ streamToken: string }>('/api/push/native-stream-token', {
+      method: 'POST',
+    });
+    if (!res.streamToken) return false;
+    window.RelayNative.startBackgroundConnection(res.streamToken);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeBackgroundStream(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.RelayNative?.stopBackgroundConnection?.();
+  } catch {
+    // Ignore native bridge errors outside the APK.
+  }
+}
+
 export async function subscribeWebPush(): Promise<PushStatus> {
   if (
     typeof window === 'undefined' ||

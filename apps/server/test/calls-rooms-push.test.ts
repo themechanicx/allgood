@@ -122,7 +122,7 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
       return s;
     };
 
-    return { app, registerUser, connectSocket };
+    return { app, httpServer, registerUser, connectSocket };
   }
 
   it('supports 1:1 call signaling, 4-person group cap, and call history entries', async () => {
@@ -396,5 +396,74 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
     const cleaned = await runCleanup(new Date(Date.now() + 2 * 60 * 60 * 1000));
     expect(cleaned.conversationsDeleted).toBeGreaterThanOrEqual(1);
     expect(cleaned.usersDeleted).toBeGreaterThanOrEqual(2);
+  });
+
+  it('Zero-Firebase native SSE stream authenticates with streamToken and receives live call alerts', async () => {
+    const { app, httpServer, registerUser } = await boot();
+    const alice = await registerUser('Stream Alice', 'stream-alice@example.com');
+    const accessToken = alice.accessToken;
+
+    await request(app).post('/api/push/native-stream-token').expect(401);
+    const tokRes = await request(app)
+      .post('/api/push/native-stream-token')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+    const streamToken = tokRes.body.streamToken as string;
+    expect(typeof streamToken).toBe('string');
+    expect(streamToken.length).toBeGreaterThan(20);
+
+    // Reject normal access tokens on /api/push/stream
+    await request(app)
+      .get('/api/push/stream')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(401);
+
+    const addr = httpServer.address() as AddressInfo;
+    const controller = new AbortController();
+    const receivedEvent = new Promise<Record<string, string>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error('Timed out waiting for SSE event'));
+      }, 5000);
+      void (async () => {
+        const resp = await fetch(`http://127.0.0.1:${addr.port}/api/push/stream`, {
+          headers: { Authorization: `Bearer ${streamToken}` },
+          signal: controller.signal,
+        });
+        expect(resp.status).toBe(200);
+        const reader = resp.body!.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const match = /data:\s*(\{[^\n]+\})/.exec(buffer);
+          if (match) {
+            clearTimeout(timer);
+            resolve(JSON.parse(match[1]!) as Record<string, string>);
+            controller.abort();
+            return;
+          }
+        }
+      })().catch((err) => {
+        if (err?.name !== 'AbortError') {
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+    });
+
+    // Give the SSE connection a moment to register, then trigger /api/push/test with VAPID/FCM disabled
+    await new Promise((r) => setTimeout(r, 150));
+    const pushTest = await request(app)
+      .post('/api/push/test')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+    expect(pushTest.body.nativeSent).toBe(1);
+
+    const payload = await receivedEvent;
+    expect(payload.type).toBe('test');
+    expect(payload.title).toBe('Relay Test Alert');
   });
 });

@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
@@ -66,6 +67,7 @@ class MainActivity : AppCompatActivity() {
         NotificationChannels.ensureAll(this)
         requestRuntimePermissions()
         refreshFcmTokenIfConfigured()
+        startBackgroundServiceIfSignedIn()
 
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -307,6 +309,42 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        // Prompt once to exempt Relay from aggressive Doze killing the background call stream
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val prefs = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+            if (!pm.isIgnoringBatteryOptimizations(packageName) && !prefs.getBoolean("asked_battery_opt", false)) {
+                prefs.edit().putBoolean("asked_battery_opt", true).apply()
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isInForeground = true
+    }
+
+    override fun onPause() {
+        isInForeground = false
+        super.onPause()
+    }
+
+    private fun startBackgroundServiceIfSignedIn() {
+        val token = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(RelayMessagingService.KEY_STREAM_TOKEN, "")
+            .orEmpty()
+        if (token.isNotBlank()) {
+            RelayBackgroundService.start(this)
+        }
     }
 
     private fun refreshFcmTokenIfConfigured() {
@@ -341,6 +379,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun startBackgroundConnection(streamToken: String) {
+            val clean = streamToken.trim()
+            if (clean.length < 16) return
+            getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(RelayMessagingService.KEY_STREAM_TOKEN, clean)
+                .apply()
+            RelayBackgroundService.start(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun stopBackgroundConnection() {
+            getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(RelayMessagingService.KEY_STREAM_TOKEN)
+                .apply()
+            RelayBackgroundService.stop(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun isBackgroundConnected(): Boolean = RelayBackgroundService.isConnected
+
+        @JavascriptInterface
         fun triggerTestIncomingCall() {
             val svc = Intent(this@MainActivity, IncomingCallService::class.java).apply {
                 action = IncomingCallService.ACTION_START
@@ -362,5 +423,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val RELAY_START_URL = "https://relay-two-woad.vercel.app/chat"
         const val EXTRA_NAV_URL = "extra_nav_url"
+
+        @Volatile
+        var isInForeground: Boolean = false
     }
 }

@@ -359,6 +359,7 @@ export function createApp(deps: AppDeps): express.Express {
       redis: deps.redis,
       requireAuth,
       pushService,
+      streamSigningSecret: deps.jwtRefreshSecret,
     }),
   );
 

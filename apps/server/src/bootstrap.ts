@@ -218,7 +218,6 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       presence,
       storage,
       onCallInvite: async (call, recipientIds) => {
-        if (!pushService.enabled) return;
         const initiator = call.participants.find((p) => p.userId === call.initiatorId);
         const expSec = Math.floor(Date.now() / 1000) + 120;
         // Always send high-priority push even if presence says online, so phones whose background
@@ -249,7 +248,6 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         );
       },
       onCallEnded: async (call, _reason, missedRecipientIds) => {
-        if (!pushService.enabled) return;
         const initiator = call.participants.find((p) => p.userId === call.initiatorId);
         await Promise.allSettled(
           missedRecipientIds.map((recipientId) =>
@@ -280,7 +278,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
 
     const onMessage = async (conversationId: string, message: MessageDTO) => {
       await bot?.onMessage(conversationId, message);
-      if (!pushService.enabled || message.silent || !message.senderId) return;
+      if ((!pushService.enabled && !pushService.hasNativeListeners()) || message.silent || !message.senderId) return;
 
       const conv = await Conversation.findById(conversationId, { members: 1, name: 1, type: 1 }).lean();
       if (!conv) return;

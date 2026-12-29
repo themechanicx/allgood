@@ -8,20 +8,32 @@ import {
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
+import jwt from 'jsonwebtoken';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
 import { validate } from '../../lib/validate.js';
+import { User } from '../users/user.model.js';
 import type { PushService } from './push.service.js';
 
 export interface PushRouterDeps {
   redis?: Redis;
   requireAuth: RequestHandler;
   pushService: PushService;
+  streamSigningSecret?: string;
 }
 
-export function createPushRouter({ redis, requireAuth, pushService }: PushRouterDeps): Router {
+const NATIVE_STREAM_TTL_SECONDS = 90 * 24 * 60 * 60;
+
+export function createPushRouter({
+  redis,
+  requireAuth,
+  pushService,
+  streamSigningSecret,
+}: PushRouterDeps): Router {
   const router = Router();
   const testPushLimit = rateLimit(redis, 'push:test', 5, 60, { scope: 'userOrIp' });
+  const streamTokenLimit = rateLimit(redis, 'push:stream-token', 20, 60, { scope: 'userOrIp' });
+  const streamConnectLimit = rateLimit(redis, 'push:stream-connect', 30, 60, { scope: 'ip' });
 
   router.get('/vapid-public-key', (_req, res) => {
     res.status(200).json({
@@ -115,6 +127,100 @@ export function createPushRouter({ redis, requireAuth, pushService }: PushRouter
       const { token } = req.body as { token: string };
       await pushService.removeFcmToken(req.userId, token);
       res.status(200).json({ ok: true });
+    }),
+  );
+
+  // Zero-Firebase native background call/message SSE endpoints
+  router.post(
+    '/native-stream-token',
+    requireAuth,
+    streamTokenLimit,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      if (!streamSigningSecret) {
+        throw new HttpError(503, 'UNAVAILABLE', 'Native stream signing is not configured');
+      }
+      const streamToken = jwt.sign(
+        { sub: req.userId, type: 'native_push' },
+        streamSigningSecret,
+        { algorithm: 'HS256', expiresIn: NATIVE_STREAM_TTL_SECONDS },
+      );
+      res.status(200).json({
+        streamToken,
+        expiresInSeconds: NATIVE_STREAM_TTL_SECONDS,
+      });
+    }),
+  );
+
+  router.get(
+    '/stream',
+    streamConnectLimit,
+    asyncHandler(async (req, res) => {
+      if (!streamSigningSecret) {
+        throw new HttpError(503, 'UNAVAILABLE', 'Native stream signing is not configured');
+      }
+      const header = req.headers.authorization;
+      const token =
+        typeof header === 'string' && header.startsWith('Bearer ')
+          ? header.slice(7).trim()
+          : '';
+      if (!token) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Missing stream token');
+      }
+      let userId = '';
+      try {
+        const decoded = jwt.verify(token, streamSigningSecret, { algorithms: ['HS256'] });
+        if (
+          typeof decoded !== 'object' ||
+          decoded === null ||
+          decoded.type !== 'native_push' ||
+          typeof decoded.sub !== 'string' ||
+          decoded.sub.length === 0
+        ) {
+          throw new Error('Invalid stream token payload');
+        }
+        userId = decoded.sub;
+      } catch {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Invalid or expired stream token');
+      }
+
+      const exists = await User.exists({ _id: userId });
+      if (!exists) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Account no longer exists');
+      }
+
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+      res.write(': connected\n\n');
+
+      const unsubscribe = pushService.subscribeNativeStream(userId, (data) => {
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify(data)}\n\n`);
+        }
+      });
+
+      const keepAlive = setInterval(() => {
+        if (!res.writableEnded) {
+          res.write(': ping\n\n');
+        }
+      }, 25_000);
+      keepAlive.unref?.();
+
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearInterval(keepAlive);
+        unsubscribe();
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
     }),
   );
 

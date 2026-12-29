@@ -35,9 +35,12 @@ export interface PushTestResult {
   fcmTokenCount: number;
   sent: number;
   fcmSent: number;
+  nativeSent?: number;
   failed: number;
   lastError: string | null;
 }
+
+export type NativePushListener = (data: Record<string, string>) => void;
 
 export interface PushService {
   readonly enabled: boolean;
@@ -49,15 +52,22 @@ export interface PushService {
   removeFcmToken(userId: string, token: string): Promise<void>;
   getSubscriptionCount(userId: string): Promise<number>;
   getFcmTokenCount(userId: string): Promise<number>;
+  subscribeNativeStream(userId: string, onEvent: NativePushListener): () => void;
+  hasNativeListeners(userId?: string): boolean;
+  getNativeStreamCount(userId: string): number;
   sendTestPush(userId: string): Promise<PushTestResult>;
   notifyUser(userId: string, payload: PushPayload): Promise<void>;
 }
 
 const MAX_SUBSCRIPTIONS_PER_USER = 10;
 const MAX_FCM_TOKENS_PER_USER = 10;
+const MAX_NATIVE_STREAMS_PER_USER = 5;
+const PENDING_CALL_TTL_MS = 45_000;
 
 export function createPushService(config: PushConfig): PushService {
   let webEnabled = Boolean(config.publicKey && config.privateKey && config.subject);
+  const nativeListeners = new Map<string, Set<NativePushListener>>();
+  const pendingCalls = new Map<string, { data: Record<string, string>; expiresAt: number }>();
 
   if (webEnabled) {
     try {
@@ -141,6 +151,81 @@ export function createPushService(config: PushConfig): PushService {
     return user?.fcmTokens?.length ?? 0;
   }
 
+  function prunePendingCall(userId: string): { data: Record<string, string>; expiresAt: number } | null {
+    const entry = pendingCalls.get(userId);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      pendingCalls.delete(userId);
+      return null;
+    }
+    return entry;
+  }
+
+  function subscribeNativeStream(userId: string, onEvent: NativePushListener): () => void {
+    let set = nativeListeners.get(userId);
+    if (!set) {
+      set = new Set();
+      nativeListeners.set(userId, set);
+    }
+    if (set.size >= MAX_NATIVE_STREAMS_PER_USER) {
+      const oldest = set.values().next().value;
+      if (oldest) set.delete(oldest);
+    }
+    set.add(onEvent);
+
+    const pending = prunePendingCall(userId);
+    if (pending) {
+      try {
+        onEvent(pending.data);
+      } catch {
+        // Ignore write errors on immediately closed streams.
+      }
+    }
+
+    let removed = false;
+    return () => {
+      if (removed) return;
+      removed = true;
+      const cur = nativeListeners.get(userId);
+      if (!cur) return;
+      cur.delete(onEvent);
+      if (cur.size === 0) nativeListeners.delete(userId);
+    };
+  }
+
+  function hasNativeListeners(userId?: string): boolean {
+    if (userId) return (nativeListeners.get(userId)?.size ?? 0) > 0;
+    return nativeListeners.size > 0;
+  }
+
+  function getNativeStreamCount(userId: string): number {
+    return nativeListeners.get(userId)?.size ?? 0;
+  }
+
+  function emitToNative(userId: string, data: Record<string, string>): number {
+    if (data.type === 'call_invite' && data.callId) {
+      pendingCalls.set(userId, { data, expiresAt: Date.now() + PENDING_CALL_TTL_MS });
+    } else if (data.type === 'call_ended') {
+      const pending = pendingCalls.get(userId);
+      if (!data.callId || pending?.data.callId === data.callId) {
+        pendingCalls.delete(userId);
+      }
+    }
+    const set = nativeListeners.get(userId);
+    if (!set || set.size === 0) return 0;
+    let delivered = 0;
+    for (const listener of Array.from(set)) {
+      try {
+        listener(data);
+        delivered += 1;
+      } catch {
+        set.delete(listener);
+      }
+    }
+    if (set.size === 0) nativeListeners.delete(userId);
+    return delivered;
+  }
+
   function toFcmData(payload: PushPayload): Record<string, string> {
     const inferredType =
       payload.type ??
@@ -168,6 +253,9 @@ export function createPushService(config: PushConfig): PushService {
     userId: string,
     payload: PushPayload,
   ): Promise<PushTestResult> {
+    const fcmData = toFcmData(payload);
+    const nativeSent = emitToNative(userId, fcmData);
+
     const user = await User.findById(userId, { pushSubscriptions: 1, fcmTokens: 1 }).lean();
     const subs = user?.pushSubscriptions ?? [];
     const tokens = (user?.fcmTokens ?? []).map((t) => t.token);
@@ -180,6 +268,7 @@ export function createPushService(config: PushConfig): PushService {
         fcmTokenCount: tokens.length,
         sent: 0,
         fcmSent: 0,
+        nativeSent,
         failed: 0,
         lastError: null,
       };
@@ -240,7 +329,7 @@ export function createPushService(config: PushConfig): PushService {
 
     const fcmTask = (async () => {
       if (!fcm.enabled || tokens.length === 0) return;
-      const res = await fcm.sendDataToTokens(tokens, toFcmData(payload), {
+      const res = await fcm.sendDataToTokens(tokens, fcmData, {
         priority: payload.urgency === 'normal' ? 'NORMAL' : 'HIGH',
         ttlSeconds: payload.ttl ?? 60,
       });
@@ -266,16 +355,24 @@ export function createPushService(config: PushConfig): PushService {
       fcmTokenCount: remainingFcm,
       sent,
       fcmSent,
+      nativeSent,
       failed,
       lastError:
-        sent + fcmSent === 0 && subs.length + tokens.length === 0
+        sent + fcmSent + nativeSent === 0 && subs.length + tokens.length === 0
           ? 'No registered push subscriptions for this account.'
           : lastError,
     };
   }
 
   async function notifyUser(userId: string, payload: PushPayload): Promise<void> {
-    if (!anyEnabled) return;
+    if (
+      !anyEnabled &&
+      !hasNativeListeners(userId) &&
+      payload.type !== 'call_invite' &&
+      payload.type !== 'call_ended'
+    ) {
+      return;
+    }
     await sendPayloadToUser(userId, payload);
   }
 
@@ -301,6 +398,9 @@ export function createPushService(config: PushConfig): PushService {
     removeFcmToken,
     getSubscriptionCount,
     getFcmTokenCount,
+    subscribeNativeStream,
+    hasNativeListeners,
+    getNativeStreamCount,
     sendTestPush,
     notifyUser,
   };

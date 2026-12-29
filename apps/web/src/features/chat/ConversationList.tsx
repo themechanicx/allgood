@@ -78,7 +78,7 @@ import { UpdatesPanel } from '@/features/updates/UpdatesPanel';
 import { apiFetch } from '@/lib/api';
 import { shouldHideLockedChats, useChatLockStore, verifyChatLockSecretCode } from '@/lib/chatLock';
 import { clearOfflineCache } from '@/lib/offlineDb';
-import { unsubscribeWebPush } from '@/lib/push';
+import { stopNativeBackgroundStream, unsubscribeWebPush } from '@/lib/push';
 import { disconnectSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
@@ -692,6 +692,7 @@ export function ConversationList() {
   };
 
   const handleSignOut = async () => {
+    stopNativeBackgroundStream();
     if (!tabScopedDemo) {
       await unsubscribeWebPush().catch(() => undefined);
       await apiFetch('/api/auth/logout', { method: 'POST', skipAuthRefresh: true }).catch(
