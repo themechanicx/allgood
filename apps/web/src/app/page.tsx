@@ -391,11 +391,22 @@ export default function HomePage() {
       </main>
 
       <footer className="border-t border-border/70 py-6 pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 text-center text-xs text-muted-foreground sm:flex-row sm:text-left">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 text-center text-xs text-muted-foreground sm:flex-row sm:text-left">
           <p className="flex items-center gap-1.5">
             <FileArchive className="size-3.5 text-primary" aria-hidden="true" />
             Relay® · The Communication Network
           </p>
+          <nav aria-label="Footer links" className="flex items-center gap-4">
+            <Link href="/status" className="hover:text-foreground hover:underline">
+              Status
+            </Link>
+            <Link href="/privacy" className="hover:text-foreground hover:underline">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-foreground hover:underline">
+              Terms
+            </Link>
+          </nav>
           <p>Next.js · Express · Socket.IO · MongoDB · Redis · WebRTC</p>
         </div>
       </footer>

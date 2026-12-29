@@ -18,6 +18,7 @@ import { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
+import { requireFeatureEnabled } from '../../lib/resilience.js';
 import { validate } from '../../lib/validate.js';
 import type { AuthService } from './auth.service.js';
 
@@ -77,6 +78,7 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
 
   router.post(
     '/register',
+    requireFeatureEnabled('signups'),
     registerLimit,
     validate(registerSchema),
     asyncHandler(async (req, res) => {

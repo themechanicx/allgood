@@ -1,13 +1,16 @@
+import crypto from 'node:crypto';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import type { Redis } from 'ioredis';
+import mongoose from 'mongoose';
 import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import { errorHandler } from './lib/errors.js';
 import { createLogger, httpLogSerializers } from './lib/logger.js';
 import { rateLimit } from './lib/rateLimit.js';
+import { CircuitBreaker, getFeatureFlags, requireFeatureEnabled } from './lib/resilience.js';
 import { createStorageService, type StorageService } from './lib/storage.js';
 import { createAiRouter } from './modules/ai/ai.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
@@ -179,6 +182,8 @@ export function createApp(deps: AppDeps): express.Express {
   app.locals.callService = callService;
   app.locals.pushService = pushService;
 
+  const tenorBreaker = new CircuitBreaker('tenor', { failureThreshold: 5, cooldownMs: 30_000 });
+
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -189,12 +194,33 @@ export function createApp(deps: AppDeps): express.Express {
       origin: webOrigin,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+      exposedHeaders: [
+        'X-Request-Id',
+        'X-RateLimit-Limit',
+        'X-RateLimit-Remaining',
+        'X-RateLimit-Reset',
+        'Retry-After',
+      ],
     }),
   );
+  app.use((req, res, next) => {
+    const incoming = req.headers['x-request-id'];
+    const requestId =
+      typeof incoming === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(incoming)
+        ? incoming
+        : crypto.randomUUID();
+    req.headers['x-request-id'] = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    next();
+  });
   app.use(
     pinoHttp({
       logger,
+      genReqId: (req) => {
+        const rid = req.headers['x-request-id'];
+        return typeof rid === 'string' ? rid : crypto.randomUUID();
+      },
       wrapSerializers: false,
       serializers: httpLogSerializers,
     }),
@@ -202,6 +228,7 @@ export function createApp(deps: AppDeps): express.Express {
   // Mount binary local-upload route before express.json so raw PUT bodies stay intact.
   app.use(
     '/api/uploads',
+    requireFeatureEnabled('uploads'),
     createUploadRouter({
       redis: deps.redis,
       requireAuth,
@@ -216,13 +243,71 @@ export function createApp(deps: AppDeps): express.Express {
     '/api',
     rateLimit(deps.redis, 'api:global', 300, 60, {
       scope: 'userOrIp',
-      skip: (req) => req.path === '/health',
+      skip: (req) =>
+        req.path === '/health' || req.path === '/health/ready' || req.path === '/status',
     }),
   );
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ ok: true });
   });
+
+  const handleReadiness: express.RequestHandler = (_req, res) => {
+    void (async () => {
+      const checkWithTimeout = async <T>(p: Promise<T>, ms = 2500): Promise<T> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            p,
+            new Promise<never>((_resolve, reject) => {
+              timer = setTimeout(() => reject(new Error('timeout')), ms);
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+
+      const mongoStart = Date.now();
+      let mongoOk = false;
+      try {
+        if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+          await checkWithTimeout(mongoose.connection.db.admin().ping());
+          mongoOk = true;
+        }
+      } catch {
+        mongoOk = false;
+      }
+      const mongoLatencyMs = Date.now() - mongoStart;
+
+      const redisStart = Date.now();
+      let redisOk = false;
+      try {
+        const pong = await checkWithTimeout(deps.redis.ping());
+        redisOk = typeof pong === 'string' && pong.toUpperCase() === 'PONG';
+      } catch {
+        redisOk = false;
+      }
+      const redisLatencyMs = Date.now() - redisStart;
+
+      const flags = getFeatureFlags();
+      const allOk = mongoOk && redisOk && !flags.maintenance;
+      res.status(allOk ? 200 : 503).json({
+        ok: allOk,
+        status: allOk ? 'operational' : 'degraded',
+        checks: {
+          mongodb: { ok: mongoOk, latencyMs: mongoLatencyMs },
+          redis: { ok: redisOk, latencyMs: redisLatencyMs },
+        },
+        flags,
+        uptimeSec: Math.floor(process.uptime()),
+        timestamp: new Date().toISOString(),
+      });
+    })();
+  };
+
+  app.get('/api/health/ready', handleReadiness);
+  app.get('/api/status', handleReadiness);
 
   app.get('/api/docs', (_req, res) => {
     res.status(200).json(openApiSpec);
@@ -256,6 +341,7 @@ export function createApp(deps: AppDeps): express.Express {
 
   app.use(
     '/api/calls',
+    requireFeatureEnabled('calls'),
     createCallRouter({
       redis: deps.redis,
       requireAuth,
@@ -341,26 +427,27 @@ export function createApp(deps: AppDeps): express.Express {
         return;
       }
       try {
-        const url = `https://tenor.googleapis.com/v2/search?q=${encodeURIComponent(q || 'happy')}&key=${encodeURIComponent(apiKey)}&limit=16&media_filter=gif`;
-        const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
-        if (!resp.ok) {
-          res.status(200).json({ configured: true, items: [] });
-          return;
-        }
-        const json = (await resp.json()) as {
-          results?: Array<{
-            id: string;
-            content_description?: string;
-            media_formats?: { gif?: { url?: string } };
-          }>;
-        };
-        const items = (json.results ?? [])
-          .map((r) => ({
-            id: r.id,
-            title: r.content_description || 'GIF',
-            url: r.media_formats?.gif?.url ?? '',
-          }))
-          .filter((x) => x.url.startsWith('https://'));
+        const items = await tenorBreaker.exec(async () => {
+          const url = `https://tenor.googleapis.com/v2/search?q=${encodeURIComponent(q || 'happy')}&key=${encodeURIComponent(apiKey)}&limit=16&media_filter=gif`;
+          const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+          if (!resp.ok) {
+            throw new Error(`tenor_http_${resp.status}`);
+          }
+          const json = (await resp.json()) as {
+            results?: Array<{
+              id: string;
+              content_description?: string;
+              media_formats?: { gif?: { url?: string } };
+            }>;
+          };
+          return (json.results ?? [])
+            .map((r) => ({
+              id: r.id,
+              title: r.content_description || 'GIF',
+              url: r.media_formats?.gif?.url ?? '',
+            }))
+            .filter((x) => x.url.startsWith('https://'));
+        });
         res.status(200).json({ configured: true, items });
       } catch {
         res.status(200).json({ configured: true, items: [] });
@@ -426,7 +513,11 @@ export function createApp(deps: AppDeps): express.Express {
     }),
   );
 
-  app.use('/api/ai', createAiRouter({ requireAuth, redis: deps.redis, fetchFn: deps.fetchFn }));
+  app.use(
+    '/api/ai',
+    requireFeatureEnabled('ai'),
+    createAiRouter({ requireAuth, redis: deps.redis, fetchFn: deps.fetchFn }),
+  );
   app.use('/api/link-preview', createLinkPreviewRouter({ requireAuth, redis: deps.redis }));
 
   app.use(
@@ -439,6 +530,7 @@ export function createApp(deps: AppDeps): express.Express {
       emitter,
       conversationService,
       messageService,
+      clearRefreshCookie: tokens.clearRefreshCookie,
     }),
   );
   app.use(

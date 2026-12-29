@@ -1243,10 +1243,16 @@ export const aiTextSchema = z.object({
   instruction: z.string().trim().max(200).optional(),
 });
 
+export const deleteAccountSchema = z.object({
+  currentPassword: z.string().min(1).max(200).optional(),
+  confirmText: z.literal('DELETE'),
+});
+
 export type VaultInput = z.infer<typeof vaultInputSchema>;
 export type VaultCaptureAlertInput = z.infer<typeof vaultCaptureAlertSchema>;
 export type SetGuardianInput = z.infer<typeof setGuardianSchema>;
 export type ScamAlertInput = z.infer<typeof scamAlertSchema>;
+export type DeleteAccountInput = z.infer<typeof deleteAccountSchema>;
 
 export type CreateBotInput = z.infer<typeof createBotSchema>;
 export type UpdateBotInput = z.infer<typeof updateBotSchema>;

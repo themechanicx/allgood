@@ -53,6 +53,7 @@ export function ProfileSettingsDialog({
   const user = useAuth((s) => s.user);
   const accessToken = useAuth((s) => s.accessToken);
   const setSession = useAuth((s) => s.setSession);
+  const clearSession = useAuth((s) => s.clear);
   const tabScopedDemo = useAuth((s) => s.tabScopedDemo);
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -110,6 +111,9 @@ export function ProfileSettingsDialog({
   const [twoStepPinInput, setTwoStepPinInput] = useState('');
   const [twoStepPassword, setTwoStepPassword] = useState('');
   const [twoStepBusy, setTwoStepBusy] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [secretCodeInput, setSecretCodeInput] = useState('');
   const [hideLockedChats, setHideLockedChats] = useState(false);
@@ -1515,6 +1519,74 @@ export function ProfileSettingsDialog({
                 </ul>
               )}
             </div>
+
+            {!user.isDemo && !user.isGuest ? (
+              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="font-semibold text-destructive">Danger Zone · Delete account</p>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  Permanently deletes your account, sessions, device keys, backups, stories, and
+                  owned records. Type <span className="font-mono font-semibold text-foreground">DELETE</span>{' '}
+                  to confirm.
+                </p>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <Input
+                    type="password"
+                    autoComplete="current-password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder="Password (blank if Google-only)"
+                    className="h-8 text-xs"
+                  />
+                  <Input
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    placeholder="Type DELETE"
+                    className="h-8 font-mono text-xs"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={deletingAccount || deleteConfirmText !== 'DELETE'}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        'Permanently delete your Relay account? This action cannot be undone.',
+                      )
+                    ) {
+                      return;
+                    }
+                    setDeletingAccount(true);
+                    const payload: { confirmText: 'DELETE'; currentPassword?: string } = {
+                      confirmText: 'DELETE',
+                    };
+                    if (deletePassword.trim()) {
+                      payload.currentPassword = deletePassword;
+                    }
+                    void apiFetch<{ ok: true; deleted: true }>('/api/users/me', {
+                      method: 'DELETE',
+                      body: JSON.stringify(payload),
+                    })
+                      .then(() => {
+                        clearSession();
+                        queryClient.clear();
+                        toast.success('Account deleted');
+                        onOpenChange(false);
+                        window.location.href = '/';
+                      })
+                      .catch((err) => {
+                        toast.error(
+                          err instanceof Error ? err.message : 'Could not delete account',
+                        );
+                      })
+                      .finally(() => setDeletingAccount(false));
+                  }}
+                >
+                  {deletingAccount ? 'Deleting…' : 'Delete account'}
+                </Button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </DialogContent>

@@ -1,6 +1,7 @@
 import {
   closeFriendsSchema,
   cloudBackupInputSchema,
+  deleteAccountSchema,
   normalizePhone,
   restoreBackupSchema,
   setGuardianSchema,
@@ -12,6 +13,7 @@ import {
   type BackupExportDTO,
   type BackupStatusDTO,
   type CloudBackupInput,
+  type DeleteAccountInput,
   type RestoreBackupInput,
   type RestoreBackupResultDTO,
   type SetGuardianInput,
@@ -22,18 +24,26 @@ import {
   type UpdateProfileInput,
 } from '@chat/shared';
 import bcrypt from 'bcryptjs';
-import { Router, type RequestHandler } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
+import { RefreshToken } from '../auth/refreshToken.model.js';
+import { BroadcastList } from '../broadcasts/broadcast.model.js';
+import { BusinessProfile } from '../business/business.model.js';
+import { CallLink } from '../calls/callLink.model.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
+import { DeviceKey } from '../keys/deviceKey.model.js';
 import { Message } from '../messages/message.model.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
+import { MessageReminder } from '../messages/reminder.model.js';
+import { ScheduledMessage } from '../messages/scheduledMessage.model.js';
 import { AuditLog } from '../safety/auditLog.model.js';
+import { Story } from '../stories/story.model.js';
 import { PhoneInvite } from './phoneInvite.model.js';
 import { sanitizePeerUser, User } from './user.model.js';
 import { UserBackup } from './userBackup.model.js';
@@ -46,6 +56,7 @@ export interface UserRouterDeps {
   emitter?: RealtimeEmitter;
   conversationService?: ConversationService;
   messageService?: MessageService;
+  clearRefreshCookie?: (res: Response) => void;
 }
 
 const SEARCH_LIMIT = 20;
@@ -62,12 +73,14 @@ export function createUserRouter({
   emitter,
   conversationService,
   messageService,
+  clearRefreshCookie,
 }: UserRouterDeps): Router {
   const router = Router();
   const searchLimit = rateLimit(redis, 'users:search', 30, 60, { scope: 'userOrIp' });
   const twoStepLimit = rateLimit(redis, 'users:two-step', 5, 60, { scope: 'userOrIp' });
   const restoreLimit = rateLimit(redis, 'users:restore', 5, 60, { scope: 'userOrIp' });
   const guardianLimit = rateLimit(redis, 'users:guardian', 10, 60, { scope: 'userOrIp' });
+  const deleteAccountLimit = rateLimit(redis, 'users:delete-account', 3, 60, { scope: 'userOrIp' });
 
   router.get(
     '/search',
@@ -1011,6 +1024,96 @@ export function createUserRouter({
         guardianName: guardian.name,
       });
       res.status(200).json({ guardianUserId, guardianName: guardian.name });
+    }),
+  );
+
+  router.delete(
+    '/me',
+    requireAuth,
+    deleteAccountLimit,
+    validate(deleteAccountSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const { currentPassword } = req.body as DeleteAccountInput;
+
+      const user = await User.findById(actorOid).exec();
+      if (!user) {
+        throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      }
+
+      const needsPassword =
+        Boolean(currentPassword) || (!user.isDemo && !user.isGuest && !user.googleId);
+      if (needsPassword) {
+        if (!currentPassword) {
+          throw new HttpError(
+            401,
+            'INVALID_CREDENTIALS',
+            'Current password is required to delete your account',
+          );
+        }
+        const ok = await bcrypt.compare(currentPassword, user.passwordHash);
+        if (!ok) {
+          throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
+        }
+      }
+
+      const avatarKey = user.avatarKey;
+
+      await Promise.all([
+        RefreshToken.deleteMany({ userId: actorOid }),
+        DeviceKey.deleteMany({ userId: actorOid }),
+        UserBackup.deleteMany({ userId: actorOid }),
+        PhoneInvite.deleteMany({ inviterId: actorOid }),
+        BroadcastList.deleteMany({ ownerId: actorOid }),
+        ScheduledMessage.deleteMany({ senderId: actorOid }),
+        MessageReminder.deleteMany({ userId: actorOid }),
+        CallLink.deleteMany({ createdBy: actorOid }),
+        BusinessProfile.deleteMany({ userId: actorOid }),
+        Story.deleteMany({ authorId: actorOid }),
+      ]);
+
+      await Promise.all([
+        User.updateMany(
+          {
+            $or: [
+              { contactUserIds: actorOid },
+              { closeFriendIds: actorOid },
+              { mutedStatusUserIds: actorOid },
+              { blockedUserIds: actorOid },
+            ],
+          },
+          {
+            $pull: {
+              contactUserIds: actorOid,
+              closeFriendIds: actorOid,
+              mutedStatusUserIds: actorOid,
+              blockedUserIds: actorOid,
+            },
+          },
+        ),
+        User.updateMany({ guardianUserId: actorOid }, { $set: { guardianUserId: null } }),
+      ]);
+
+      await Conversation.updateMany(
+        { 'members.userId': actorOid },
+        { $pull: { members: { userId: actorOid } } },
+      );
+      await Conversation.deleteMany({ members: { $size: 0 } });
+
+      if (avatarKey && storage) {
+        await storage.deleteKeys([avatarKey]).catch(() => undefined);
+      }
+
+      await User.deleteOne({ _id: actorOid });
+      if (clearRefreshCookie) {
+        clearRefreshCookie(res);
+      } else {
+        res.clearCookie('rt', { path: '/api/auth' });
+      }
+      res.status(200).json({ ok: true, deleted: true });
     }),
   );
 

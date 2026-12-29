@@ -10,13 +10,42 @@ const inter = Inter({
   display: 'swap',
 });
 
+const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://relay-two-woad.vercel.app').replace(
+  /\/$/,
+  '',
+);
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
     default: 'Relay',
     template: '%s · Relay',
   },
   description: 'The Communication Network — real-time messaging, calls, communities, and mini apps.',
   applicationName: 'Relay',
+  keywords: [
+    'Relay',
+    'real-time messaging',
+    'encrypted chat',
+    'video calls',
+    'Zero-Leak Vault',
+    'Live Dub',
+    'Scam Shield',
+  ],
+  openGraph: {
+    type: 'website',
+    siteName: 'Relay',
+    title: 'Relay — The Communication Network',
+    description:
+      'Real-time messaging, HD video calls, Zero-Leak Vault, Live Dub translation, and Family Scam Shield.',
+    url: siteUrl,
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Relay — The Communication Network',
+    description:
+      'Real-time messaging, HD video calls, Zero-Leak Vault, Live Dub translation, and Family Scam Shield.',
+  },
   appleWebApp: {
     capable: true,
     title: 'Relay',

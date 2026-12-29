@@ -296,7 +296,15 @@ function SignupFormInner() {
       </p>
 
       <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground">
-        By continuing, you agree to Relay&apos;s Terms of Service and Privacy Policy.
+        By continuing, you agree to Relay&apos;s{' '}
+        <Link href="/terms" className="font-medium text-primary hover:underline">
+          Terms of Service
+        </Link>{' '}
+        and{' '}
+        <Link href="/privacy" className="font-medium text-primary hover:underline">
+          Privacy Policy
+        </Link>
+        .
       </p>
 
       <div className="mt-5 flex flex-col gap-2.5 border-t border-border pt-4 text-center text-sm">
