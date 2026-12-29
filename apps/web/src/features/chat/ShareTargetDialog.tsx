@@ -46,6 +46,9 @@ declare global {
       startBackgroundConnection?: (streamToken: string) => void;
       stopBackgroundConnection?: () => void;
       isBackgroundConnected?: () => boolean;
+      getNativeDiagnostics?: () => string;
+      openCallPermissionSettings?: () => void;
+      triggerDelayedTestCall?: (delayMs: number) => void;
     };
     __relayReceiveShare?: (rawJson: string) => void;
   }

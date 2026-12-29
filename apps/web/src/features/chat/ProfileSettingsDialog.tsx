@@ -152,6 +152,55 @@ export function ProfileSettingsDialog({
   const [auditLogs, setAuditLogs] = useState<AuditLogDTO[]>([]);
   const [myFingerprint, setMyFingerprint] = useState<string | null>(null);
   const [loadingTab, setLoadingTab] = useState(false);
+  const [nativeDiag, setNativeDiag] = useState<{
+    isNative: boolean;
+    connected: boolean;
+    hasToken: boolean;
+    notificationsGranted: boolean;
+    canFullScreen: boolean;
+    canOverlay: boolean;
+    ignoringBatteryOpt: boolean;
+    lastError?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const readDiag = () => {
+      try {
+        const raw = window.RelayNative?.getNativeDiagnostics?.();
+        if (!raw) {
+          setNativeDiag(null);
+          return;
+        }
+        const parsed = JSON.parse(raw) as {
+          isNative?: boolean;
+          connected?: boolean;
+          hasToken?: boolean;
+          notificationsGranted?: boolean;
+          canFullScreen?: boolean;
+          canOverlay?: boolean;
+          ignoringBatteryOpt?: boolean;
+          lastError?: string;
+        };
+        setNativeDiag({
+          isNative: Boolean(parsed.isNative),
+          connected: Boolean(parsed.connected),
+          hasToken: Boolean(parsed.hasToken),
+          notificationsGranted: Boolean(parsed.notificationsGranted),
+          canFullScreen: Boolean(parsed.canFullScreen),
+          canOverlay: Boolean(parsed.canOverlay),
+          ignoringBatteryOpt: Boolean(parsed.ignoringBatteryOpt),
+          lastError: parsed.lastError,
+        });
+      } catch {
+        setNativeDiag(null);
+      }
+    };
+    readDiag();
+    if (tab !== 'profile') return;
+    const timer = window.setInterval(readDiag, 3000);
+    return () => window.clearInterval(timer);
+  }, [open, tab]);
 
   useEffect(() => {
     if (!open) return;
@@ -976,7 +1025,94 @@ export function ProfileSettingsDialog({
                     Test native ring
                   </Button>
                 ) : null}
+                {typeof window !== 'undefined' && window.RelayNative?.triggerDelayedTestCall ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      window.RelayNative?.triggerDelayedTestCall?.(5000);
+                      toast.info('Lock your phone now — Relay will ring full-screen in 5 seconds!');
+                    }}
+                    className="h-7 gap-1.5 text-xs"
+                  >
+                    Test lock-screen ring (5s)
+                  </Button>
+                ) : null}
               </div>
+
+              {nativeDiag?.isNative ? (
+                <div className="space-y-2 border-t border-border/60 pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 text-[11px] font-semibold',
+                        nativeDiag.connected
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-amber-700 dark:text-amber-400',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'size-2 rounded-full',
+                          nativeDiag.connected ? 'bg-emerald-500' : 'bg-amber-500',
+                        )}
+                      />
+                      Native Background Call Service:{' '}
+                      {nativeDiag.connected ? 'Connected' : 'Connecting…'}
+                    </span>
+                    {(!nativeDiag.notificationsGranted ||
+                      !nativeDiag.canFullScreen ||
+                      !nativeDiag.ignoringBatteryOpt ||
+                      !nativeDiag.canOverlay) &&
+                    window.RelayNative?.openCallPermissionSettings ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => window.RelayNative?.openCallPermissionSettings?.()}
+                        className="h-6 px-2 text-[11px]"
+                      >
+                        Fix permissions
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-medium">
+                    {(
+                      [
+                        ['Notifications', nativeDiag.notificationsGranted],
+                        ['Full-Screen', nativeDiag.canFullScreen],
+                        ['Battery Unrestricted', nativeDiag.ignoringBatteryOpt],
+                        ['Overlay', nativeDiag.canOverlay],
+                      ] as const
+                    ).map(([label, ok]) => (
+                      <span
+                        key={label}
+                        className={cn(
+                          'rounded-full border px-2 py-0.5',
+                          ok
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                        )}
+                      >
+                        {label}: {ok ? 'OK' : 'Off'}
+                      </span>
+                    ))}
+                  </div>
+                  {nativeDiag.lastError ? (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      Last stream note: {nativeDiag.lastError}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="border-t border-border/60 pt-2">
+                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                    You are running Relay in a browser/old app. Install the latest Relay Android APK
+                    on this phone to receive full-screen ringing calls when the app is closed.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         ) : null}

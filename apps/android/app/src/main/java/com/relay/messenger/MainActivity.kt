@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -402,21 +404,106 @@ class MainActivity : AppCompatActivity() {
         fun isBackgroundConnected(): Boolean = RelayBackgroundService.isConnected
 
         @JavascriptInterface
-        fun triggerTestIncomingCall() {
-            val svc = Intent(this@MainActivity, IncomingCallService::class.java).apply {
-                action = IncomingCallService.ACTION_START
-                putExtra(IncomingCallService.EXTRA_CALL_ID, "test-${System.currentTimeMillis()}")
-                putExtra(IncomingCallService.EXTRA_CALLER_NAME, "Relay Test Call")
-                putExtra(IncomingCallService.EXTRA_KIND, "video")
-                putExtra(IncomingCallService.EXTRA_CONVERSATION_ID, "")
-                putExtra(IncomingCallService.EXTRA_USER_ID, "")
-                putExtra(IncomingCallService.EXTRA_REJECT_TOKEN, "")
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(this@MainActivity, svc)
+        fun getNativeDiagnostics(): String {
+            val prefs = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+            val hasToken = !prefs.getString(RelayMessagingService.KEY_STREAM_TOKEN, "").isNullOrBlank()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
             } else {
-                startService(svc)
+                true
             }
+            val canFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                nm.canUseFullScreenIntent()
+            } else {
+                true
+            }
+            val canOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Settings.canDrawOverlays(this@MainActivity)
+            } else {
+                true
+            }
+            val ignoringBatteryOpt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                pm.isIgnoringBatteryOptimizations(packageName)
+            } else {
+                true
+            }
+            return JSONObject().apply {
+                put("isNative", true)
+                put("connected", RelayBackgroundService.isConnected)
+                put("hasToken", hasToken)
+                put("notificationsGranted", notificationsGranted)
+                put("canFullScreen", canFullScreen)
+                put("canOverlay", canOverlay)
+                put("ignoringBatteryOpt", ignoringBatteryOpt)
+                put("lastError", RelayBackgroundService.lastError)
+                put("lastConnectedAt", RelayBackgroundService.lastConnectedAt)
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun openCallPermissionSettings() {
+            runOnUiThread {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                val intent = when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !nm.canUseFullScreenIntent() ->
+                        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !pm.isIgnoringBatteryOptimizations(packageName) ->
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this@MainActivity) ->
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                    else ->
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                }
+                try {
+                    startActivity(intent)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun triggerTestIncomingCall() {
+            IncomingCallManager.startIncomingCall(
+                context = applicationContext,
+                callId = "test-${System.currentTimeMillis()}",
+                callerName = "Relay Test Call",
+                kind = "video",
+                convId = "",
+                userId = "",
+                rejectToken = "",
+                postNotification = true
+            )
+        }
+
+        @JavascriptInterface
+        fun triggerDelayedTestCall(delayMs: Int) {
+            val safeDelay = delayMs.coerceIn(0, 15_000).toLong()
+            Handler(Looper.getMainLooper()).postDelayed({
+                IncomingCallManager.startIncomingCall(
+                    context = applicationContext,
+                    callId = "test-lock-${System.currentTimeMillis()}",
+                    callerName = "Relay Lock-Screen Test",
+                    kind = "video",
+                    convId = "",
+                    userId = "",
+                    rejectToken = "",
+                    postNotification = true
+                )
+            }, safeDelay)
         }
     }
 

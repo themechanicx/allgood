@@ -25,6 +25,8 @@ class RelayBackgroundService : Service() {
     private var workerThread: Thread? = null
     @Volatile
     private var activeConnection: HttpURLConnection? = null
+    @Volatile
+    private var activeToken: String = ""
     private val wakeLockMonitor = Object()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -49,6 +51,14 @@ class RelayBackgroundService : Service() {
         if (token.isBlank()) {
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        if (activeToken.isNotBlank() && activeToken != token) {
+            try {
+                activeConnection?.disconnect()
+            } catch (_: Throwable) {
+            }
+            activeConnection = null
         }
 
         startForegroundQuietly()
@@ -132,6 +142,7 @@ class RelayBackgroundService : Service() {
                     break
                 }
 
+                activeToken = token
                 var conn: HttpURLConnection? = null
                 try {
                     conn = (URL(STREAM_URL).openConnection() as HttpURLConnection).apply {
@@ -141,11 +152,13 @@ class RelayBackgroundService : Service() {
                         useCaches = false
                         setRequestProperty("Authorization", "Bearer $token")
                         setRequestProperty("Accept", "text/event-stream")
+                        setRequestProperty("Accept-Encoding", "identity")
                         setRequestProperty("Cache-Control", "no-cache")
                     }
                     activeConnection = conn
                     val code = conn.responseCode
                     if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                        lastError = "HTTP $code (sign in again)"
                         getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
                             .edit()
                             .remove(RelayMessagingService.KEY_STREAM_TOKEN)
@@ -157,6 +170,8 @@ class RelayBackgroundService : Service() {
                     if (code == HttpURLConnection.HTTP_OK) {
                         attempt = 0
                         isConnected = true
+                        lastError = ""
+                        lastConnectedAt = System.currentTimeMillis()
                         BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                             while (running.get()) {
                                 val line = reader.readLine() ?: break
@@ -168,9 +183,11 @@ class RelayBackgroundService : Service() {
                                 }
                             }
                         }
+                    } else {
+                        lastError = "HTTP $code"
                     }
-                } catch (_: Throwable) {
-                    // Network switched, server restarted, or idle timeout — reconnect cleanly.
+                } catch (e: Throwable) {
+                    lastError = e.javaClass.simpleName + (e.message?.let { ": ${it.take(80)}" } ?: "")
                 } finally {
                     isConnected = false
                     activeConnection = null
@@ -237,6 +254,12 @@ class RelayBackgroundService : Service() {
 
         @Volatile
         var isConnected: Boolean = false
+
+        @Volatile
+        var lastError: String = ""
+
+        @Volatile
+        var lastConnectedAt: Long = 0L
 
         fun start(context: Context) {
             val intent = Intent(context, RelayBackgroundService::class.java).apply {

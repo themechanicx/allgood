@@ -33,7 +33,7 @@ class CallActionReceiver : BroadcastReceiver() {
         private const val API_BASE = "https://relay-server-dq37.onrender.com"
 
         fun answerCall(context: Context, callId: String, convId: String) {
-            IncomingCallService.stop(context)
+            IncomingCallManager.stop(context)
             val encodedCall = URLEncoder.encode(callId, "UTF-8")
             val targetUrl = if (convId.isNotBlank()) {
                 "https://relay-two-woad.vercel.app/chat/$convId?incomingCall=$encodedCall&autoAnswer=1"
@@ -48,7 +48,7 @@ class CallActionReceiver : BroadcastReceiver() {
         }
 
         fun declineCall(context: Context, callId: String, userId: String, rejectToken: String) {
-            IncomingCallService.stop(context)
+            IncomingCallManager.stop(context)
             if (callId.isBlank() || userId.isBlank() || rejectToken.isBlank()) return
             thread {
                 try {

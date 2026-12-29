@@ -5,9 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 
 object RelayPushDispatcher {
 
@@ -17,30 +15,22 @@ object RelayPushDispatcher {
 
         when (type) {
             "call_invite" -> {
-                val svcIntent = Intent(context, IncomingCallService::class.java).apply {
-                    action = IncomingCallService.ACTION_START
-                    putExtra(IncomingCallService.EXTRA_CALL_ID, data["callId"].orEmpty())
-                    putExtra(
-                        IncomingCallService.EXTRA_CALLER_NAME,
-                        data["callerName"].orEmpty().ifBlank { "Relay Caller" }
-                    )
-                    putExtra(
-                        IncomingCallService.EXTRA_KIND,
-                        data["kind"].orEmpty().ifBlank { "audio" }
-                    )
-                    putExtra(IncomingCallService.EXTRA_CONVERSATION_ID, data["conversationId"].orEmpty())
-                    putExtra(IncomingCallService.EXTRA_USER_ID, data["userId"].orEmpty())
-                    putExtra(IncomingCallService.EXTRA_REJECT_TOKEN, data["rejectToken"].orEmpty())
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(context, svcIntent)
-                } else {
-                    context.startService(svcIntent)
-                }
+                // Ring & post full-screen CallStyle directly from the active process /
+                // RelayBackgroundService — avoids Android 14/15 second foreground-service blocks.
+                IncomingCallManager.startIncomingCall(
+                    context = context,
+                    callId = data["callId"].orEmpty().ifBlank { "call-${System.currentTimeMillis()}" },
+                    callerName = data["callerName"].orEmpty().ifBlank { "Relay Caller" },
+                    kind = data["kind"].orEmpty().ifBlank { "audio" },
+                    convId = data["conversationId"].orEmpty(),
+                    userId = data["userId"].orEmpty(),
+                    rejectToken = data["rejectToken"].orEmpty(),
+                    postNotification = true
+                )
             }
 
             "call_ended" -> {
-                IncomingCallService.stop(context)
+                IncomingCallManager.stop(context)
                 showMessageNotification(
                     context = context,
                     title = data["title"].orEmpty().ifBlank { "Missed call" },
