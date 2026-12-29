@@ -241,6 +241,7 @@ export function MessageBubble({
   const [burnLeft, setBurnLeft] = useState<number | null>(null);
   const [decryptedText, setDecryptedText] = useState<string | null>(null);
   const [decryptError, setDecryptError] = useState(false);
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
 
   const translatableSource = useMemo(() => {
     if (message.deletedAt || message.encryptedPayload) return '';
@@ -440,6 +441,12 @@ export function MessageBubble({
           />
         ) : null}
         <div
+          onClick={(e) => {
+            if (selectable) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('a,button,input,textarea,video,audio')) return;
+            setMobileActionsOpen((v) => !v);
+          }}
           className={cn(
             'relative rounded-2xl px-3.5 py-2 shadow-xs',
             FONT_SIZE_CLASS[fontSize],
@@ -1178,7 +1185,12 @@ export function MessageBubble({
         </div>
 
         {showActions ? (
-          <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-60 shadow-sm transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+          <div
+            className={cn(
+              'flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 shadow-sm transition-opacity md:pointer-events-auto md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100',
+              mobileActionsOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
+            )}
+          >
             {onReply ? (
               <button
                 type="button"

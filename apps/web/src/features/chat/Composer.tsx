@@ -57,6 +57,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -1082,105 +1083,222 @@ export function Composer({
             </div>
           </div>
         ) : (
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-2 rounded-2xl border border-border/80 bg-card/95 p-1.5 shadow-sm backdrop-blur-xs">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   disabled={disabled || uploadPct !== null}
                   aria-label="More message options"
-                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border-strong/50 bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-border/70 bg-accent/70 text-primary transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
                 >
-                  <Plus className="size-5" aria-hidden="true" />
+                  <Plus className="size-4.5" aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-52">
-                <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
-                  <Paperclip className="size-4 text-primary" aria-hidden="true" />
-                  Photo, video or file
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setVideoNoteOpen(true)}>
-                  <Video className="size-4 text-primary" aria-hidden="true" />
-                  Instant video note (60s)
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setScannerOpen(true)}>
-                  <ScanLine className="size-4 text-primary" aria-hidden="true" />
-                  Scan document (PDF)
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setStickerOpen(true)}>
-                  <Smile className="size-4 text-primary" aria-hidden="true" />
-                  Sticker
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setLiveLocOpen(true)}>
-                  <MapPin className="size-4 text-primary" aria-hidden="true" />
-                  Share location
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setEventOpen(true)}>
-                  <Calendar className="size-4 text-primary" aria-hidden="true" />
-                  Create event
-                </DropdownMenuItem>
-                {contacts.length > 0 ? (
-                  <DropdownMenuItem onSelect={() => setContactOpen(true)}>
-                    <Contact className="size-4 text-primary" aria-hidden="true" />
-                    Share contact
+              <DropdownMenuContent align="start" className="w-72 p-2.5">
+                <DropdownMenuLabel className="px-1 pt-0.5 pb-1.5">
+                  Attach &amp; Create
+                </DropdownMenuLabel>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <DropdownMenuItem
+                    aria-label="Photo, video or file"
+                    onSelect={() => fileInputRef.current?.click()}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <Paperclip className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Media</span>
                   </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuItem onSelect={() => setPollOpen(true)}>
-                  <BarChart3 className="size-4 text-primary" aria-hidden="true" />
-                  Create poll
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setChecklistOpen(true)}>
-                  <CheckSquare className="size-4 text-primary" aria-hidden="true" />
-                  Create checklist
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={toggleDictation}>
-                  <Speech className="size-4 text-primary" aria-hidden="true" />
-                  {dictating ? 'Stop voice dictation' : 'Voice dictation (text)'}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setViewOnce(false);
-                    setVaultDialogOpen(true);
-                  }}
-                >
-                  <Lock className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  Zero-Leak Vault (Protected)
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setVaultArmed(false);
-                    setViewOnce(true);
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  <span className="inline-flex size-4 items-center justify-center rounded-full border border-primary text-[9px] font-bold text-primary">
-                    1
-                  </span>
-                  View-once photo / video
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setScheduleOpen(true)}>
-                  <CalendarClock className="size-4 text-primary" aria-hidden="true" />
-                  Schedule message
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setWhisperTtl((v) => (v === 30 ? null : 30))}>
-                  <Flame className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                  {whisperTtl === 30 ? 'Turn off Whisper (30s)' : 'Whisper · burn in 30s'}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setWhisperTtl((v) => (v === 300 ? null : 300))}>
-                  <Flame className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                  {whisperTtl === 300 ? 'Turn off Whisper (5m)' : 'Whisper · burn in 5m'}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSilent((v) => !v)}>
-                  <BellOff className="size-4 text-muted-foreground" aria-hidden="true" />
-                  {silent ? 'Disable Silent send' : 'Silent send (no ring)'}
-                </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Instant video note (60s)"
+                    onSelect={() => setVideoNoteOpen(true)}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <Video className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Video Note</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Scan document (PDF)"
+                    onSelect={() => setScannerOpen(true)}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <ScanLine className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Scan PDF</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Sticker"
+                    onSelect={() => setStickerOpen(true)}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <Smile className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Sticker</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Share location"
+                    onSelect={() => setLiveLocOpen(true)}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <MapPin className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Location</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Create event"
+                    onSelect={() => setEventOpen(true)}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <Calendar className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Event</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Create poll"
+                    onSelect={() => setPollOpen(true)}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <BarChart3 className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Poll</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Create checklist"
+                    onSelect={() => setChecklistOpen(true)}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                      <CheckSquare className="size-4" aria-hidden="true" />
+                    </span>
+                    <span aria-hidden="true">Checklist</span>
+                  </DropdownMenuItem>
+                  {contacts.length > 0 ? (
+                    <DropdownMenuItem
+                      aria-label="Share contact"
+                      onSelect={() => setContactOpen(true)}
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/70 bg-muted/45 px-1.5 py-2.5 text-center text-[11px] font-medium focus:bg-accent"
+                    >
+                      <span className="inline-flex size-8 items-center justify-center rounded-full bg-accent text-primary">
+                        <Contact className="size-4" aria-hidden="true" />
+                      </span>
+                      <span aria-hidden="true">Contact</span>
+                    </DropdownMenuItem>
+                  ) : null}
+                </div>
+
+                <DropdownMenuSeparator className="my-2.5" />
+                <DropdownMenuLabel className="px-1 pt-0 pb-1.5">
+                  Privacy &amp; Send Modes
+                </DropdownMenuLabel>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <DropdownMenuItem
+                    aria-label="Zero-Leak Vault (Protected)"
+                    onSelect={() => {
+                      setViewOnce(false);
+                      setVaultDialogOpen(true);
+                    }}
+                    className="gap-1.5 rounded-lg border border-border/70 bg-background px-2 py-1.5 text-xs font-medium text-emerald-700 focus:bg-accent dark:text-emerald-300"
+                  >
+                    <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span aria-hidden="true" className="truncate">Zero-Leak Vault</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="View-once photo / video"
+                    onSelect={() => {
+                      setVaultArmed(false);
+                      setViewOnce(true);
+                      fileInputRef.current?.click();
+                    }}
+                    className="gap-1.5 rounded-lg border border-border/70 bg-background px-2 py-1.5 text-xs font-medium focus:bg-accent"
+                  >
+                    <span className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-primary text-[9px] font-bold text-primary">
+                      1
+                    </span>
+                    <span aria-hidden="true" className="truncate">View-once</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label="Schedule message"
+                    onSelect={() => setScheduleOpen(true)}
+                    className="gap-1.5 rounded-lg border border-border/70 bg-background px-2 py-1.5 text-xs font-medium focus:bg-accent"
+                  >
+                    <CalendarClock className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    <span aria-hidden="true" className="truncate">Schedule</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label={dictating ? 'Stop voice dictation' : 'Voice dictation (text)'}
+                    onSelect={toggleDictation}
+                    className={cn(
+                      'gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium focus:bg-accent',
+                      dictating
+                        ? 'border-primary/40 bg-accent text-primary'
+                        : 'border-border/70 bg-background',
+                    )}
+                  >
+                    <Speech className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    <span aria-hidden="true" className="truncate">
+                      {dictating ? 'Stop dictate' : 'Dictate'}
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label={
+                      whisperTtl === 30 ? 'Turn off Whisper (30s)' : 'Whisper · burn in 30s'
+                    }
+                    onSelect={() => setWhisperTtl((v) => (v === 30 ? null : 30))}
+                    className={cn(
+                      'gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium focus:bg-accent',
+                      whisperTtl === 30
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        : 'border-border/70 bg-background text-amber-700 dark:text-amber-400',
+                    )}
+                  >
+                    <Flame className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span aria-hidden="true" className="truncate">Whisper 30s</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label={
+                      whisperTtl === 300 ? 'Turn off Whisper (5m)' : 'Whisper · burn in 5m'
+                    }
+                    onSelect={() => setWhisperTtl((v) => (v === 300 ? null : 300))}
+                    className={cn(
+                      'gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium focus:bg-accent',
+                      whisperTtl === 300
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        : 'border-border/70 bg-background text-amber-700 dark:text-amber-400',
+                    )}
+                  >
+                    <Flame className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span aria-hidden="true" className="truncate">Whisper 5m</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-label={silent ? 'Disable Silent send' : 'Silent send (no ring)'}
+                    onSelect={() => setSilent((v) => !v)}
+                    className={cn(
+                      'col-span-2 justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium focus:bg-accent',
+                      silent
+                        ? 'border-primary/40 bg-accent text-primary'
+                        : 'border-border/70 bg-background text-muted-foreground',
+                    )}
+                  >
+                    <BellOff className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span aria-hidden="true">
+                      {silent ? 'Silent send active' : 'Silent send (no ring)'}
+                    </span>
+                  </DropdownMenuItem>
+                </div>
               </DropdownMenuContent>
             </DropdownMenu>
 
             <div
               className={cn(
-                'flex min-h-11 flex-1 items-end rounded-3xl border border-border-strong/55 bg-card px-4 py-2 shadow-xs transition-colors focus-within:border-ring',
+                'flex min-h-10 flex-1 items-end rounded-xl border border-transparent bg-muted/55 px-3.5 py-2 transition-colors focus-within:border-ring/50 focus-within:bg-card',
                 disabled && 'opacity-65',
               )}
             >
@@ -1209,7 +1327,7 @@ export function Composer({
                 disabled={disabled || !hasText}
                 aria-label={editingMessage ? 'Save edit' : 'Send message'}
                 className={cn(
-                  'inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors',
+                  'inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors',
                   'hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                   'disabled:pointer-events-none disabled:opacity-45',
                 )}
@@ -1222,7 +1340,7 @@ export function Composer({
                 onClick={() => void startRecording()}
                 disabled={disabled || uploadPct !== null}
                 aria-label="Record voice message"
-                className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs transition-colors hover:bg-[#054c44] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45 dark:bg-[#179c67] dark:text-[#041913]"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs transition-colors hover:bg-[#054c44] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45 dark:bg-[#179c67] dark:text-[#041913]"
               >
                 <Mic className="size-4.5" aria-hidden="true" />
               </button>

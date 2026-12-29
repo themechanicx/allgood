@@ -732,17 +732,7 @@ export function ConversationList() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Toggle search"
-            onClick={() => setSearchOpen((v) => !v)}
-            className="size-10 rounded-full text-foreground/80 lg:hidden"
-          >
-            <Search className="size-5" aria-hidden="true" />
-          </Button>
-
+        <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
@@ -759,16 +749,21 @@ export function ConversationList() {
                 variant="ghost"
                 size="icon"
                 aria-label="New conversation"
-                className="size-10 rounded-full text-foreground/80 md:size-9"
+                className="size-10 rounded-full text-foreground/80 md:size-9 lg:bg-accent/70 lg:text-primary lg:hover:bg-accent"
               >
                 <Plus className="size-5 lg:hidden" aria-hidden="true" />
                 <SquarePen className="hidden size-4.5 lg:block" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuLabel>Direct Messaging</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => setNewChatOpen(true)}>
                 <MessageSquarePlus className="size-4 text-primary" aria-hidden="true" />
                 New chat
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setNewSecretOpen(true)}>
+                <Lock className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                New Secret Chat (E2EE)
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
@@ -783,17 +778,15 @@ export function ConversationList() {
                 <Star className="size-4 text-primary" aria-hidden="true" />
                 Message Yourself
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setBroadcastOpen(true)}>
-                <Megaphone className="size-4 text-primary" aria-hidden="true" />
-                Broadcast lists
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setNewSecretOpen(true)}>
-                <Lock className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                New Secret Chat (E2EE)
-              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Groups &amp; Broadcasts</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => setNewGroupOpen(true)}>
                 <Users className="size-4 text-primary" aria-hidden="true" />
                 New group
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setBroadcastOpen(true)}>
+                <Megaphone className="size-4 text-primary" aria-hidden="true" />
+                Broadcast lists
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setNewChannelOpen(true)}>
                 <Megaphone className="size-4 text-primary" aria-hidden="true" />
@@ -804,6 +797,7 @@ export function ConversationList() {
                 New community
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuLabel>Quick Tools</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => setNewRoomOpen(true)}>
                 <Sparkles className="size-4 text-primary" aria-hidden="true" />
                 Instant Room
@@ -956,94 +950,101 @@ export function ConversationList() {
           </div>
 
           {activeSection === 'chats' ? (
-            <div className="relay-scroll mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Chat filters">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowArchived(false);
-                  setChatChip('all');
-                }}
-                className={cn(
-                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
-                  chatChip === 'all' && !showArchived
-                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
-                    : 'bg-muted text-muted-foreground hover:text-foreground',
-                )}
+            <div className="mt-2.5 flex items-center gap-1.5">
+              <div
+                className="relay-scroll relay-chip-fade flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 pr-5"
+                role="group"
+                aria-label="Chat filters"
               >
-                All
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowArchived(false);
-                  setChatChip('unread');
-                }}
-                className={cn(
-                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
-                  chatChip === 'unread' && !showArchived
-                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
-                    : 'bg-muted text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Unread{totalUnreadChats > 0 ? ` ${totalUnreadChats}` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowArchived(false);
-                  setChatChip('favorites');
-                }}
-                className={cn(
-                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
-                  chatChip === 'favorites' && !showArchived
-                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
-                    : 'bg-muted text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Favorites
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowArchived(false);
-                  setChatChip('groups');
-                }}
-                className={cn(
-                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
-                  chatChip === 'groups' && !showArchived
-                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
-                    : 'bg-muted text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Groups
-              </button>
-              {folders.map((folder) => {
-                const chipKey = `folder:${folder}` as const;
-                const active = chatChip === chipKey && !showArchived;
-                return (
-                  <button
-                    key={folder}
-                    type="button"
-                    onClick={() => {
-                      setShowArchived(false);
-                      setChatChip(chipKey);
-                    }}
-                    className={cn(
-                      'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
-                      active
-                        ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
-                        : 'bg-muted text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {folder}
-                  </button>
-                );
-              })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowArchived(false);
+                    setChatChip('all');
+                  }}
+                  className={cn(
+                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    chatChip === 'all' && !showArchived
+                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      : 'bg-muted text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowArchived(false);
+                    setChatChip('unread');
+                  }}
+                  className={cn(
+                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors tabular-nums',
+                    chatChip === 'unread' && !showArchived
+                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      : 'bg-muted text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Unread{totalUnreadChats > 0 ? ` ${totalUnreadChats}` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowArchived(false);
+                    setChatChip('favorites');
+                  }}
+                  className={cn(
+                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    chatChip === 'favorites' && !showArchived
+                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      : 'bg-muted text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Favorites
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowArchived(false);
+                    setChatChip('groups');
+                  }}
+                  className={cn(
+                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                    chatChip === 'groups' && !showArchived
+                      ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                      : 'bg-muted text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Groups
+                </button>
+                {folders.map((folder) => {
+                  const chipKey = `folder:${folder}` as const;
+                  const active = chatChip === chipKey && !showArchived;
+                  return (
+                    <button
+                      key={folder}
+                      type="button"
+                      onClick={() => {
+                        setShowArchived(false);
+                        setChatChip(chipKey);
+                      }}
+                      className={cn(
+                        'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                        active
+                          ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                          : 'bg-muted text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {folder}
+                    </button>
+                  );
+                })}
+              </div>
               <button
                 type="button"
                 aria-label="Manage folders"
+                title="Manage folders"
                 onClick={() => setFoldersOpen(true)}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 <FolderPlus className="size-3.5" aria-hidden="true" />
               </button>
@@ -1159,7 +1160,7 @@ export function ConversationList() {
           type="button"
           onClick={handleFabClick}
           aria-label={activeSection === 'calls' ? 'Start new call or chat' : 'Add contact or start chat'}
-          className="fixed right-5 bottom-20 z-20 flex size-13 items-center justify-center rounded-2xl bg-[#075E54] text-white shadow-lg transition-transform hover:scale-105 hover:bg-[#054c44] active:scale-95 lg:absolute lg:right-4 lg:bottom-4 lg:size-12 lg:rounded-full dark:bg-[#25D366] dark:text-[#04241a]"
+          className="fixed right-5 bottom-20 z-20 flex size-13 items-center justify-center rounded-2xl bg-[#075E54] text-white shadow-lg transition-transform hover:scale-105 hover:bg-[#054c44] active:scale-95 lg:hidden dark:bg-[#25D366] dark:text-[#04241a]"
         >
           {activeSection === 'calls' ? (
             <Phone className="size-5" aria-hidden="true" />

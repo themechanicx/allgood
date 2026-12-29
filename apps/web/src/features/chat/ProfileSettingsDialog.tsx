@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AuditLogDTO, DeviceSessionDTO, MergeAccountResultDTO, PrivacySettingsDTO, PublicUser, StorageBreakdownDTO } from '@chat/shared';
-import { Bell, BellOff, Camera, ChevronDown, Copy, HardDrive, KeyRound, Laptop, Loader2, LogOut, Merge, PhoneCall, QrCode, ShieldBan, ShieldCheck, Trash2, Volume2 } from 'lucide-react';
+import { AlertTriangle, Bell, BellOff, Camera, ChevronDown, Copy, FileText, HardDrive, KeyRound, Laptop, Loader2, LogOut, Merge, PhoneCall, QrCode, ShieldBan, ShieldCheck, Trash2, Volume2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { GoogleSignInButton } from '@/features/auth/GoogleSignInButton';
 import { previewCallRingtone, previewNotificationTone } from '@/features/calls/ringtone';
@@ -1194,398 +1194,500 @@ export function ProfileSettingsDialog({
           </div>
         ) : null}
         {tab === 'security' ? (
-          <div className="relay-scroll max-h-[60vh] space-y-3 overflow-y-auto pr-1">
-            <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="flex items-center gap-1.5 text-sm font-medium">
-                  <KeyRound className="size-4 text-emerald-500" aria-hidden="true" />
-                  Device E2EE key
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    void rotateDeviceKey(user.id)
-                      .then((fresh) => {
-                        setMyFingerprint(fresh.fingerprint);
-                        toast.success('Encryption key rotated');
-                        return apiFetch<AuditLogDTO[]>('/api/users/me/audit-log');
-                      })
-                      .then(setAuditLogs)
-                      .catch(() => toast.error('Could not rotate key'));
-                  }}
-                >
-                  Rotate key
-                </Button>
-              </div>
-              <p className="truncate font-mono text-[11px] text-muted-foreground">
-                {myFingerprint ? `${myFingerprint.slice(0, 40)}…` : 'Web Crypto key active on supported browsers'}
-              </p>
-              <label className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs">
-                <span>Default new 1:1 chats to Secret Chat (E2EE)</span>
-                <input
-                  type="checkbox"
-                  checked={defaultSecretChats}
-                  onChange={(e) => void handleSavePrivacy({ defaultSecretChats: e.target.checked })}
-                  className="size-4 accent-primary"
+          <div className="relay-scroll max-h-[60vh] space-y-2.5 overflow-y-auto pr-1">
+            <details
+              open
+              className="group rounded-xl border border-border bg-muted/25 p-3"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2">
+                  <KeyRound className="size-4 text-primary" aria-hidden="true" />
+                  Login &amp; Authentication
+                </span>
+                <ChevronDown
+                  className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
+                  aria-hidden="true"
                 />
-              </label>
-            </div>
-
-            {!user.isDemo && !user.isGuest ? (
-              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <p className="font-semibold text-foreground">Two-step verification (6-digit PIN)</p>
-                  <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                    {user.hasTwoStepPin ? 'Enabled' : 'Off'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {!user.hasTwoStepPin ? (
-                    <Input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={twoStepPinInput}
-                      onChange={(e) => setTwoStepPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="6-digit PIN"
-                      className="h-8 text-xs"
-                    />
-                  ) : null}
-                  <Input
-                    type="password"
-                    value={twoStepPassword}
-                    onChange={(e) => setTwoStepPassword(e.target.value)}
-                    placeholder="Current password"
-                    className={cn('h-8 text-xs', user.hasTwoStepPin && 'col-span-2')}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={user.hasTwoStepPin ? 'destructive' : 'default'}
-                  disabled={twoStepBusy || !twoStepPassword || (!user.hasTwoStepPin && twoStepPinInput.length !== 6)}
-                  onClick={() => {
-                    setTwoStepBusy(true);
-                    const req = user.hasTwoStepPin
-                      ? apiFetch<{ user: PublicUser }>('/api/users/me/two-step', {
-                          method: 'DELETE',
-                          body: JSON.stringify({ currentPassword: twoStepPassword }),
-                        })
-                      : apiFetch<{ user: PublicUser }>('/api/users/me/two-step', {
-                          method: 'POST',
-                          body: JSON.stringify({ pin: twoStepPinInput, currentPassword: twoStepPassword }),
-                        });
-                    void req
-                      .then((res) => {
-                        updateUser(res.user);
-                        setTwoStepPinInput('');
-                        setTwoStepPassword('');
-                        toast.success(user.hasTwoStepPin ? 'Two-step PIN removed' : 'Two-step PIN enabled');
-                      })
-                      .catch((err) => toast.error(err instanceof Error ? err.message : 'Update failed'))
-                      .finally(() => setTwoStepBusy(false));
-                  }}
-                >
-                  {user.hasTwoStepPin ? 'Disable PIN' : 'Enable two-step PIN'}
-                </Button>
-              </div>
-            ) : null}
-
-            {!user.isDemo && !user.isGuest ? (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
-                <div>
-                  <p className="font-semibold text-foreground">Passkeys (WebAuthn)</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {user.passkeyCount ?? 0} passkey{(user.passkeyCount ?? 0) === 1 ? '' : 's'} registered
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={passkeyBusy}
-                  onClick={() => {
-                    if (!navigator.credentials?.create) {
-                      toast.error('Passkeys are not supported in this browser');
-                      return;
-                    }
-                    setPasskeyBusy(true);
-                    const toBuf = (b64u: string) => {
-                      const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
-                      const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
-                      const bytes = new Uint8Array(bin.length);
-                      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-                      return bytes;
-                    };
-                    const toB64Url = (buf: ArrayBuffer) => {
-                      const bytes = new Uint8Array(buf);
-                      let bin = '';
-                      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]!);
-                      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-                    };
-                    const toB64 = (buf: ArrayBuffer) => {
-                      const bytes = new Uint8Array(buf);
-                      let bin = '';
-                      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]!);
-                      return btoa(bin);
-                    };
-                    void apiFetch<{ challengeId: string; challenge: string; userId: string; userName: string }>(
-                      '/api/auth/passkey/register-options',
-                      { method: 'POST' },
-                    )
-                      .then(async (opts) => {
-                        const cred = (await navigator.credentials.create({
-                          publicKey: {
-                            challenge: toBuf(opts.challenge),
-                            rp: { name: 'Relay' },
-                            user: {
-                              id: new TextEncoder().encode(opts.userId).slice(0, 32),
-                              name: opts.userName,
-                              displayName: user.name,
-                            },
-                            pubKeyCredParams: [
-                              { type: 'public-key', alg: -7 },
-                              { type: 'public-key', alg: -257 },
-                            ],
-                            authenticatorSelection: { userVerification: 'preferred' },
-                            timeout: 60_000,
-                          },
-                        })) as PublicKeyCredential | null;
-                        if (!cred) return;
-                        const resp = cred.response as AuthenticatorAttestationResponse & {
-                          getPublicKey?: () => ArrayBuffer | null;
-                        };
-                        const spki = resp.getPublicKey?.();
-                        if (!spki) {
-                          throw new Error('Browser did not expose SPKI public key for passkey');
-                        }
-                        const saved = await apiFetch<{ user: PublicUser }>('/api/auth/passkey/register', {
-                          method: 'POST',
-                          body: JSON.stringify({
-                            challengeId: opts.challengeId,
-                            credentialId: toB64Url(cred.rawId),
-                            publicKeySpki: toB64(spki),
-                            label: 'This device',
-                          }),
-                        });
-                        updateUser(saved.user);
-                        toast.success('Passkey registered');
-                      })
-                      .catch((err) => toast.error(err instanceof Error ? err.message : 'Could not register passkey'))
-                      .finally(() => setPasskeyBusy(false));
-                  }}
-                >
-                  {passkeyBusy ? 'Saving…' : 'Register passkey'}
-                </Button>
-              </div>
-            ) : null}
-
-            <div className="space-y-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs">
-              <p className="font-semibold text-foreground">Family Scam Shield</p>
-              <label className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>Detect Digital Arrest, OTP &amp; phishing scams</span>
-                <input
-                  type="checkbox"
-                  checked={scamShieldEnabled}
-                  onChange={(e) => void handleSavePrivacy({ scamShieldEnabled: e.target.checked })}
-                />
-              </label>
-              <label className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>Block screen sharing to unknown callers</span>
-                <input
-                  type="checkbox"
-                  checked={blockUnknownScreenShare}
-                  onChange={(e) =>
-                    void handleSavePrivacy({ blockUnknownScreenShare: e.target.checked })
-                  }
-                />
-              </label>
-              {!user.isDemo && !user.isGuest ? (
-                <div className="space-y-1 pt-1">
-                  <label htmlFor="family-guardian-select" className="text-[11px] font-medium text-foreground">
-                    Family Guardian (auto-alerted on high-risk scams)
-                  </label>
-                  <div className="flex gap-1.5">
-                    <select
-                      id="family-guardian-select"
-                      value={guardianUserId}
-                      onChange={(e) => setGuardianUserId(e.target.value)}
-                      className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-xs"
-                    >
-                      <option value="">None selected</option>
-                      {contactsList.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} {c.phone ? `(${c.phone})` : ''}
-                        </option>
-                      ))}
-                    </select>
+              </summary>
+              <div className="mt-3 space-y-3 border-t border-border/60 pt-3">
+                <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold">
+                      <KeyRound className="size-3.5 text-emerald-500" aria-hidden="true" />
+                      Device E2EE key
+                    </p>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={guardianSaving}
                       onClick={() => {
-                        setGuardianSaving(true);
-                        void apiFetch<{ guardianUserId: string | null; guardianName: string | null }>(
-                          '/api/users/me/guardian',
-                          {
-                            method: 'PATCH',
-                            body: JSON.stringify({
-                              guardianUserId: guardianUserId || null,
-                            }),
-                          },
-                        )
-                          .then((res) => {
-                            updateUser({
-                              ...user,
-                              guardianUserId: res.guardianUserId,
-                              guardianName: res.guardianName,
+                        void rotateDeviceKey(user.id)
+                          .then((fresh) => {
+                            setMyFingerprint(fresh.fingerprint);
+                            toast.success('Encryption key rotated');
+                            return apiFetch<AuditLogDTO[]>('/api/users/me/audit-log');
+                          })
+                          .then(setAuditLogs)
+                          .catch(() => toast.error('Could not rotate key'));
+                      }}
+                    >
+                      Rotate key
+                    </Button>
+                  </div>
+                  <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    {myFingerprint
+                      ? `${myFingerprint.slice(0, 40)}…`
+                      : 'Web Crypto key active on supported browsers'}
+                  </p>
+                  <label className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs">
+                    <span>Default new 1:1 chats to Secret Chat (E2EE)</span>
+                    <input
+                      type="checkbox"
+                      checked={defaultSecretChats}
+                      onChange={(e) =>
+                        void handleSavePrivacy({ defaultSecretChats: e.target.checked })
+                      }
+                      className="size-4 accent-primary"
+                    />
+                  </label>
+                </div>
+
+                {!user.isDemo && !user.isGuest ? (
+                  <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <p className="font-semibold text-foreground">
+                        Two-step verification (6-digit PIN)
+                      </p>
+                      <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                        {user.hasTwoStepPin ? 'Enabled' : 'Off'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {!user.hasTwoStepPin ? (
+                        <Input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={twoStepPinInput}
+                          onChange={(e) =>
+                            setTwoStepPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))
+                          }
+                          placeholder="6-digit PIN"
+                          className="h-8 text-xs"
+                        />
+                      ) : null}
+                      <Input
+                        type="password"
+                        value={twoStepPassword}
+                        onChange={(e) => setTwoStepPassword(e.target.value)}
+                        placeholder="Current password"
+                        className={cn('h-8 text-xs', user.hasTwoStepPin && 'col-span-2')}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={user.hasTwoStepPin ? 'destructive' : 'default'}
+                      disabled={
+                        twoStepBusy ||
+                        !twoStepPassword ||
+                        (!user.hasTwoStepPin && twoStepPinInput.length !== 6)
+                      }
+                      onClick={() => {
+                        setTwoStepBusy(true);
+                        const req = user.hasTwoStepPin
+                          ? apiFetch<{ user: PublicUser }>('/api/users/me/two-step', {
+                              method: 'DELETE',
+                              body: JSON.stringify({ currentPassword: twoStepPassword }),
+                            })
+                          : apiFetch<{ user: PublicUser }>('/api/users/me/two-step', {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                pin: twoStepPinInput,
+                                currentPassword: twoStepPassword,
+                              }),
                             });
+                        void req
+                          .then((res) => {
+                            updateUser(res.user);
+                            setTwoStepPinInput('');
+                            setTwoStepPassword('');
                             toast.success(
-                              res.guardianName
-                                ? `Family Guardian set to ${res.guardianName}`
-                                : 'Family Guardian cleared',
+                              user.hasTwoStepPin ? 'Two-step PIN removed' : 'Two-step PIN enabled',
                             );
                           })
                           .catch((err) =>
-                            toast.error(err instanceof Error ? err.message : 'Could not update guardian'),
+                            toast.error(err instanceof Error ? err.message : 'Update failed'),
                           )
-                          .finally(() => setGuardianSaving(false));
+                          .finally(() => setTwoStepBusy(false));
                       }}
                     >
-                      {guardianSaving ? 'Saving…' : 'Save'}
+                      {user.hasTwoStepPin ? 'Disable PIN' : 'Enable two-step PIN'}
                     </Button>
                   </div>
-                </div>
-              ) : null}
-            </div>
+                ) : null}
 
-            <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
-              <p className="font-semibold text-foreground">Secret code for locked chats</p>
-              <div className="flex gap-1.5">
-                <Input
-                  value={secretCodeInput}
-                  onChange={(e) => setSecretCodeInput(e.target.value)}
-                  placeholder="Secret word (3–32 chars)"
-                  className="h-8 text-xs"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={!secretCodeInput.trim()}
-                  onClick={() => {
-                    void setupChatLockSecretCode(user.id, secretCodeInput, hideLockedChats)
-                      .then(() => {
-                        setSecretCodeInput('');
-                        toast.success('Secret code saved');
-                      })
-                      .catch((err) => toast.error(err instanceof Error ? err.message : 'Set a chat lock PIN first'));
-                  }}
-                >
-                  Save
-                </Button>
+                {!user.isDemo && !user.isGuest ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 p-3 text-xs">
+                    <div>
+                      <p className="font-semibold text-foreground">Passkeys (WebAuthn)</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {user.passkeyCount ?? 0} passkey
+                        {(user.passkeyCount ?? 0) === 1 ? '' : 's'} registered
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={passkeyBusy}
+                      onClick={() => {
+                        if (!navigator.credentials?.create) {
+                          toast.error('Passkeys are not supported in this browser');
+                          return;
+                        }
+                        setPasskeyBusy(true);
+                        const toBuf = (b64u: string) => {
+                          const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
+                          const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+                          const bytes = new Uint8Array(bin.length);
+                          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+                          return bytes;
+                        };
+                        const toB64Url = (buf: ArrayBuffer) => {
+                          const bytes = new Uint8Array(buf);
+                          let bin = '';
+                          for (let i = 0; i < bytes.length; i += 1)
+                            bin += String.fromCharCode(bytes[i]!);
+                          return btoa(bin)
+                            .replace(/\+/g, '-')
+                            .replace(/\//g, '_')
+                            .replace(/=+$/, '');
+                        };
+                        const toB64 = (buf: ArrayBuffer) => {
+                          const bytes = new Uint8Array(buf);
+                          let bin = '';
+                          for (let i = 0; i < bytes.length; i += 1)
+                            bin += String.fromCharCode(bytes[i]!);
+                          return btoa(bin);
+                        };
+                        void apiFetch<{
+                          challengeId: string;
+                          challenge: string;
+                          userId: string;
+                          userName: string;
+                        }>('/api/auth/passkey/register-options', { method: 'POST' })
+                          .then(async (opts) => {
+                            const cred = (await navigator.credentials.create({
+                              publicKey: {
+                                challenge: toBuf(opts.challenge),
+                                rp: { name: 'Relay' },
+                                user: {
+                                  id: new TextEncoder().encode(opts.userId).slice(0, 32),
+                                  name: opts.userName,
+                                  displayName: user.name,
+                                },
+                                pubKeyCredParams: [
+                                  { type: 'public-key', alg: -7 },
+                                  { type: 'public-key', alg: -257 },
+                                ],
+                                authenticatorSelection: { userVerification: 'preferred' },
+                                timeout: 60_000,
+                              },
+                            })) as PublicKeyCredential | null;
+                            if (!cred) return;
+                            const resp = cred.response as AuthenticatorAttestationResponse & {
+                              getPublicKey?: () => ArrayBuffer | null;
+                            };
+                            const spki = resp.getPublicKey?.();
+                            if (!spki) {
+                              throw new Error('Browser did not expose SPKI public key for passkey');
+                            }
+                            const saved = await apiFetch<{ user: PublicUser }>(
+                              '/api/auth/passkey/register',
+                              {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  challengeId: opts.challengeId,
+                                  credentialId: toB64Url(cred.rawId),
+                                  publicKeySpki: toB64(spki),
+                                  label: 'This device',
+                                }),
+                              },
+                            );
+                            updateUser(saved.user);
+                            toast.success('Passkey registered');
+                          })
+                          .catch((err) =>
+                            toast.error(
+                              err instanceof Error ? err.message : 'Could not register passkey',
+                            ),
+                          )
+                          .finally(() => setPasskeyBusy(false));
+                      }}
+                    >
+                      {passkeyBusy ? 'Saving…' : 'Register passkey'}
+                    </Button>
+                  </div>
+                ) : null}
               </div>
-              <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={hideLockedChats}
-                  onChange={(e) => setHideLockedChats(e.target.checked)}
-                />
-                Hide locked chats from list until secret code is typed in search
-              </label>
-            </div>
+            </details>
 
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground">Security audit log</p>
-              {loadingTab ? (
-                <p className="text-xs text-muted-foreground">Loading…</p>
-              ) : auditLogs.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                  No security events recorded yet.
-                </p>
-              ) : (
-                <ul className="relay-scroll max-h-44 divide-y divide-border overflow-y-auto rounded-lg border border-border text-xs">
-                  {auditLogs.map((log) => (
-                    <li key={log.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                      <span className="font-mono text-foreground">{log.action}</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {new Date(log.createdAt).toLocaleString()}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <details
+              open
+              className="group rounded-xl border border-border bg-muted/25 p-3"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2">
+                  <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
+                  Scam Shield &amp; Chat Lock
+                </span>
+                <ChevronDown
+                  className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
+                  aria-hidden="true"
+                />
+              </summary>
+              <div className="mt-3 space-y-3 border-t border-border/60 pt-3">
+                <div className="space-y-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs">
+                  <p className="font-semibold text-foreground">Family Scam Shield</p>
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>Detect Digital Arrest, OTP &amp; phishing scams</span>
+                    <input
+                      type="checkbox"
+                      checked={scamShieldEnabled}
+                      onChange={(e) =>
+                        void handleSavePrivacy({ scamShieldEnabled: e.target.checked })
+                      }
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>Block screen sharing to unknown callers</span>
+                    <input
+                      type="checkbox"
+                      checked={blockUnknownScreenShare}
+                      onChange={(e) =>
+                        void handleSavePrivacy({ blockUnknownScreenShare: e.target.checked })
+                      }
+                    />
+                  </label>
+                  {!user.isDemo && !user.isGuest ? (
+                    <div className="space-y-1 pt-1">
+                      <label
+                        htmlFor="family-guardian-select"
+                        className="text-[11px] font-medium text-foreground"
+                      >
+                        Family Guardian (auto-alerted on high-risk scams)
+                      </label>
+                      <div className="flex gap-1.5">
+                        <select
+                          id="family-guardian-select"
+                          value={guardianUserId}
+                          onChange={(e) => setGuardianUserId(e.target.value)}
+                          className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-xs"
+                        >
+                          <option value="">None selected</option>
+                          {contactsList.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} {c.phone ? `(${c.phone})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={guardianSaving}
+                          onClick={() => {
+                            setGuardianSaving(true);
+                            void apiFetch<{
+                              guardianUserId: string | null;
+                              guardianName: string | null;
+                            }>('/api/users/me/guardian', {
+                              method: 'PATCH',
+                              body: JSON.stringify({
+                                guardianUserId: guardianUserId || null,
+                              }),
+                            })
+                              .then((res) => {
+                                updateUser({
+                                  ...user,
+                                  guardianUserId: res.guardianUserId,
+                                  guardianName: res.guardianName,
+                                });
+                                toast.success(
+                                  res.guardianName
+                                    ? `Family Guardian set to ${res.guardianName}`
+                                    : 'Family Guardian cleared',
+                                );
+                              })
+                              .catch((err) =>
+                                toast.error(
+                                  err instanceof Error ? err.message : 'Could not update guardian',
+                                ),
+                              )
+                              .finally(() => setGuardianSaving(false));
+                          }}
+                        >
+                          {guardianSaving ? 'Saving…' : 'Save'}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3 text-xs">
+                  <p className="font-semibold text-foreground">Secret code for locked chats</p>
+                  <div className="flex gap-1.5">
+                    <Input
+                      value={secretCodeInput}
+                      onChange={(e) => setSecretCodeInput(e.target.value)}
+                      placeholder="Secret word (3–32 chars)"
+                      className="h-8 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!secretCodeInput.trim()}
+                      onClick={() => {
+                        void setupChatLockSecretCode(user.id, secretCodeInput, hideLockedChats)
+                          .then(() => {
+                            setSecretCodeInput('');
+                            toast.success('Secret code saved');
+                          })
+                          .catch((err) =>
+                            toast.error(
+                              err instanceof Error ? err.message : 'Set a chat lock PIN first',
+                            ),
+                          );
+                      }}
+                    >
+                      Save
+                    </Button>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={hideLockedChats}
+                      onChange={(e) => setHideLockedChats(e.target.checked)}
+                    />
+                    Hide locked chats from list until secret code is typed in search
+                  </label>
+                </div>
+              </div>
+            </details>
+
+            <details className="group rounded-xl border border-border bg-muted/25 p-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2">
+                  <FileText className="size-4 text-muted-foreground" aria-hidden="true" />
+                  Security Audit Log
+                </span>
+                <ChevronDown
+                  className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
+                  aria-hidden="true"
+                />
+              </summary>
+              <div className="mt-3 border-t border-border/60 pt-3">
+                {loadingTab ? (
+                  <p className="text-xs text-muted-foreground">Loading…</p>
+                ) : auditLogs.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+                    No security events recorded yet.
+                  </p>
+                ) : (
+                  <ul className="relay-scroll max-h-44 divide-y divide-border overflow-y-auto rounded-lg border border-border text-xs">
+                    {auditLogs.map((log) => (
+                      <li key={log.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                        <span className="font-mono text-foreground">{log.action}</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </details>
 
             {!user.isDemo && !user.isGuest ? (
-              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
-                <p className="font-semibold text-destructive">Danger Zone · Delete account</p>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  Permanently deletes your account, sessions, device keys, backups, stories, and
-                  owned records. Type <span className="font-mono font-semibold text-foreground">DELETE</span>{' '}
-                  to confirm.
-                </p>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  <Input
-                    type="password"
-                    autoComplete="current-password"
-                    value={deletePassword}
-                    onChange={(e) => setDeletePassword(e.target.value)}
-                    placeholder="Password (blank if Google-only)"
-                    className="h-8 text-xs"
+              <details className="group rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold text-destructive [&::-webkit-details-marker]:hidden">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="size-4" aria-hidden="true" />
+                    Danger Zone · Delete account
+                  </span>
+                  <ChevronDown
+                    className="size-4 transition-transform group-open:rotate-180"
+                    aria-hidden="true"
                   />
-                  <Input
-                    value={deleteConfirmText}
-                    onChange={(e) => setDeleteConfirmText(e.target.value)}
-                    placeholder="Type DELETE"
-                    className="h-8 font-mono text-xs"
-                  />
+                </summary>
+                <div className="mt-3 space-y-2 border-t border-destructive/20 pt-3">
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Permanently deletes your account, sessions, device keys, backups, stories, and
+                    owned records. Type{' '}
+                    <span className="font-mono font-semibold text-foreground">DELETE</span> to
+                    confirm.
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <Input
+                      type="password"
+                      autoComplete="current-password"
+                      value={deletePassword}
+                      onChange={(e) => setDeletePassword(e.target.value)}
+                      placeholder="Password (blank if Google-only)"
+                      className="h-8 text-xs"
+                    />
+                    <Input
+                      value={deleteConfirmText}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                      placeholder="Type DELETE"
+                      className="h-8 font-mono text-xs"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={deletingAccount || deleteConfirmText !== 'DELETE'}
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          'Permanently delete your Relay account? This action cannot be undone.',
+                        )
+                      ) {
+                        return;
+                      }
+                      setDeletingAccount(true);
+                      const payload: { confirmText: 'DELETE'; currentPassword?: string } = {
+                        confirmText: 'DELETE',
+                      };
+                      if (deletePassword.trim()) {
+                        payload.currentPassword = deletePassword;
+                      }
+                      void apiFetch<{ ok: true; deleted: true }>('/api/users/me', {
+                        method: 'DELETE',
+                        body: JSON.stringify(payload),
+                      })
+                        .then(() => {
+                          clearSession();
+                          queryClient.clear();
+                          toast.success('Account deleted');
+                          onOpenChange(false);
+                          window.location.href = '/';
+                        })
+                        .catch((err) => {
+                          toast.error(
+                            err instanceof Error ? err.message : 'Could not delete account',
+                          );
+                        })
+                        .finally(() => setDeletingAccount(false));
+                    }}
+                  >
+                    {deletingAccount ? 'Deleting…' : 'Delete account'}
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  disabled={deletingAccount || deleteConfirmText !== 'DELETE'}
-                  onClick={() => {
-                    if (
-                      !window.confirm(
-                        'Permanently delete your Relay account? This action cannot be undone.',
-                      )
-                    ) {
-                      return;
-                    }
-                    setDeletingAccount(true);
-                    const payload: { confirmText: 'DELETE'; currentPassword?: string } = {
-                      confirmText: 'DELETE',
-                    };
-                    if (deletePassword.trim()) {
-                      payload.currentPassword = deletePassword;
-                    }
-                    void apiFetch<{ ok: true; deleted: true }>('/api/users/me', {
-                      method: 'DELETE',
-                      body: JSON.stringify(payload),
-                    })
-                      .then(() => {
-                        clearSession();
-                        queryClient.clear();
-                        toast.success('Account deleted');
-                        onOpenChange(false);
-                        window.location.href = '/';
-                      })
-                      .catch((err) => {
-                        toast.error(
-                          err instanceof Error ? err.message : 'Could not delete account',
-                        );
-                      })
-                      .finally(() => setDeletingAccount(false));
-                  }}
-                >
-                  {deletingAccount ? 'Deleting…' : 'Delete account'}
-                </Button>
-              </div>
+              </details>
             ) : null}
           </div>
         ) : null}

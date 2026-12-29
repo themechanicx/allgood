@@ -261,6 +261,11 @@ html.dark .relay-wp-grid {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
+.relay-chip-fade {
+  mask-image: linear-gradient(to right, black 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, black 82%, transparent 100%);
+}
+
 @supports not (scrollbar-color: auto) {
   .relay-scroll {
     scrollbar-width: auto;
