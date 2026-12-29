@@ -54,6 +54,7 @@ async function disconnectPresence(
 
 export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer {
   const io: AppServer = new Server(httpServer, {
+    maxHttpBufferSize: 128 * 1024,
     cors: {
       origin: deps.webOrigin,
       credentials: true,

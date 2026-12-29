@@ -51,7 +51,8 @@ export function createAiRouter({
   const router = Router();
   router.use(requireAuth);
 
-  const translateLimit = redis ? rateLimit(redis, 'translate', 120, 60) : (_req: unknown, _res: unknown, next: () => void) => next();
+  const translateLimit = rateLimit(redis, 'translate', 120, 60, { scope: 'userOrIp' });
+  const aiGenLimit = rateLimit(redis, 'ai:gen', 30, 60, { scope: 'userOrIp' });
 
   async function runGemini(prompt: string): Promise<string> {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -94,6 +95,7 @@ export function createAiRouter({
 
   router.post(
     '/summarize',
+    aiGenLimit,
     validate(aiTextSchema),
     asyncHandler(async (req, res) => {
       const { text } = req.body as { text: string };
@@ -104,7 +106,7 @@ export function createAiRouter({
 
   router.post(
     '/translate',
-    translateLimit as RequestHandler,
+    translateLimit,
     validate(aiTextSchema),
     asyncHandler(async (req, res) => {
       const { text, sourceLang, targetLang = 'en' } = req.body as {
@@ -222,6 +224,7 @@ export function createAiRouter({
 
   router.post(
     '/assist',
+    aiGenLimit,
     validate(aiTextSchema),
     asyncHandler(async (req, res) => {
       const { text, instruction = 'Polish grammar and tone concisely' } = req.body as {

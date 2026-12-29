@@ -116,9 +116,12 @@ export function createBusinessRouter({
     validate(labelAssignSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const convOid = parseObjectId(req.params.conversationId ?? '', 'conversation ID');
+      const convId = convOid.toString();
+      await conversationService.assertMember(convId, req.userId);
       const doc = await getOrCreate(req.userId);
       const next = { ...(doc.conversationLabels ?? {}) };
-      next[req.params.conversationId ?? ''] = (req.body as { labelIds: string[] }).labelIds;
+      next[convId] = (req.body as { labelIds: string[] }).labelIds;
       doc.conversationLabels = next;
       doc.markModified('conversationLabels');
       await doc.save();

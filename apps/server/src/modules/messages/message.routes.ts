@@ -15,12 +15,15 @@ import {
   type VaultCaptureAlertInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
 import { validate } from '../../lib/validate.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import type { MessageService } from './message.service.js';
 
 export interface MessageRouterDeps {
+  redis?: Redis;
   requireAuth: RequestHandler;
   conversationService: ConversationService;
   messageService: MessageService;
@@ -35,11 +38,15 @@ function readCursorParam(value: unknown, name: string): string | undefined {
 }
 
 export function createMessageRouter({
+  redis,
   requireAuth,
   conversationService,
   messageService,
 }: MessageRouterDeps): Router {
   const router = Router();
+  const forwardLimit = rateLimit(redis, 'msg:forward', 20, 60, { scope: 'userOrIp' });
+  const vaultAccessLimit = rateLimit(redis, 'msg:vault-access', 30, 60, { scope: 'userOrIp' });
+  const vaultAlertLimit = rateLimit(redis, 'msg:vault-alert', 20, 60, { scope: 'userOrIp' });
 
   router.get(
     '/:id/messages',
@@ -110,6 +117,7 @@ export function createMessageRouter({
   router.post(
     '/:id/messages/:messageId/forward',
     requireAuth,
+    forwardLimit,
     validate(forwardMessageSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -176,6 +184,7 @@ export function createMessageRouter({
   router.post(
     '/:id/messages/:messageId/vault/access',
     requireAuth,
+    vaultAccessLimit,
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const conversationId = req.params.id ?? '';
@@ -202,6 +211,7 @@ export function createMessageRouter({
   router.post(
     '/:id/messages/:messageId/vault/capture-alert',
     requireAuth,
+    vaultAlertLimit,
     validate(vaultCaptureAlertSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');

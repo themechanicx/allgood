@@ -8,15 +8,18 @@ import {
   type LookupPhonesResultDTO,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
 import type { StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import type { PresenceService } from '../../realtime/types.js';
 import { parseObjectId } from '../messages/message.service.js';
 import { PhoneInvite } from './phoneInvite.model.js';
-import { User } from './user.model.js';
+import { sanitizePeerUser, User } from './user.model.js';
 
 export interface ContactsRouterDeps {
+  redis?: Redis;
   requireAuth: RequestHandler;
   presence: PresenceService;
   storage?: StorageService;
@@ -24,12 +27,16 @@ export interface ContactsRouterDeps {
 }
 
 export function createContactsRouter({
+  redis,
   requireAuth,
   presence,
   storage,
   webOrigin = 'http://localhost:3000',
 }: ContactsRouterDeps): Router {
   const router = Router();
+  const lookupLimit = rateLimit(redis, 'contacts:lookup', 15, 60, { scope: 'userOrIp' });
+  const byPhoneLimit = rateLimit(redis, 'contacts:by-phone', 20, 60, { scope: 'userOrIp' });
+  const addContactLimit = rateLimit(redis, 'contacts:add', 30, 60, { scope: 'userOrIp' });
   router.use(requireAuth);
 
   router.get(
@@ -53,7 +60,7 @@ export function createContactsRouter({
       ]);
       res.status(200).json(
         contacts.map((u) => ({
-          ...u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null),
+          ...sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
           online: Boolean(onlineMap[u._id.toString()]),
         })),
       );
@@ -62,6 +69,7 @@ export function createContactsRouter({
 
   router.post(
     '/',
+    addContactLimit,
     validate(contactInputSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -77,7 +85,7 @@ export function createContactsRouter({
       await User.updateOne({ _id: actorOid }, { $addToSet: { contactUserIds: targetOid } });
       const avatarUrl =
         target.avatarKey && storage ? await storage.getDownloadUrl(target.avatarKey) : null;
-      res.status(201).json(target.toPublic(avatarUrl));
+      res.status(201).json(sanitizePeerUser(target.toPublic(avatarUrl)));
     }),
   );
 
@@ -107,6 +115,7 @@ export function createContactsRouter({
 
   router.post(
     '/lookup-phones',
+    lookupLimit,
     validate(phoneLookupSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -148,7 +157,7 @@ export function createContactsRouter({
 
       const payload: LookupPhonesResultDTO = {
         matched: users.map((u) => ({
-          ...u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null),
+          ...sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
           online: Boolean(onlineMap[u._id.toString()]),
         })),
         unmatchedPhones: normalizedList.filter((p) => !matchedPhones.has(p)),
@@ -159,6 +168,7 @@ export function createContactsRouter({
 
   router.post(
     '/by-phone',
+    byPhoneLimit,
     validate(addContactByPhoneSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -194,7 +204,7 @@ export function createContactsRouter({
           exists: true,
           alreadyContact,
           user: {
-            ...target.toPublic(avatarUrl),
+            ...sanitizePeerUser(target.toPublic(avatarUrl)),
             online: Boolean(onlineMap[targetId]),
           },
         };

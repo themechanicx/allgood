@@ -6,7 +6,9 @@ import {
   type CreateCallLinkInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
 import type { StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import { Conversation } from '../conversations/conversation.model.js';
@@ -19,6 +21,7 @@ import { CallLink } from './callLink.model.js';
 import type { IceService } from './ice.service.js';
 
 export interface CallRouterDeps {
+  redis?: Redis;
   requireAuth: RequestHandler;
   iceService: IceService;
   callService: CallService;
@@ -49,6 +52,7 @@ export function verifyCallRejectToken(callId: string, userId: string, token: str
 }
 
 export function createCallRouter({
+  redis,
   requireAuth,
   iceService,
   callService,
@@ -57,10 +61,14 @@ export function createCallRouter({
   pushSigningSecret,
 }: CallRouterDeps): Router {
   const router = Router();
+  const rejectPushLimit = rateLimit(redis, 'calls:reject-push', 20, 60, { scope: 'ip' });
+  const createLinkLimit = rateLimit(redis, 'calls:create-link', 15, 60, { scope: 'userOrIp' });
+  const joinLinkLimit = rateLimit(redis, 'calls:join-link', 20, 60, { scope: 'userOrIp' });
 
   // Dedicated HMAC-authenticated endpoint so Service Worker "Decline" works without Bearer token.
   router.post(
     '/:callId/reject-push',
+    rejectPushLimit,
     asyncHandler(async (req, res) => {
       const callId = req.params.callId ?? '';
       const body = (req.body ?? {}) as { userId?: string; rejectToken?: string };
@@ -107,11 +115,12 @@ export function createCallRouter({
 
   router.post(
     '/links',
+    createLinkLimit,
     validate(createCallLinkSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const body = req.body as CreateCallLinkInput;
-      const code = crypto.randomBytes(4).toString('hex');
+      const code = crypto.randomBytes(12).toString('base64url');
       const baseTime = body.scheduledFor ? new Date(body.scheduledFor) : new Date();
       const expiresAt = new Date(Math.max(Date.now(), baseTime.getTime()) + 7 * 24 * 3600_000);
       if (body.conversationId) {
@@ -142,9 +151,10 @@ export function createCallRouter({
 
   router.get(
     '/links/:code',
+    joinLinkLimit,
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
-      const code = (req.params.code ?? '').trim().toLowerCase();
+      const code = (req.params.code ?? '').trim();
       const doc = await CallLink.findOne({ code, expiresAt: { $gt: new Date() } }).exec();
       if (!doc) throw new HttpError(404, 'NOT_FOUND', 'Call link not found or expired');
 
@@ -159,11 +169,33 @@ export function createCallRouter({
         });
         doc.conversationId = room._id;
         await doc.save();
+        await Conversation.updateOne(
+          { _id: doc.conversationId, 'members.userId': { $ne: actorOid } },
+          { $push: { members: { userId: actorOid, role: 'member', joinedAt: new Date() } } },
+        ).exec();
+      } else {
+        const conv = await Conversation.findById(doc.conversationId, {
+          isEphemeralRoom: 1,
+          'members.userId': 1,
+        }).lean();
+        if (!conv) {
+          throw new HttpError(404, 'NOT_FOUND', 'Conversation for call link no longer exists');
+        }
+        const isMember = conv.members.some((m) => m.userId.toString() === req.userId);
+        if (!isMember && !conv.isEphemeralRoom) {
+          throw new HttpError(
+            403,
+            'FORBIDDEN',
+            'Only existing members of this chat can join this call link',
+          );
+        }
+        if (!isMember && conv.isEphemeralRoom) {
+          await Conversation.updateOne(
+            { _id: doc.conversationId, 'members.userId': { $ne: actorOid } },
+            { $push: { members: { userId: actorOid, role: 'member', joinedAt: new Date() } } },
+          ).exec();
+        }
       }
-      await Conversation.updateOne(
-        { _id: doc.conversationId, 'members.userId': { $ne: actorOid } },
-        { $push: { members: { userId: actorOid, role: 'member', joinedAt: new Date() } } },
-      ).exec();
 
       const dto: CallLinkDTO = {
         id: doc._id.toString(),

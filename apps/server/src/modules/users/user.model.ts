@@ -319,6 +319,25 @@ userSchema.method(
   },
 );
 
+export function sanitizePeerUser(pub: PublicUser): PublicUser {
+  const {
+    privacy: _privacy,
+    chatFolders: _chatFolders,
+    guardianUserId: _guardianUserId,
+    guardianName: _guardianName,
+    hasTwoStepPin: _hasTwoStepPin,
+    passkeyCount: _passkeyCount,
+    ...safe
+  } = pub;
+  void _privacy;
+  void _chatFolders;
+  void _guardianUserId;
+  void _guardianName;
+  void _hasTwoStepPin;
+  void _passkeyCount;
+  return safe;
+}
+
 export const User: UserModel =
   (mongoose.models.User as UserModel | undefined) ??
   mongoose.model<IUser, UserModel>('User', userSchema);

@@ -7,17 +7,21 @@ import {
   type PushSubscriptionInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
 import { validate } from '../../lib/validate.js';
 import type { PushService } from './push.service.js';
 
 export interface PushRouterDeps {
+  redis?: Redis;
   requireAuth: RequestHandler;
   pushService: PushService;
 }
 
-export function createPushRouter({ requireAuth, pushService }: PushRouterDeps): Router {
+export function createPushRouter({ redis, requireAuth, pushService }: PushRouterDeps): Router {
   const router = Router();
+  const testPushLimit = rateLimit(redis, 'push:test', 5, 60, { scope: 'userOrIp' });
 
   router.get('/vapid-public-key', (_req, res) => {
     res.status(200).json({
@@ -49,6 +53,7 @@ export function createPushRouter({ requireAuth, pushService }: PushRouterDeps): 
   router.post(
     '/test',
     requireAuth,
+    testPushLimit,
     asyncHandler(async (req, res) => {
       if (!req.userId) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');

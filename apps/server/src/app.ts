@@ -7,11 +7,12 @@ import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import { errorHandler } from './lib/errors.js';
 import { createLogger, httpLogSerializers } from './lib/logger.js';
+import { rateLimit } from './lib/rateLimit.js';
 import { createStorageService, type StorageService } from './lib/storage.js';
 import { createAiRouter } from './modules/ai/ai.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
-import { createRequireAuth } from './modules/auth/requireAuth.js';
+import { createAttachOptionalUserId, createRequireAuth } from './modules/auth/requireAuth.js';
 import { createTokenService } from './modules/auth/tokens.js';
 import {
   createBotManagementRouter,
@@ -210,6 +211,14 @@ export function createApp(deps: AppDeps): express.Express {
   app.use('/api/users/me/backup/restore', express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
+  app.use('/api', createAttachOptionalUserId(tokens.verifyAccess));
+  app.use(
+    '/api',
+    rateLimit(deps.redis, 'api:global', 300, 60, {
+      scope: 'userOrIp',
+      skip: (req) => req.path === '/health',
+    }),
+  );
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ ok: true });
@@ -248,6 +257,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(
     '/api/calls',
     createCallRouter({
+      redis: deps.redis,
       requireAuth,
       iceService,
       callService,
@@ -260,6 +270,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(
     '/api/push',
     createPushRouter({
+      redis: deps.redis,
       requireAuth,
       pushService,
     }),
@@ -269,6 +280,7 @@ export function createApp(deps: AppDeps): express.Express {
     '/api/keys',
     createKeyRouter({
       requireAuth,
+      conversationService,
     }),
   );
 
@@ -299,6 +311,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(
     '/api/contacts',
     createContactsRouter({
+      redis: deps.redis,
       requireAuth,
       presence,
       storage,
@@ -309,6 +322,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(
     '/api/broadcasts',
     createBroadcastRouter({
+      redis: deps.redis,
       requireAuth,
       conversationService,
       messageService,
@@ -317,7 +331,8 @@ export function createApp(deps: AppDeps): express.Express {
     }),
   );
 
-  app.get('/api/gifs/search', requireAuth, (req, res) => {
+  const gifSearchLimit = rateLimit(deps.redis, 'gifs:search', 30, 60, { scope: 'userOrIp' });
+  app.get('/api/gifs/search', requireAuth, gifSearchLimit, (req, res) => {
     void (async () => {
       const apiKey = (process.env.TENOR_API_KEY ?? '').trim();
       const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
@@ -417,6 +432,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(
     '/api/users',
     createUserRouter({
+      redis: deps.redis,
       requireAuth,
       presence,
       storage,
@@ -431,7 +447,12 @@ export function createApp(deps: AppDeps): express.Express {
   );
   app.use(
     '/api/conversations',
-    createMessageRouter({ requireAuth, conversationService, messageService }),
+    createMessageRouter({
+      redis: deps.redis,
+      requireAuth,
+      conversationService,
+      messageService,
+    }),
   );
 
   app.use((_req, res) => {

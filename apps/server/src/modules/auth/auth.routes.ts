@@ -31,7 +31,9 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
   const router = Router();
   const registerLimit = rateLimit(redis, 'auth:register', 10, 60);
   const loginLimit = rateLimit(redis, 'auth:login', 10, 60);
-  const mergeLimit = rateLimit(redis, 'auth:merge', 5, 60);
+  const refreshLimit = rateLimit(redis, 'auth:refresh', 30, 60, { scope: 'ip' });
+  const mergeLimit = rateLimit(redis, 'auth:merge', 5, 60, { scope: 'userOrIp' });
+  const passkeyRegLimit = rateLimit(redis, 'auth:passkey-reg', 10, 60, { scope: 'userOrIp' });
 
   router.get('/providers', (_req, res) => {
     res.status(200).json(authService.getProviders());
@@ -95,6 +97,7 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
 
   router.post(
     '/refresh',
+    refreshLimit,
     asyncHandler(async (req, res) => {
       const result = await authService.refresh(req, res);
       res.status(200).json(result);
@@ -160,6 +163,7 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
   router.post(
     '/passkey/register-options',
     requireAuth,
+    passkeyRegLimit,
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       res.status(200).json(await authService.createPasskeyRegisterOptions(req.userId));
@@ -169,6 +173,7 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
   router.post(
     '/passkey/register',
     requireAuth,
+    passkeyRegLimit,
     validate(passkeyRegisterSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');

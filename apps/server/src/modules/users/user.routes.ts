@@ -23,7 +23,9 @@ import {
 } from '@chat/shared';
 import bcrypt from 'bcryptjs';
 import { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
@@ -33,10 +35,11 @@ import { Message } from '../messages/message.model.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
 import { AuditLog } from '../safety/auditLog.model.js';
 import { PhoneInvite } from './phoneInvite.model.js';
-import { User } from './user.model.js';
+import { sanitizePeerUser, User } from './user.model.js';
 import { UserBackup } from './userBackup.model.js';
 
 export interface UserRouterDeps {
+  redis?: Redis;
   requireAuth: RequestHandler;
   presence: PresenceService;
   storage?: StorageService;
@@ -52,6 +55,7 @@ function escapeRegExp(value: string): string {
 }
 
 export function createUserRouter({
+  redis,
   requireAuth,
   presence,
   storage,
@@ -60,10 +64,15 @@ export function createUserRouter({
   messageService,
 }: UserRouterDeps): Router {
   const router = Router();
+  const searchLimit = rateLimit(redis, 'users:search', 30, 60, { scope: 'userOrIp' });
+  const twoStepLimit = rateLimit(redis, 'users:two-step', 5, 60, { scope: 'userOrIp' });
+  const restoreLimit = rateLimit(redis, 'users:restore', 5, 60, { scope: 'userOrIp' });
+  const guardianLimit = rateLimit(redis, 'users:guardian', 10, 60, { scope: 'userOrIp' });
 
   router.get(
     '/search',
     requireAuth,
+    searchLimit,
     asyncHandler(async (req, res) => {
       if (!req.userId) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -122,7 +131,7 @@ export function createUserRouter({
         storage && avatarKeys.length > 0 ? storage.getDownloadUrls(avatarKeys) : Promise.resolve(new Map<string, string>()),
       ]);
       const result = users.map((u) => ({
-        ...u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null),
+        ...sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
         online: Boolean(onlineMap[u._id.toString()]),
       }));
 
@@ -722,6 +731,7 @@ export function createUserRouter({
   router.post(
     '/me/backup/restore',
     requireAuth,
+    restoreLimit,
     validate(restoreBackupSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -863,6 +873,7 @@ export function createUserRouter({
   router.post(
     '/me/two-step',
     requireAuth,
+    twoStepLimit,
     validate(twoStepEnableSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -882,6 +893,7 @@ export function createUserRouter({
   router.delete(
     '/me/two-step',
     requireAuth,
+    twoStepLimit,
     validate(twoStepDisableSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -957,6 +969,7 @@ export function createUserRouter({
   router.patch(
     '/me/guardian',
     requireAuth,
+    guardianLimit,
     validate(setGuardianSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) {

@@ -49,10 +49,6 @@ export function parseDeviceLabel(userAgent: string): string {
 
 function readClientIp(req?: Request): string | null {
   if (!req) return null;
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
-    return forwarded.split(',')[0]!.trim().slice(0, 64);
-  }
   return req.ip ? req.ip.slice(0, 64) : null;
 }
 

@@ -7,23 +7,27 @@ import {
   type SendBroadcastInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { rateLimit } from '../../lib/rateLimit.js';
 import type { StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
 import { areUsersBlocked } from '../safety/blocks.js';
-import { User } from '../users/user.model.js';
+import { sanitizePeerUser, User } from '../users/user.model.js';
 import { BroadcastList } from './broadcast.model.js';
 
 export function createBroadcastRouter({
+  redis,
   requireAuth,
   conversationService,
   messageService,
   emitter,
   storage,
 }: {
+  redis?: Redis;
   requireAuth: RequestHandler;
   conversationService: ConversationService;
   messageService: MessageService;
@@ -31,6 +35,7 @@ export function createBroadcastRouter({
   storage?: StorageService;
 }): Router {
   const router = Router();
+  const sendBroadcastLimit = rateLimit(redis, 'broadcasts:send', 10, 60, { scope: 'userOrIp' });
   router.use(requireAuth);
 
   async function toDTOs(docs: Array<InstanceType<typeof BroadcastList>>): Promise<BroadcastListDTO[]> {
@@ -44,7 +49,10 @@ export function createBroadcastRouter({
         ? await storage.getDownloadUrls(avatarKeys)
         : new Map<string, string>();
     const userMap = new Map(
-      users.map((u) => [u._id.toString(), u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)]),
+      users.map((u) => [
+        u._id.toString(),
+        sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
+      ]),
     );
     return docs.map((d) => ({
       id: d._id.toString(),
@@ -107,6 +115,7 @@ export function createBroadcastRouter({
 
   router.post(
     '/:id/send',
+    sendBroadcastLimit,
     validate(sendBroadcastSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
