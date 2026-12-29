@@ -314,8 +314,13 @@ class RelayCallManager {
     return true;
   }
 
-  private handleCollabPayload(kind: 'stroke' | 'clear' | 'note', payload: unknown): void {
+  private handleCollabPayload(
+    kind: CallCollabInput['kind'],
+    payload: unknown,
+    fromUserId?: string,
+  ): void {
     const store = useCallStore.getState();
+    const sender = fromUserId ?? useAuth.getState().user?.id ?? 'peer';
     if (kind === 'stroke' && payload && typeof payload === 'object') {
       const candidate = payload as Partial<StrokePayload>;
       if (
@@ -346,6 +351,16 @@ class RelayCallManager {
       if (typeof p.text === 'string' && p.text.length <= 20_000) {
         store.setNote({ text: p.text, language: typeof p.language === 'string' ? p.language : 'ts' });
       }
+    } else if (kind === 'reaction' && payload && typeof payload === 'object') {
+      const r = payload as { emoji?: unknown };
+      if (typeof r.emoji === 'string' && r.emoji.length > 0 && r.emoji.length <= 16) {
+        store.addFloatingReaction(r.emoji, sender);
+      }
+    } else if (kind === 'hand' && payload && typeof payload === 'object') {
+      const h = payload as { raised?: unknown };
+      if (typeof h.raised === 'boolean') {
+        store.setHandRaised(sender, h.raised);
+      }
     }
   }
 
@@ -354,10 +369,10 @@ class RelayCallManager {
     dc.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data)) as {
-          kind: 'stroke' | 'clear' | 'note';
+          kind: CallCollabInput['kind'];
           payload: unknown;
         };
-        this.handleCollabPayload(msg.kind, msg.payload);
+        this.handleCollabPayload(msg.kind, msg.payload, peerId);
       } catch {
         // Ignore malformed collab frame.
       }
@@ -373,7 +388,14 @@ class RelayCallManager {
     const existing = this.pcs.get(peerId);
     if (existing) return existing;
 
-    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    const hasTurn = this.iceServers.some((s) =>
+      (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) => /^turns?:/i.test(u)),
+    );
+    const relayOnly = Boolean(useAuth.getState().user?.privacy?.relayCallsOnly) && hasTurn;
+    const pc = new RTCPeerConnection({
+      iceServers: this.iceServers,
+      ...(relayOnly ? { iceTransportPolicy: 'relay' as const } : {}),
+    });
     this.pcs.set(peerId, pc);
 
     const localStream = useCallStore.getState().localStream;
@@ -506,7 +528,7 @@ class RelayCallManager {
     });
   }
 
-  async startCall(conversationId: string, kind: CallKind): Promise<void> {
+  async startCall(conversationId: string, kind: CallKind, opts?: { lounge?: boolean }): Promise<void> {
     const store = useCallStore.getState();
     if (store.activeCall) {
       toast.info('You are already in a call');
@@ -548,7 +570,10 @@ class RelayCallManager {
     store.setMediaState(initialMedia);
     store.setStatusText('Calling…');
 
-    socket.timeout(10_000).emit('call:invite', { conversationId, kind }, (err, res) => {
+    socket.timeout(10_000).emit(
+      'call:invite',
+      { conversationId, kind, ...(opts?.lounge ? { lounge: true } : {}) },
+      (err, res) => {
       if (this.attemptId !== myAttempt) return;
       if (err || !res || !res.ok) {
         this.cleanup();
@@ -741,8 +766,81 @@ class RelayCallManager {
     await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
   }
 
-  onRemoteCollab(kind: 'stroke' | 'clear' | 'note', payload: unknown): void {
-    this.handleCollabPayload(kind, payload);
+  onRemoteCollab(kind: CallCollabInput['kind'], payload: unknown, fromUserId?: string): void {
+    this.handleCollabPayload(kind, payload, fromUserId);
+  }
+
+  private filterRafId: number | null = null;
+  private noiseSuppressed = true;
+  private activeVideoFilter: 'none' | 'low-light' | 'warm' | 'bw' | 'soft-blur' = 'none';
+
+  async setVideoFilter(filter: 'none' | 'low-light' | 'warm' | 'bw' | 'soft-blur'): Promise<void> {
+    this.activeVideoFilter = filter;
+    if (this.filterRafId !== null) {
+      cancelAnimationFrame(this.filterRafId);
+      this.filterRafId = null;
+    }
+    const store = useCallStore.getState();
+    const rawTrack = this.cameraTrack;
+    if (!rawTrack || rawTrack.readyState !== 'live') {
+      toast.info('Turn on your camera first to use video filters');
+      return;
+    }
+    const audioTracks = store.localStream?.getAudioTracks() ?? [];
+    if (filter === 'none') {
+      store.setLocalStream(new MediaStream([...audioTracks, rawTrack]));
+      for (const pc of this.pcs.values()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) await sender.replaceTrack(rawTrack).catch(() => undefined);
+      }
+      return;
+    }
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = new MediaStream([rawTrack]);
+    await video.play().catch(() => undefined);
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 640;
+    const ctx = canvas.getContext('2d');
+    const cssFilter =
+      filter === 'low-light'
+        ? 'brightness(1.38) contrast(1.1)'
+        : filter === 'warm'
+          ? 'sepia(0.28) saturate(1.25) brightness(1.05)'
+          : filter === 'bw'
+            ? 'grayscale(1) contrast(1.15)'
+            : 'blur(1.5px) brightness(1.06)';
+    const draw = () => {
+      if (this.activeVideoFilter !== filter || !ctx) return;
+      ctx.filter = cssFilter;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      this.filterRafId = requestAnimationFrame(draw);
+    };
+    draw();
+    const filteredStream = canvas.captureStream(24);
+    const filteredTrack = filteredStream.getVideoTracks()[0];
+    if (!filteredTrack) return;
+    store.setLocalStream(new MediaStream([...audioTracks, filteredTrack]));
+    for (const pc of this.pcs.values()) {
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) await sender.replaceTrack(filteredTrack).catch(() => undefined);
+    }
+  }
+
+  async toggleNoiseSuppression(): Promise<boolean> {
+    this.noiseSuppressed = !this.noiseSuppressed;
+    const track = useCallStore.getState().localStream?.getAudioTracks()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      await track
+        .applyConstraints({
+          noiseSuppression: this.noiseSuppressed,
+          echoCancellation: true,
+        })
+        .catch(() => undefined);
+    }
+    return this.noiseSuppressed;
   }
 
   toggleAudio(): void {
@@ -891,9 +989,11 @@ class RelayCallManager {
   sendCollab(kind: 'stroke', payload: StrokePayload): void;
   sendCollab(kind: 'clear', payload: Record<string, unknown>): void;
   sendCollab(kind: 'note', payload: NotePayload): void;
+  sendCollab(kind: 'reaction', payload: { emoji: string }): void;
+  sendCollab(kind: 'hand', payload: { raised: boolean }): void;
   sendCollab(
     kind: CallCollabInput['kind'],
-    payload: StrokePayload | Record<string, unknown> | NotePayload,
+    payload: StrokePayload | Record<string, unknown> | NotePayload | { emoji: string } | { raised: boolean },
   ): void {
     const call = useCallStore.getState().activeCall;
     if (!call) return;

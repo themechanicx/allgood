@@ -4,6 +4,7 @@ export interface IChannel {
   handle: string;
   title: string;
   description: string;
+  category: 'general' | 'news' | 'tech' | 'sports' | 'entertainment' | 'education' | 'lifestyle';
   avatarKey?: string | null;
   isPublic: boolean;
   ownerId: Types.ObjectId;
@@ -24,6 +25,12 @@ const channelSchema = new Schema<IChannel, ChannelModel>(
     handle: { type: String, required: true, unique: true, lowercase: true, trim: true },
     title: { type: String, required: true, trim: true, maxlength: 60 },
     description: { type: String, default: '', trim: true, maxlength: 300 },
+    category: {
+      type: String,
+      enum: ['general', 'news', 'tech', 'sports', 'entertainment', 'education', 'lifestyle'],
+      default: 'general',
+      index: true,
+    },
     avatarKey: { type: String, default: null },
     isPublic: { type: Boolean, default: true },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },

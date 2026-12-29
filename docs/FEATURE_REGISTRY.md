@@ -129,6 +129,43 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 
 ---
 
+## WhatsApp Parity Wave 1
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Contacts-only Status/Stories privacy + Email/Phone account merge (`6614846`) | `VERIFIED` | Default `privacy: 'contacts'`, `POST /api/auth/merge-account`, `POST /api/auth/link-google`, `ProfileSettingsDialog` merge card |
+| Per-chat Mute (`8h` / `1w` / `Always`), Favorites chip & Draft badges | `IMPLEMENTED` | `PATCH /api/conversations/:id/meta`, push & chime suppression while muted, `localStorage` draft badge |
+| Chat-wide Disappearing Messages timer (`24h` / `7d` / `90d` / `Off`) | `IMPLEMENTED` | `PATCH /api/conversations/:id/disappearing`, auto-applies `ephemeral` expiration + countdown label |
+| Global cross-chat search (`GET /api/conversations/search-all`) & Media/Docs/Links gallery | `IMPLEMENTED` | `GlobalSearchDialog.tsx`, `ChatMediaGalleryDialog.tsx` (`GET /api/conversations/:id/media`) |
+| Swipe-to-reply, multi-select bulk actions (Copy/Star/Delete), Reply privately, Export chat `.txt`, Group `@mentions` & live online counter | `IMPLEMENTED` | `MessageBubble.tsx`, `ChatWorkspace.tsx`, `ChatHeader.tsx`, `Composer.tsx`, `RichText.tsx` |
+| Recording audio indicator, view-once voice notes, unknown-contact safety banner | `IMPLEMENTED` | `typing` `mode: 'recording'`, `viewOnce` allowed on `'audio'` + `<audio controls>` viewer |
+| Voice Status (30s), granular Status audience (`contacts_except` / `only_share_with`) & Status Mute | `IMPLEMENTED` | `CreateStoryDialog.tsx`, `StoryViewerModal.tsx`, `StoriesBar.tsx`, `POST/DELETE /api/stories/mute/:userId` |
+| In-call Reactions, Raise Hand & Minimize floating call pill | `IMPLEMENTED` | `call:collab` `reaction`/`hand` events + `CallOverlay.tsx` + `useCallStore.ts` |
+| Expanded Privacy controls, Privacy Checkup, Contact QR, Appearance & Clear cache | `IMPLEMENTED` | `profilePhoto`/`about`/`groupAdd`/`silenceUnknownCallers`/`relayCallsOnly`/`disableLinkPreviews`/`hideMessagePreview`, QR deep-link `?addUser=`, font size & 5 bubble themes |
+
+---
+
+## WhatsApp Parity Wave 2
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| "Message Yourself" self-chat (`POST /api/conversations/self`) & Highlights-only group alerts | `IMPLEMENTED` | 1-member direct chat, `notifyMode: 'highlights'` push + chime filtering (`bootstrap.ts`, `useRealtime.ts`) |
+| Broadcast Lists (`GET/POST/DELETE /api/broadcasts`, `POST /:id/send`) | `IMPLEMENTED` | 1-to-many private DM blasts via `BroadcastListDialog.tsx` |
+| Per-chat Bubble Themes, HTML Chat Export & Bulk Forward | `IMPLEMENTED` | `perChatThemes` in `preferences.ts`, `.html` export + multi-select forward in `ChatWorkspace.tsx` |
+| Photo Editor (Rotate, Crop, Draw, Blur/Redact, HD toggle) | `IMPLEMENTED` | Pure `<canvas>` editor in `MediaEditorDialog.tsx` |
+| Document Scanner to PDF & Circular 60s Video Notes | `IMPLEMENTED` | Zero-dep `pdfWriter.ts` (`%PDF-1.4`) + `DocumentScannerDialog.tsx` + `VideoNoteRecorderDialog.tsx` |
+| Pause/Resume Voice Recording + Live Optional Transcript | `IMPLEMENTED` | `MediaRecorder.pause/resume`, parallel `SpeechRecognition`, expandable transcript toggle |
+| Animated Stickers, Custom Photo-to-Sticker & Optional GIF Search | `IMPLEMENTED` | `StickerPicker.tsx` + `/api/gifs/search` (honestly returns `configured: false` unless `TENOR_API_KEY` set) |
+| Call Waiting banner, Drop-in Voice Lounge, Scheduled Call Links (`.ics`), Video Filters & Noise Suppression | `IMPLEMENTED` | `IncomingCallModal.tsx`, `CallLinksDialog.tsx`, `/api/calls/links`, `call:invite` `lounge: true`, `<canvas>` filters |
+| Status 2–4 Photo Collage, Web Audio Music Clips, Private `@mentions` & Reshare | `IMPLEMENTED` | `CreateStoryDialog.tsx`, `StoryViewerModal.tsx`, `story.service.ts` DM ping |
+| Group Member Search, Custom Role Tags, Media Visibility & Expanded Events (`endsAt`, `+1` guests, Pin) | `IMPLEMENTED` | `GroupInfoSheet.tsx`, `PATCH /:id/members/:userId/tag`, `MessageBubble.tsx` |
+| Channel Categories, Voice Note Updates & Post Forwarding | `IMPLEMENTED` | `ChannelsSidebar.tsx`, `ChannelWorkspace.tsx`, `CreateChannelDialog.tsx` |
+| Two-Step 6-Digit PIN, WebAuthn Passkeys, Secret Code for Hidden Locked Chats, Storage Manager & Default E2EE Toggle | `IMPLEMENTED` | `auth.service.ts` (Redis + Node crypto SPKI verify), `user.routes.ts` `/me/storage`, `/me/two-step`, `login/page.tsx` |
+
+*Note:* Multi-device group E2EE Sender Keys, >4-participant SFU group calling (needs paid LiveKit/mediasoup), automated SMS OTP (needs Twilio/provider), and cloud GIF search (`TENOR_API_KEY`) remain transparently gated/future.
+
+---
+
 ## Externally Gated / Out-of-Free-Tier Scope
 
 | Feature | State | Blocker |

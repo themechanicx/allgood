@@ -8,6 +8,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
   ArchiveRestore,
+  Bell,
+  BellOff,
   Bot,
   Building2,
   Check,
@@ -76,7 +78,7 @@ import { SettingsPanel } from '@/features/settings/SettingsPanel';
 import { StoriesBar } from '@/features/stories/StoriesBar';
 import { UpdatesPanel } from '@/features/updates/UpdatesPanel';
 import { apiFetch } from '@/lib/api';
-import { useChatLockStore } from '@/lib/chatLock';
+import { shouldHideLockedChats, useChatLockStore, verifyChatLockSecretCode } from '@/lib/chatLock';
 import { clearOfflineCache } from '@/lib/offlineDb';
 import { unsubscribeWebPush } from '@/lib/push';
 import { disconnectSocket } from '@/lib/socket';
@@ -92,6 +94,8 @@ import {
   getSenderName,
 } from './format';
 import { StatusTicks } from './MessageBubble';
+import { BroadcastListDialog } from './BroadcastListDialog';
+import { GlobalSearchDialog } from './GlobalSearchDialog';
 import { NewChatDialog } from './NewChatDialog';
 import { NewGroupDialog } from './NewGroupDialog';
 import { ProfileSettingsDialog } from './ProfileSettingsDialog';
@@ -139,15 +143,40 @@ function ConversationRow({
   meId: string;
   isActive: boolean;
   folders: string[];
-  onMetaUpdate: (convId: string, body: { pinned?: boolean; archived?: boolean; folder?: string | null; locked?: boolean }) => void;
+  onMetaUpdate: (
+    convId: string,
+    body: {
+      pinned?: boolean;
+      archived?: boolean;
+      folder?: string | null;
+      locked?: boolean;
+      mutedUntil?: string | null;
+      favorite?: boolean;
+      notifyMode?: 'all' | 'highlights';
+    },
+  ) => void;
   onDeleteChat: (convId: string) => void;
 }) {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const typingUserIds = useTypingStore((s) => s.typingByConv[conversation.id]);
+  const modesByKey = useTypingStore((s) => s.modesByKey);
   const isGroup = conversation.type === 'group';
   const other = isGroup ? null : getOtherMember(conversation, meId);
   const title = getConversationTitle(conversation, meId);
-  const typingLabel = typingUserIds ? formatTypingText(typingUserIds, conversation, meId) : null;
+  const typingLabel = typingUserIds
+    ? formatTypingText(typingUserIds, conversation, meId, modesByKey)
+    : null;
+  const isMuted = Boolean(
+    conversation.mutedUntil && new Date(conversation.mutedUntil).getTime() > Date.now(),
+  );
+  const draftText = (() => {
+    if (isActive || conversation.locked || typeof window === 'undefined') return '';
+    try {
+      return window.localStorage.getItem(`relay:draft:${conversation.id}`)?.trim() ?? '';
+    } catch {
+      return '';
+    }
+  })();
 
   const last = conversation.lastMessage;
   const isOwnLast =
@@ -278,6 +307,11 @@ function ConversationRow({
             <div className="flex min-w-0 items-center gap-1">
               {typingLabel ? (
                 <span className="truncate text-xs font-medium text-primary">{typingLabel}</span>
+              ) : draftText ? (
+                <span className="truncate text-xs">
+                  <span className="font-semibold text-[#25D366]">Draft: </span>
+                  <span className="text-muted-foreground">{draftText}</span>
+                </span>
               ) : (
                 <>
                   {status ? <StatusTicks status={status} variant="list" /> : null}
@@ -295,6 +329,12 @@ function ConversationRow({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {conversation.favorite ? (
+                <Star className="size-3 fill-amber-400 text-amber-500" aria-label="Favorite" />
+              ) : null}
+              {isMuted ? (
+                <BellOff className="size-3 text-muted-foreground" aria-label="Muted" />
+              ) : null}
               {conversation.pinnedAt ? (
                 <Pin className="size-3 text-muted-foreground" aria-label="Pinned" />
               ) : null}
@@ -333,6 +373,67 @@ function ConversationRow({
             {conversation.pinnedAt ? <PinOff className="size-4" /> : <Pin className="size-4" />}
             {conversation.pinnedAt ? 'Unpin chat' : 'Pin chat'}
           </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => onMetaUpdate(conversation.id, { favorite: !conversation.favorite })}
+          >
+            <Star
+              className={cn('size-4', conversation.favorite && 'fill-amber-400 text-amber-500')}
+            />
+            {conversation.favorite ? 'Remove favorite' : 'Favorite'}
+          </DropdownMenuItem>
+          {conversation.type === 'group' ? (
+            <DropdownMenuItem
+              onSelect={() =>
+                onMetaUpdate(conversation.id, {
+                  notifyMode: conversation.notifyMode === 'highlights' ? 'all' : 'highlights',
+                })
+              }
+            >
+              <Bell className="size-4" />
+              {conversation.notifyMode === 'highlights'
+                ? 'Alerts: All messages'
+                : 'Alerts: Highlights only'}
+            </DropdownMenuItem>
+          ) : null}
+          {isMuted ? (
+            <DropdownMenuItem onSelect={() => onMetaUpdate(conversation.id, { mutedUntil: null })}>
+              <Bell className="size-4" />
+              Unmute
+            </DropdownMenuItem>
+          ) : (
+            <>
+              <DropdownMenuItem
+                onSelect={() =>
+                  onMetaUpdate(conversation.id, {
+                    mutedUntil: new Date(Date.now() + 8 * 3600_000).toISOString(),
+                  })
+                }
+              >
+                <BellOff className="size-4" />
+                Mute 8 hours
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  onMetaUpdate(conversation.id, {
+                    mutedUntil: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
+                  })
+                }
+              >
+                <BellOff className="size-4" />
+                Mute 1 week
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  onMetaUpdate(conversation.id, {
+                    mutedUntil: new Date(Date.now() + 10 * 365 * 24 * 3600_000).toISOString(),
+                  })
+                }
+              >
+                <BellOff className="size-4" />
+                Mute always
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem
             onSelect={() => onMetaUpdate(conversation.id, { archived: !conversation.archived })}
           >
@@ -414,7 +515,7 @@ export function ConversationList() {
     }
   }, [pathname, setActiveSection]);
 
-  const [chatChip, setChatChip] = useState<'all' | 'unread' | 'groups' | `folder:${string}`>('all');
+  const [chatChip, setChatChip] = useState<'all' | 'unread' | 'groups' | 'favorites' | `folder:${string}`>('all');
   const [showArchived, setShowArchived] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -431,11 +532,28 @@ export function ConversationList() {
   const [backupOpen, setBackupOpen] = useState(false);
   const [starredOpen, setStarredOpen] = useState(false);
   const [platformOpen, setPlatformOpen] = useState(false);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [secretRevealed, setSecretRevealed] = useState(false);
 
   const { data: conversations, isLoading, isError, refetch } = useConversations();
 
   const activeId = typeof params?.id === 'string' ? params.id : null;
   const meId = user?.id ?? '';
+
+  useEffect(() => {
+    const q = filter.trim();
+    if (!q || !meId) {
+      setSecretRevealed(false);
+      return;
+    }
+    let alive = true;
+    void verifyChatLockSecretCode(meId, q).then((ok) => {
+      if (alive) setSecretRevealed(ok);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [filter, meId]);
   const folders = useMemo(
     () =>
       Array.isArray(user?.chatFolders) && user.chatFolders.length > 0
@@ -459,11 +577,17 @@ export function ConversationList() {
   );
 
   const filteredConversations = useMemo(() => {
-    let list = (conversations ?? []).filter((c) => (showArchived ? Boolean(c.archived) : !c.archived));
+    const hideLocked = meId ? shouldHideLockedChats(meId) && !secretRevealed : false;
+    let list = (conversations ?? []).filter((c) => {
+      if (hideLocked && c.locked) return false;
+      return showArchived ? Boolean(c.archived) : !c.archived;
+    });
     if (chatChip === 'unread') {
       list = list.filter((c) => c.unreadCount > 0 || c.markedUnread);
     } else if (chatChip === 'groups') {
       list = list.filter((c) => c.type === 'group');
+    } else if (chatChip === 'favorites') {
+      list = list.filter((c) => Boolean(c.favorite));
     } else if (chatChip.startsWith('folder:')) {
       const targetFolder = chatChip.slice(7);
       list = list.filter((c) => c.folder === targetFolder);
@@ -482,11 +606,19 @@ export function ConversationList() {
       if (pa !== pb) return pb - pa;
       return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
     });
-  }, [conversations, chatChip, filter, meId, showArchived]);
+  }, [conversations, chatChip, filter, meId, showArchived, secretRevealed]);
 
   const handleMetaUpdate = (
     convId: string,
-    body: { pinned?: boolean; archived?: boolean; folder?: string | null; locked?: boolean },
+    body: {
+      pinned?: boolean;
+      archived?: boolean;
+      folder?: string | null;
+      locked?: boolean;
+      mutedUntil?: string | null;
+      favorite?: boolean;
+      notifyMode?: 'all' | 'highlights';
+    },
   ) => {
     void apiFetch<ConversationDTO>(`/api/conversations/${encodeURIComponent(convId)}/meta`, {
       method: 'PATCH',
@@ -503,6 +635,10 @@ export function ConversationList() {
           toast.success(body.archived ? 'Chat archived' : 'Chat unarchived');
         } else if (body.pinned !== undefined) {
           toast.success(body.pinned ? 'Chat pinned' : 'Chat unpinned');
+        } else if (body.favorite !== undefined) {
+          toast.success(body.favorite ? 'Added to favorites' : 'Removed from favorites');
+        } else if (body.mutedUntil !== undefined) {
+          toast.success(body.mutedUntil ? 'Chat muted' : 'Chat unmuted');
         } else if (body.folder !== undefined) {
           toast.success(body.folder ? `Moved to ${body.folder}` : 'Removed from folder');
         } else if (body.locked !== undefined) {
@@ -607,6 +743,16 @@ export function ConversationList() {
             <Search className="size-5" aria-hidden="true" />
           </Button>
 
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Global search"
+            title="Search all chats"
+            onClick={() => setSearchOpen(true)}
+            className="size-10 rounded-full text-foreground/80 md:size-9"
+          >
+            <Search className="size-4.5" aria-hidden="true" />
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -623,6 +769,23 @@ export function ConversationList() {
               <DropdownMenuItem onSelect={() => setNewChatOpen(true)}>
                 <MessageSquarePlus className="size-4 text-primary" aria-hidden="true" />
                 New chat
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  void apiFetch<ConversationDTO>('/api/conversations/self', { method: 'POST' })
+                    .then((conv) => {
+                      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+                      router.push(`/chat/${conv.id}`);
+                    })
+                    .catch(() => toast.error('Could not open Message Yourself'));
+                }}
+              >
+                <Star className="size-4 text-primary" aria-hidden="true" />
+                Message Yourself
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setBroadcastOpen(true)}>
+                <Megaphone className="size-4 text-primary" aria-hidden="true" />
+                Broadcast lists
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setNewSecretOpen(true)}>
                 <Lock className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
@@ -823,6 +986,21 @@ export function ConversationList() {
                 )}
               >
                 Unread{totalUnreadChats > 0 ? ` ${totalUnreadChats}` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowArchived(false);
+                  setChatChip('favorites');
+                }}
+                className={cn(
+                  'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                  chatChip === 'favorites' && !showArchived
+                    ? 'bg-[#075E54] text-white dark:bg-[#179c67] dark:text-[#041913]'
+                    : 'bg-muted text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Favorites
               </button>
               <button
                 type="button"
@@ -1088,6 +1266,8 @@ export function ConversationList() {
           </div>
         </div>
       ) : null}
+      <GlobalSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
+      <BroadcastListDialog open={broadcastOpen} onOpenChange={setBroadcastOpen} />
       <NewGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />
       <CreateRoomDialog open={newRoomOpen} onOpenChange={setNewRoomOpen} />
       <CreateChannelDialog

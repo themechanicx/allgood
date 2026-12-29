@@ -49,6 +49,7 @@ export interface ConversationService {
     targetUserId: string,
     opts?: { isSecretChat?: boolean },
   ): Promise<CreateDirectResult>;
+  createSelf(actorId: string): Promise<CreateDirectResult>;
   createGroup(
     actorId: string,
     input: { name: string; memberIds: string[] },
@@ -74,6 +75,11 @@ export interface ConversationService {
     conversationId: string,
     input: ConversationMetaInput,
   ): Promise<ConversationDTO>;
+  setDisappearingTimer(
+    actorId: string,
+    conversationId: string,
+    ttlSeconds: number | null,
+  ): Promise<ConversationDTO>;
   clearChat(actorId: string, conversationId: string): Promise<ConversationDTO>;
   deleteChat(actorId: string, conversationId: string): Promise<void>;
   addMembers(
@@ -90,6 +96,12 @@ export interface ConversationService {
     actorId: string,
     conversationId: string,
     targetUserId: string,
+  ): Promise<ConversationDTO>;
+  setMemberTag(
+    actorId: string,
+    conversationId: string,
+    targetUserId: string,
+    tag: string | null,
   ): Promise<ConversationDTO>;
   updateSettings(
     actorId: string,
@@ -248,17 +260,33 @@ export function createConversationService({
       if (!user) continue;
       const avatarUrl = user.avatarKey ? (avatarUrls.get(user.avatarKey) ?? null) : null;
       const hideEmail = Boolean(conv.isEphemeralRoom) && uid !== viewerUserId;
+      const isViewerSelf = uid === viewerUserId;
+      const isContact = Boolean(
+        viewerUserId && user.contactUserIds?.some((id) => id.toString() === viewerUserId),
+      );
       const hideLastSeen =
-        uid !== viewerUserId && user.privacy?.showLastSeen === 'nobody';
-      const pub = user.toPublic(avatarUrl);
+        !isViewerSelf &&
+        (user.privacy?.showLastSeen === 'nobody' ||
+          (user.privacy?.showLastSeen === 'contacts' && !isContact));
+      const hidePhoto =
+        !isViewerSelf &&
+        (user.privacy?.profilePhoto === 'nobody' ||
+          (user.privacy?.profilePhoto === 'contacts' && !isContact));
+      const hideAbout =
+        !isViewerSelf &&
+        (user.privacy?.about === 'nobody' ||
+          (user.privacy?.about === 'contacts' && !isContact));
+      const pub = user.toPublic(hidePhoto ? null : avatarUrl);
       members.push({
         user: {
           ...pub,
           email: hideEmail || user.isGuest || user.isDemo ? '' : pub.email,
+          bio: hideAbout ? null : pub.bio,
           lastSeen: hideLastSeen ? null : pub.lastSeen,
           online: hideLastSeen ? false : Boolean(onlineMap[uid]),
         },
         role: member.role,
+        customTag: member.customTag ?? null,
         lastReadMessageId: member.lastReadMessageId ? member.lastReadMessageId.toString() : null,
         joinedAt: member.joinedAt.toISOString(),
       });
@@ -333,6 +361,11 @@ export function createConversationService({
       archived: Boolean(viewerMember?.archived),
       folder: viewerMember?.folder ?? null,
       locked: Boolean(viewerMember?.locked),
+      mutedUntil: viewerMember?.mutedUntil ? viewerMember.mutedUntil.toISOString() : null,
+      favorite: Boolean(viewerMember?.favorite),
+      notifyMode: viewerMember?.notifyMode ?? 'all',
+      mediaVisibility: viewerMember?.mediaVisibility ?? 'default',
+      disappearingTtlSec: conv.disappearingTtlSec ?? null,
     };
   }
 
@@ -618,6 +651,16 @@ export function createConversationService({
       if (!canTalk(actor, target)) {
         throw new HttpError(403, 'FORBIDDEN', 'Cannot add user outside your pair');
       }
+      const groupPref = target.privacy?.groupAdd ?? 'everyone';
+      if (groupPref === 'nobody') {
+        throw new HttpError(403, 'FORBIDDEN', `${target.name} does not allow being added to groups`);
+      }
+      if (
+        groupPref === 'contacts' &&
+        !(target.contactUserIds ?? []).some((id) => id.toString() === actorHex)
+      ) {
+        throw new HttpError(403, 'FORBIDDEN', `${target.name} only allows contacts to add them to groups`);
+      }
     }
 
     const now = new Date();
@@ -809,6 +852,16 @@ export function createConversationService({
         if (!canTalk(candidate, existingUser)) {
           throw new HttpError(403, 'FORBIDDEN', 'Cannot add user outside conversation scope');
         }
+      }
+      const groupPref = candidate.privacy?.groupAdd ?? 'everyone';
+      if (groupPref === 'nobody') {
+        throw new HttpError(403, 'FORBIDDEN', `${candidate.name} does not allow being added to groups`);
+      }
+      if (
+        groupPref === 'contacts' &&
+        !(candidate.contactUserIds ?? []).some((id) => id.toString() === actorHex)
+      ) {
+        throw new HttpError(403, 'FORBIDDEN', `${candidate.name} only allows contacts to add them to groups`);
       }
     }
 
@@ -1041,10 +1094,63 @@ export function createConversationService({
     if (input.locked !== undefined) {
       member.locked = input.locked;
     }
+    if (input.mutedUntil !== undefined) {
+      member.mutedUntil = input.mutedUntil ? new Date(input.mutedUntil) : null;
+    }
+    if (input.favorite !== undefined) {
+      member.favorite = input.favorite;
+    }
+    if (input.notifyMode !== undefined) {
+      member.notifyMode = input.notifyMode;
+    }
+    if (input.mediaVisibility !== undefined) {
+      member.mediaVisibility = input.mediaVisibility;
+    }
     await conv.save();
     const dto = await toDTO(conv, actorHex);
     emitter.toUser(actorHex, 'conversation:updated', dto);
     return dto;
+  }
+
+  async function setDisappearingTimer(
+    actorId: string,
+    conversationId: string,
+    ttlSeconds: number | null,
+  ): Promise<ConversationDTO> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+    const conv = await assertMember(conversationId, actorHex);
+    if (conv.type === 'group') {
+      requireGroupAdmin(conv, actorHex, 'change disappearing messages timer');
+    }
+    const cleanTtl = ttlSeconds && ttlSeconds > 0 ? ttlSeconds : null;
+    conv.disappearingTtlSec = cleanTtl;
+    await conv.save();
+
+    const actor = await User.findById(actorOid, { name: 1 }).lean();
+    const label =
+      cleanTtl === 86400
+        ? '24 hours'
+        : cleanTtl === 604800
+          ? '7 days'
+          : cleanTtl === 7776000
+            ? '90 days'
+            : null;
+    const sysMsg = await messageService.addSystemMessage(
+      conv._id.toString(),
+      label
+        ? `${actor?.name ?? 'Someone'} turned on disappearing messages (${label})`
+        : `${actor?.name ?? 'Someone'} turned off disappearing messages`,
+    );
+    emitter.toConversation(conv._id.toString(), 'message:new', sysMsg);
+
+    const updatedConv = (await Conversation.findById(conv._id).exec()) ?? conv;
+    const memberIds = updatedConv.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(updatedConv, memberIds);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
+    }
+    return dtoByUser.get(actorHex)!;
   }
 
   async function clearChat(actorId: string, conversationId: string): Promise<ConversationDTO> {
@@ -1230,6 +1336,71 @@ export function createConversationService({
     return toDTO(updated, actorHex);
   }
 
+  async function createSelf(actorId: string): Promise<CreateDirectResult> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const actorHex = actorOid.toString();
+    const actor = await User.findById(actorOid).exec();
+    if (!actor) throw new HttpError(401, 'UNAUTHORIZED', 'User not found');
+
+    const directKey = `self:${actorHex}`;
+    const existing = await Conversation.findOne({ directKey }).exec();
+    if (existing) {
+      const mem = existing.members.find((m) => m.userId.toString() === actorHex);
+      if (mem?.hiddenAt) {
+        mem.hiddenAt = null;
+        await existing.save();
+        const dto = await toDTO(existing, actorHex);
+        emitter.toUser(actorHex, 'conversation:new', dto);
+        return { conversation: dto, created: false };
+      }
+      return { conversation: await toDTO(existing, actorHex), created: false };
+    }
+
+    const now = new Date();
+    const created = await Conversation.create({
+      type: 'direct',
+      directKey,
+      name: 'Message Yourself',
+      members: [{ userId: actorOid, role: 'member', joinedAt: now }],
+    });
+    const convId = created._id.toString();
+    await emitter.joinConversation([actorHex], convId);
+    const dto = await toDTO(created, actorHex);
+    emitter.toUser(actorHex, 'conversation:new', dto);
+    return { conversation: dto, created: true };
+  }
+
+  async function setMemberTag(
+    actorId: string,
+    conversationId: string,
+    targetUserId: string,
+    tag: string | null,
+  ): Promise<ConversationDTO> {
+    const actorHex = parseObjectId(actorId, 'user ID').toString();
+    const targetHex = parseObjectId(targetUserId, 'target user ID').toString();
+    const conv = await assertMember(conversationId, actorHex);
+    if (conv.type !== 'group') {
+      throw new HttpError(400, 'BAD_REQUEST', 'Member tags are only supported in group chats');
+    }
+    const actorMember = conv.members.find((m) => m.userId.toString() === actorHex);
+    if (actorHex !== targetHex && actorMember?.role !== 'admin') {
+      throw new HttpError(403, 'FORBIDDEN', 'Only admins can edit other members’ tags');
+    }
+    const targetMember = conv.members.find((m) => m.userId.toString() === targetHex);
+    if (!targetMember) {
+      throw new HttpError(404, 'NOT_FOUND', 'Member not found in conversation');
+    }
+    targetMember.customTag = tag && tag.trim() ? tag.trim().slice(0, 24) : null;
+    await conv.save();
+
+    const memberIds = conv.members.map((m) => m.userId.toString());
+    const dtoByUser = await toDTOsPerRecipient(conv, memberIds);
+    for (const memberId of memberIds) {
+      emitter.toUser(memberId, 'conversation:updated', dtoByUser.get(memberId)!);
+    }
+    return dtoByUser.get(actorHex)!;
+  }
+
   return {
     canTalk,
     assertMember,
@@ -1237,17 +1408,20 @@ export function createConversationService({
     listForUser,
     getPeerUserIds,
     createDirect,
+    createSelf,
     createGroup,
     renameGroup,
     updateGroup,
     pinMessage,
     setMarkedUnread,
     updateMemberMeta,
+    setDisappearingTimer,
     clearChat,
     deleteChat,
     addMembers,
     removeMember,
     promoteAdmin,
+    setMemberTag,
     updateSettings,
     joinByInviteCode,
     approvePendingMember,

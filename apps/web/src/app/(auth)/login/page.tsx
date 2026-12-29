@@ -28,6 +28,9 @@ export default function LoginPage() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [twoStepRequired, setTwoStepRequired] = useState(false);
+  const [twoStepPin, setTwoStepPin] = useState('');
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -49,9 +52,13 @@ export default function LoginPage() {
         passwordRef.current?.focus();
         return;
       }
-      const parsed = loginSchema.safeParse({ phone: norm, password });
+      const parsed = loginSchema.safeParse({
+        phone: norm,
+        password,
+        ...(twoStepRequired && twoStepPin ? { twoStepPin } : {}),
+      });
       if (!parsed.success) {
-        setFormError('Please check your phone number and password.');
+        setFormError('Please check your phone number, password, and 6-digit PIN.');
         return;
       }
       setSubmitting(true);
@@ -64,6 +71,11 @@ export default function LoginPage() {
         setSession({ user: result.user, accessToken: result.accessToken });
         router.replace('/chat');
       } catch (err) {
+        if (err instanceof ApiError && err.code === 'TWO_STEP_REQUIRED') {
+          setTwoStepRequired(true);
+          setFormError('Enter your 6-digit two-step verification PIN to continue.');
+          return;
+        }
         setFormError(
           err instanceof ApiError
             ? err.code === 'INVALID_CREDENTIALS'
@@ -77,7 +89,11 @@ export default function LoginPage() {
       return;
     }
 
-    const parsed = loginSchema.safeParse({ email, password });
+    const parsed = loginSchema.safeParse({
+      email,
+      password,
+      ...(twoStepRequired && twoStepPin ? { twoStepPin } : {}),
+    });
     if (!parsed.success) {
       setFormError('Enter a valid email address and password.');
       emailRef.current?.focus();
@@ -93,6 +109,11 @@ export default function LoginPage() {
       setSession({ user: result.user, accessToken: result.accessToken });
       router.replace('/chat');
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'TWO_STEP_REQUIRED') {
+        setTwoStepRequired(true);
+        setFormError('Enter your 6-digit two-step verification PIN to continue.');
+        return;
+      }
       setFormError(
         err instanceof ApiError
           ? err.code === 'INVALID_CREDENTIALS'
@@ -102,6 +123,73 @@ export default function LoginPage() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handlePasskeySignIn = async () => {
+    const identifier = mode === 'phone' ? combineCountryAndPhone(countryCode, phone) : email.trim();
+    if (!identifier) {
+      setFormError('Enter your phone number or email first to sign in with a passkey.');
+      return;
+    }
+    if (typeof window === 'undefined' || !navigator.credentials?.get) {
+      setFormError('Passkeys are not supported in this browser.');
+      return;
+    }
+    setPasskeyBusy(true);
+    setFormError(null);
+    try {
+      const toBuf = (b64u: string) => {
+        const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
+        const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      };
+      const toB64Url = (buf: ArrayBuffer) => {
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]!);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      };
+      const opts = await apiFetch<{
+        challengeId: string;
+        challenge: string;
+        allowCredentials: string[];
+      }>('/api/auth/passkey/login-options', {
+        method: 'POST',
+        body: JSON.stringify({ identifier }),
+      });
+      const assertion = (await navigator.credentials.get({
+        publicKey: {
+          challenge: toBuf(opts.challenge),
+          allowCredentials: opts.allowCredentials.map((id) => ({
+            type: 'public-key' as const,
+            id: toBuf(id),
+          })),
+          userVerification: 'preferred',
+          timeout: 60_000,
+        },
+      })) as PublicKeyCredential | null;
+      if (!assertion) return;
+      const resp = assertion.response as AuthenticatorAssertionResponse;
+      const result = await apiFetch<{ user: PublicUser; accessToken: string }>('/api/auth/passkey/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          challengeId: opts.challengeId,
+          credentialId: toB64Url(assertion.rawId),
+          authenticatorData: toB64Url(resp.authenticatorData),
+          clientDataJSON: toB64Url(resp.clientDataJSON),
+          signature: toB64Url(resp.signature),
+        }),
+      });
+      resetClientSessionState(queryClient);
+      setSession({ user: result.user, accessToken: result.accessToken });
+      router.replace('/chat');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Passkey sign-in failed');
+    } finally {
+      setPasskeyBusy(false);
     }
   };
 
@@ -213,6 +301,24 @@ export default function LoginPage() {
           </div>
         </div>
 
+        {twoStepRequired ? (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="login-two-step" className="text-xs font-medium text-muted-foreground">
+              6-digit two-step PIN
+            </label>
+            <Input
+              id="login-two-step"
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="••••••"
+              value={twoStepPin}
+              onChange={(e) => setTwoStepPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              className="h-11 rounded-xl text-center tracking-[0.4em]"
+            />
+          </div>
+        ) : null}
+
         <Button
           type="submit"
           disabled={submitting}
@@ -237,6 +343,15 @@ export default function LoginPage() {
 
       <div className="flex flex-col gap-2.5">
         <GoogleSignInButton onError={setFormError} />
+
+        <button
+          type="button"
+          disabled={passkeyBusy}
+          onClick={() => void handlePasskeySignIn()}
+          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          {passkeyBusy ? 'Checking passkey…' : 'Sign in with Passkey'}
+        </button>
 
         <button
           type="button"

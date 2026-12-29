@@ -14,6 +14,12 @@ export interface NotePayload {
   language: string;
 }
 
+export interface CallReactionBurst {
+  id: string;
+  emoji: string;
+  fromUserId: string;
+}
+
 interface CallStoreState {
   incomingCall: ActiveCallDTO | null;
   activeCall: ActiveCallDTO | null;
@@ -26,6 +32,8 @@ interface CallStoreState {
   collabOpen: boolean;
   strokes: StrokePayload[];
   note: NotePayload;
+  floatingReactions: CallReactionBurst[];
+  raisedHands: Record<string, boolean>;
   statusText: string;
   mediaError: 'denied' | 'gesture_required' | 'unavailable' | null;
 
@@ -45,6 +53,9 @@ interface CallStoreState {
   addStroke: (stroke: StrokePayload) => void;
   clearStrokes: () => void;
   setNote: (note: NotePayload) => void;
+  addFloatingReaction: (emoji: string, fromUserId: string) => void;
+  removeFloatingReaction: (id: string) => void;
+  setHandRaised: (userId: string, raised: boolean) => void;
   setStatusText: (text: string) => void;
   setMediaError: (err: 'denied' | 'gesture_required' | 'unavailable' | null) => void;
   resetCall: () => void;
@@ -68,6 +79,8 @@ export const useCallStore = create<CallStoreState>((set) => ({
   collabOpen: false,
   strokes: [],
   note: { text: '// Shared call notes\n', language: 'ts' },
+  floatingReactions: [],
+  raisedHands: {},
   statusText: '',
   mediaError: null,
 
@@ -160,6 +173,22 @@ export const useCallStore = create<CallStoreState>((set) => ({
   addStroke: (stroke) => set((s) => ({ strokes: [...s.strokes.slice(-500), stroke] })),
   clearStrokes: () => set({ strokes: [] }),
   setNote: (note) => set({ note }),
+  addFloatingReaction: (emoji, fromUserId) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    set((s) => ({ floatingReactions: [...s.floatingReactions.slice(-12), { id, emoji, fromUserId }] }));
+    setTimeout(() => {
+      set((s) => ({ floatingReactions: s.floatingReactions.filter((r) => r.id !== id) }));
+    }, 2800);
+  },
+  removeFloatingReaction: (id) =>
+    set((s) => ({ floatingReactions: s.floatingReactions.filter((r) => r.id !== id) })),
+  setHandRaised: (userId, raised) =>
+    set((s) => {
+      const next = { ...s.raisedHands };
+      if (raised) next[userId] = true;
+      else delete next[userId];
+      return { raisedHands: next };
+    }),
   setStatusText: (statusText) => set({ statusText }),
   setMediaError: (mediaError) => set({ mediaError }),
   resetCall: () =>
@@ -174,6 +203,8 @@ export const useCallStore = create<CallStoreState>((set) => ({
       collabOpen: false,
       strokes: [],
       note: { text: '// Shared call notes\n', language: 'ts' },
+      floatingReactions: [],
+      raisedHands: {},
       statusText: '',
       mediaError: null,
     }),

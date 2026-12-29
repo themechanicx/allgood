@@ -10,15 +10,25 @@ A full-stack WhatsApp/Discord-inspired messaging platform built with TypeScript 
 
 ## Features
 
-### Core Messaging & WhatsApp Web Parity
-- **Instant 1:1 & group messaging** over Socket.IO with cursor-paginated MongoDB history
-- **Rich formatting** (`*bold*`, `_italic_`, `~strike~`, `` `code` ``, auto-links), **reply quotes** with jump-to-message, **emoji reactions**, **message editing** (15-min window), **delete for everyone**, **pinned messages**, **starred messages**, **in-chat search**, and **scheduled messages**
-- **Media, voice notes & polls** — images with lightbox, documents with inline PDF preview (up to 25 MB on R2 / 10 MB signed fallback), browser voice recording with **1× / 1.5× / 2×** playback speed, interactive single/multi-choice **polls**, and profile/group avatars
+### Core Messaging & WhatsApp Parity
+- **Instant 1:1 & group messaging** over Socket.IO with cursor-paginated MongoDB history, **Message Yourself** space, **Broadcast Lists**, and **global cross-chat search**
+- **Rich messaging UX** — swipe-to-reply, reply quotes with jump-to-message, `@mentions`, emoji reactions (with tappable reaction echoes), message editing (15-min window), bulk multi-select & forward, pinned messages, starred messages, scheduled messages, **draft badges**, **per-chat disappearing messages**, **per-chat mute / favorites / Highlights-only alerts**, **custom per-chat themes**, **HTML/TXT chat export**, and **Media / Docs / Links gallery tabs**
+- **Media, voice & productivity** — in-app **photo editor** + **custom sticker creator** (plus optional `TENOR_API_KEY` GIF search), multi-page **PDF document scanner**, **instant 60s video notes**, **pause/resume voice notes** with optional live **on-device transcripts** & **1× / 1.5× / 2×** playback, **view-once photo/video/audio**, collaborative **checklists**, interactive **polls**, **events** (end times + `+1` guest RSVPs), live location, and **group member role tags** with member search
 - **Delivery & read receipts**, **online/offline presence & "last seen"**, **live typing indicators**, and **group admin management**
 
 ### Calls & Collaboration
-- **1:1 & group mesh WebRTC audio/video calls** (up to 4 participants), **screen sharing**, call history logs with Call Back, and Metered.ca/static TURN support
+- **1:1 & group mesh WebRTC audio/video calls** (up to 4 participants), **screen sharing** (desktop), **scheduled call links**, **drop-in group Voice Lounges**, **call waiting**, **in-call emoji reactions**, **raise hand**, **floating call pill**, **video filters & noise suppression**, **front/rear camera flip**, call history logs with Call Back, and Metered.ca/static TURN support
 - **Live P2P Whiteboard & Code/Notes Pad** inside calls (synced via `RTCDataChannel` with Socket.IO fallback) — save whiteboard snapshots or code snippets straight into chat
+
+### Stories, Channels & Communities
+- **Contacts-only Status / Stories** with granular privacy (`contacts`, `contacts_except`, `only_share_with`, close friends), **voice statuses**, **2–4 photo collages**, synthesized **music clips**, **private `@mentions`**, **status mute**, and reshare
+- **Categorized Broadcast Channels** with voice update posts, polls, comments, analytics, forwarding, and live broadcast rooms
+- **Communities** with Announcements, topics, join approval, live online member counters, and invite links
+
+### Native Android, Push & Security
+- **Native Android wrapper APK** (GitHub Actions CI) with lock-screen full-screen incoming calls, looping **signature Relay ringtone** & separate alert channel, wake-lock handling, Web Share Target (`Relay` appears in the system share sheet), and optional **Firebase Cloud Messaging (FCM v1)** push engine for closed-app ringing
+- **Unified account linking & merge** — seamlessly combine duplicate Email/Google and Phone logins into one chat history
+- **Privacy & account security** — **Two-Step 6-digit PIN**, **WebAuthn Passkeys**, **Chat Lock** (PBKDF2-SHA256 PIN + biometrics + **secret-code hidden locked chats**), opt-in **E2EE Secret Chats** (with default-Secret-Chat toggle), **silence unknown callers**, call IP-relay protection, **scam warning banners**, granular `profilePhoto`/`about`/`groupAdd` privacy, and **Storage & Data Usage** manager
 
 ### What Makes Relay Unique
 - **Relay Rooms (Zero-Signup Self-Destructing Links)** — create an expiring 1h / 24h room (optional passcode) and let anyone join chat, file drop, and 4-person video calls without signing up or sharing a phone number; rooms and guest data auto-delete on expiry
@@ -99,8 +109,10 @@ flowchart LR
 | **Phase 3** | 1:1 audio & video calls (WebRTC signaling + TURN) + live P2P Whiteboard / Code Pad | **Complete & Live** |
 | **Phase 4** | Group mesh video calls (capped at 4) + screen sharing + call history logs | **Complete & Live** |
 | **Phase 5** | Relay Rooms (zero-signup), Whisper & Silent Send, Web Push (VAPID), polish, README screenshots & E2E | **Complete & Live** |
+| **Phase 6** | Native Android APK (lock-screen calls, signature ringtones, Share Target), FCM v1 engine, contacts-only Status & account merge | **Complete & Live** *(FCM env-gated)* |
+| **Phase 7** | WhatsApp Parity Waves 1 & 2 (44 features: messaging, media editor/scanner, video notes, transcripts, broadcasts, call links, lounges, stories, categorized channels, Two-Step PIN, Passkeys, storage manager) | **Complete & Live** |
 
-> **Optional zero-code cloud upgrades (Render env vars only):** set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` to activate background Web Push alerts, `METERED_APP_NAME` / `METERED_API_KEY` for strict-NAT TURN relay across mobile networks, `GOOGLE_CLIENT_ID` (free Google Cloud OAuth 2.0 Web Client ID) to enable **Continue with Google**, and `R2_*` credentials to lift the upload limit from the 10 MB signed fallback to 25 MB direct-to-R2 (10 GB free). See [docs/DEPLOY.md](docs/DEPLOY.md).
+> **Optional zero-code cloud upgrades (Render env vars only):** set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` to activate background Web Push alerts, `FIREBASE_SERVICE_ACCOUNT_JSON` (plus `apps/android/app/google-services.json`) for closed-app native Android FCM ringing, `METERED_APP_NAME` / `METERED_API_KEY` for strict-NAT TURN relay across mobile networks, `GOOGLE_CLIENT_ID` (free Google Cloud OAuth 2.0 Web Client ID) to enable **Continue with Google**, `TENOR_API_KEY` to activate cloud GIF search, and `R2_*` credentials to lift the upload limit from the 10 MB signed fallback to 25 MB direct-to-R2 (10 GB free). See [docs/DEPLOY.md](docs/DEPLOY.md). *(Note: >4-person SFU group calling, automated SMS OTP, and multi-device group E2EE Sender Keys require external infrastructure/providers and are documented in [docs/FEATURE_REGISTRY.md](docs/FEATURE_REGISTRY.md).)*
 
 ---
 

@@ -258,7 +258,23 @@ export function useRealtime(): void {
         isIncomingContent && !isViewingAndFocused && (result.data === undefined || result.inserted);
 
       if (shouldIncrementUnread && !msg.silent) {
-        playMessageNotificationTone();
+        const convList = queryClient.getQueryData<ConversationDTO[]>(CONVERSATIONS_QUERY_KEY);
+        const conv = convList?.find((c) => c.id === msg.conversationId);
+        const isMuted = Boolean(
+          conv?.mutedUntil && new Date(conv.mutedUntil).getTime() > Date.now(),
+        );
+        const isHighlightsOnly = conv?.type === 'group' && conv?.notifyMode === 'highlights';
+        const meUser = useAuth.getState().user;
+        const msgLower = (msg.text ?? '').toLowerCase();
+        const isHighlightMatch = Boolean(
+          meUser &&
+            ((meUser.name && msgLower.includes(`@${meUser.name.toLowerCase()}`)) ||
+              (meUser.username && msgLower.includes(`@${meUser.username.toLowerCase()}`)) ||
+              msg.replyTo?.senderId === userId),
+        );
+        if (!isMuted && (!isHighlightsOnly || isHighlightMatch)) {
+          playMessageNotificationTone();
+        }
       }
 
       const convResult = applyNewMessageToConversations(
@@ -340,11 +356,12 @@ export function useRealtime(): void {
       conversationId: string;
       userId: string;
       isTyping: boolean;
+      mode?: 'typing' | 'recording';
     }) => {
       if (payload.userId === userId) return;
       useTypingStore
         .getState()
-        .setTyping(payload.conversationId, payload.userId, payload.isTyping);
+        .setTyping(payload.conversationId, payload.userId, payload.isTyping, payload.mode);
     };
 
     const onPresence = (payload: {
@@ -469,7 +486,7 @@ export function useRealtime(): void {
       payload: unknown;
     }) => {
       if (callManager.isForCurrentCall(payload.callId)) {
-        callManager.onRemoteCollab(payload.kind, payload.payload);
+        callManager.onRemoteCollab(payload.kind, payload.payload, payload.fromUserId);
       }
     };
 
@@ -506,6 +523,13 @@ export function useRealtime(): void {
       }
     };
 
+    const onConversationCallActive = (payload: {
+      conversationId: string;
+      call: ActiveCallDTO | null;
+    }) => {
+      useCallStore.getState().setConversationActiveCall(payload.conversationId, payload.call);
+    };
+
     const onReminderDue = (reminder: MessageReminderDTO) => {
       toast.info(`Reminder: ${reminder.note || reminder.messagePreview}`, {
         duration: 10_000,
@@ -539,6 +563,7 @@ export function useRealtime(): void {
     socket.on('call:collab', onCallCollab);
     socket.on('call:full', onCallFull);
     socket.on('call:ended', onCallEnded);
+    socket.on('conversation:call-active', onConversationCallActive);
     socket.on('reminder:due', onReminderDue);
 
     const onOnline = () => {
@@ -574,6 +599,7 @@ export function useRealtime(): void {
       socket.off('call:collab', onCallCollab);
       socket.off('call:full', onCallFull);
       socket.off('call:ended', onCallEnded);
+      socket.off('conversation:call-active', onConversationCallActive);
       socket.off('reminder:due', onReminderDue);
 
       window.removeEventListener('focus', onFocusOrVisibility);

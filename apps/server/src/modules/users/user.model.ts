@@ -16,12 +16,22 @@ export interface IFcmToken {
   updatedAt: Date;
 }
 
+export interface IPasskey {
+  credentialId: string;
+  publicKeySpki: string;
+  counter: number;
+  label: string;
+  createdAt: Date;
+}
+
 export interface IUser {
   email: string;
   phone?: string;
   googleId?: string;
   websiteLink?: string;
   passwordHash: string;
+  twoStepPinHash?: string | null;
+  passkeys: IPasskey[];
   name: string;
   username?: string;
   avatarKey?: string;
@@ -30,6 +40,7 @@ export interface IUser {
   blockedUserIds: Types.ObjectId[];
   contactUserIds: Types.ObjectId[];
   closeFriendIds: Types.ObjectId[];
+  mutedStatusUserIds: Types.ObjectId[];
   chatFolders: string[];
   lastSeen?: Date;
   isDemo: boolean;
@@ -102,6 +113,25 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
       type: String,
       required: true,
     },
+    twoStepPinHash: {
+      type: String,
+      default: null,
+    },
+    passkeys: {
+      type: [
+        new Schema<IPasskey>(
+          {
+            credentialId: { type: String, required: true },
+            publicKeySpki: { type: String, required: true },
+            counter: { type: Number, default: 0 },
+            label: { type: String, default: 'Passkey', maxlength: 60 },
+            createdAt: { type: Date, default: () => new Date() },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
     name: {
       type: String,
       required: true,
@@ -134,10 +164,41 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
             type: Boolean,
             default: true,
           },
+          profilePhoto: {
+            type: String,
+            enum: ['everyone', 'contacts', 'nobody'],
+            default: 'everyone',
+          },
+          about: {
+            type: String,
+            enum: ['everyone', 'contacts', 'nobody'],
+            default: 'everyone',
+          },
+          groupAdd: {
+            type: String,
+            enum: ['everyone', 'contacts', 'nobody'],
+            default: 'everyone',
+          },
+          silenceUnknownCallers: { type: Boolean, default: false },
+          relayCallsOnly: { type: Boolean, default: false },
+          disableLinkPreviews: { type: Boolean, default: false },
+          hideMessagePreview: { type: Boolean, default: false },
+          defaultSecretChats: { type: Boolean, default: false },
         },
         { _id: false },
       ),
-      default: () => ({ showLastSeen: 'everyone', sendReadReceipts: true }),
+      default: () => ({
+        showLastSeen: 'everyone',
+        sendReadReceipts: true,
+        profilePhoto: 'everyone',
+        about: 'everyone',
+        groupAdd: 'everyone',
+        silenceUnknownCallers: false,
+        relayCallsOnly: false,
+        disableLinkPreviews: false,
+        hideMessagePreview: false,
+        defaultSecretChats: false,
+      }),
     },
     blockedUserIds: {
       type: [Schema.Types.ObjectId],
@@ -148,6 +209,10 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
       default: [],
     },
     closeFriendIds: {
+      type: [Schema.Types.ObjectId],
+      default: [],
+    },
+    mutedStatusUserIds: {
       type: [Schema.Types.ObjectId],
       default: [],
     },
@@ -218,6 +283,14 @@ userSchema.method(
       privacy: {
         showLastSeen: this.privacy?.showLastSeen ?? 'everyone',
         sendReadReceipts: this.privacy?.sendReadReceipts ?? true,
+        profilePhoto: this.privacy?.profilePhoto ?? 'everyone',
+        about: this.privacy?.about ?? 'everyone',
+        groupAdd: this.privacy?.groupAdd ?? 'everyone',
+        silenceUnknownCallers: Boolean(this.privacy?.silenceUnknownCallers),
+        relayCallsOnly: Boolean(this.privacy?.relayCallsOnly),
+        disableLinkPreviews: Boolean(this.privacy?.disableLinkPreviews),
+        hideMessagePreview: Boolean(this.privacy?.hideMessagePreview),
+        defaultSecretChats: Boolean(this.privacy?.defaultSecretChats),
       },
       chatFolders:
         Array.isArray(this.chatFolders) && this.chatFolders.length > 0
@@ -227,6 +300,8 @@ userSchema.method(
       isDemo: this.isDemo,
       isBot: this.isBot,
       ...(this.isGuest ? { isGuest: true } : {}),
+      hasTwoStepPin: Boolean(this.twoStepPinHash),
+      passkeyCount: (this.passkeys ?? []).length,
     };
   },
 );

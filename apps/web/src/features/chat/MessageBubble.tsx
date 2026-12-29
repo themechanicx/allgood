@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MessageDTO } from '@chat/shared';
 import {
   AlarmClock,
@@ -42,6 +42,8 @@ import {
 import { decryptMessagePayload } from '@/features/e2ee/e2eeStore';
 import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/stores/auth';
+import { CHAT_THEME_OPTIONS, FONT_SIZE_CLASS, usePreferencesStore } from '@/stores/preferences';
 import { ChecklistCard } from './ChecklistCard';
 import { formatMessageTime } from './format';
 import { LinkPreviewCard } from './LinkPreviewCard';
@@ -126,6 +128,8 @@ interface MessageBubbleProps {
   isOwn: boolean;
   isGroup: boolean;
   senderName?: string;
+  senderTag?: string;
+  hideMediaByDefault?: boolean;
   showSenderName: boolean;
   isLastInGroup: boolean;
   status?: MessageDeliveryStatus;
@@ -143,8 +147,12 @@ interface MessageBubbleProps {
   onForward?: (message: MessageDTO) => void;
   onReport?: (message: MessageDTO) => void;
   onMessageContact?: (userId: string) => void;
+  onReplyPrivately?: (message: MessageDTO) => void;
   onJumpTo?: (messageId: string) => void;
   onCallBack?: (kind: 'audio' | 'video') => void;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (messageId: string) => void;
 }
 
 export function MessageBubble({
@@ -153,6 +161,8 @@ export function MessageBubble({
   isOwn,
   isGroup,
   senderName,
+  senderTag,
+  hideMediaByDefault = false,
   showSenderName,
   isLastInGroup,
   status,
@@ -170,9 +180,29 @@ export function MessageBubble({
   onForward,
   onReport,
   onMessageContact,
+  onReplyPrivately,
   onJumpTo,
   onCallBack,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
 }: MessageBubbleProps) {
+  const disableLinkPreviews = useAuth((s) => Boolean(s.user?.privacy?.disableLinkPreviews));
+  const fontSize = usePreferencesStore((s) => s.fontSize);
+  const globalChatTheme = usePreferencesStore((s) => s.chatTheme);
+  const perChatTheme = usePreferencesStore((s) => s.perChatThemes[message.conversationId]);
+  const chatTheme = perChatTheme ?? globalChatTheme;
+  const hydratePrefs = usePreferencesStore((s) => s.hydrate);
+  useEffect(() => {
+    hydratePrefs();
+  }, [hydratePrefs]);
+  const themeBubbleClass =
+    CHAT_THEME_OPTIONS.find((t) => t.id === chatTheme)?.bubbleClass ?? '';
+  const [mediaRevealed, setMediaRevealed] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [rsvpGuest, setRsvpGuest] = useState(false);
+  const [swipeDx, setSwipeDx] = useState(0);
+  const swipeStartRef = useRef({ x: 0, y: 0 });
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [viewOnceViewer, setViewOnceViewer] = useState<{ url: string; mime: string; name: string } | null>(null);
   const [viewOnceOpenedLocally, setViewOnceOpenedLocally] = useState(false);
@@ -302,15 +332,65 @@ export function MessageBubble({
   return (
     <div
       data-message-id={message.id}
-      className={cn('group relative flex flex-col', isOwn ? 'items-end' : 'items-start')}
+      className={cn(
+        'group relative flex flex-col transition-colors',
+        isOwn ? 'items-end' : 'items-start',
+        selected && 'rounded-xl bg-primary/10 px-1 py-0.5',
+      )}
+      onTouchStart={(e) => {
+        if (selectable || isDeleted || !onReply) return;
+        const t = e.touches[0];
+        if (t) {
+          swipeStartRef.current = { x: t.clientX, y: t.clientY };
+        }
+      }}
+      onTouchMove={(e) => {
+        if (selectable || isDeleted || !onReply) return;
+        const t = e.touches[0];
+        if (!t || !swipeStartRef.current.x) return;
+        const dx = t.clientX - swipeStartRef.current.x;
+        const dy = Math.abs(t.clientY - swipeStartRef.current.y);
+        if (dx > 12 && dy < 35) {
+          setSwipeDx(Math.min(64, dx));
+        }
+      }}
+      onTouchEnd={() => {
+        if (swipeDx >= 52 && onReply && !isDeleted) {
+          onReply(message);
+        }
+        setSwipeDx(0);
+        swipeStartRef.current = { x: 0, y: 0 };
+      }}
+      onClick={() => {
+        if (selectable && onToggleSelect && !isDeleted) {
+          onToggleSelect(message.id);
+        }
+      }}
     >
-      <div className={cn('flex max-w-[85%] items-center gap-1.5 sm:max-w-[72%]', isOwn ? 'flex-row-reverse' : 'flex-row')}>
+      <div
+        style={swipeDx > 0 ? { transform: `translateX(${swipeDx}px)` } : undefined}
+        className={cn(
+          'flex max-w-[85%] items-center gap-1.5 transition-transform duration-100 sm:max-w-[72%]',
+          isOwn ? 'flex-row-reverse' : 'flex-row',
+        )}
+      >
+        {selectable && !isDeleted ? (
+          <input
+            type="checkbox"
+            checked={selected}
+            aria-label="Select message"
+            onChange={() => onToggleSelect?.(message.id)}
+            onClick={(e) => e.stopPropagation()}
+            className="size-4 shrink-0 accent-[#075E54]"
+          />
+        ) : null}
         <div
           className={cn(
-            'relative rounded-2xl px-3.5 py-2 text-[0.9375rem] leading-relaxed shadow-xs sm:text-sm',
+            'relative rounded-2xl px-3.5 py-2 shadow-xs',
+            FONT_SIZE_CLASS[fontSize],
             isOwn
               ? cn(
-                  'bg-bubble-out text-bubble-out-foreground',
+                  themeBubbleClass || 'bg-bubble-out text-bubble-out-foreground',
                   isLastInGroup && 'rounded-br-sm',
                   message.failed && 'ring-1 ring-danger-border/80',
                 )
@@ -322,7 +402,14 @@ export function MessageBubble({
           )}
         >
           {isGroup && !isOwn && showSenderName && senderName ? (
-            <p className="mb-0.5 text-xs font-semibold text-[#075E54] dark:text-[#25D366]">{senderName}</p>
+            <p className="mb-0.5 flex items-center gap-1.5 text-xs font-semibold text-[#075E54] dark:text-[#25D366]">
+              <span>{senderName}</span>
+              {senderTag ? (
+                <span className="rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                  {senderTag}
+                </span>
+              ) : null}
+            </p>
           ) : null}
 
           {message.forwarded && !isDeleted ? (
@@ -347,7 +434,11 @@ export function MessageBubble({
               )}
             >
               <Flame className="size-3" aria-hidden="true" />
-              {burnLeft !== null ? `Burns in ${burnLeft}s` : `Whisper · ${message.ephemeral.ttlSeconds === 30 ? '30s' : '5m'}`}
+              {burnLeft !== null
+                ? burnLeft > 3600
+                  ? `Disappears in ${Math.ceil(burnLeft / 3600)}h`
+                  : `Burns in ${burnLeft}s`
+                : `Whisper · ${message.ephemeral.ttlSeconds === 30 ? '30s' : '5m'}`}
             </div>
           ) : null}
 
@@ -404,7 +495,11 @@ export function MessageBubble({
                     1
                   </span>
                   <span>
-                    {message.type === 'video' ? 'Video' : 'Photo'}
+                    {message.type === 'video'
+                      ? 'Video'
+                      : message.type === 'audio'
+                        ? 'Voice note'
+                        : 'Photo'}
                     {isOwn ? ' · View once sent' : ' · Tap to view once'}
                   </span>
                 </button>
@@ -438,6 +533,13 @@ export function MessageBubble({
                       playsInline
                       className="max-h-[78vh] max-w-full rounded-xl"
                     />
+                  ) : viewOnceViewer.mime.startsWith('audio/') ? (
+                    <audio
+                      src={viewOnceViewer.url}
+                      controls
+                      autoPlay
+                      className="w-full max-w-sm rounded-xl"
+                    />
                   ) : (
                     <img
                       src={viewOnceViewer.url}
@@ -462,17 +564,28 @@ export function MessageBubble({
             <div className="break-words whitespace-pre-wrap">
               {message.type === 'image' && message.attachment ? (
                 <div className="mb-1">
-                  <button
-                    type="button"
-                    onClick={() => setLightboxOpen(true)}
-                    className="block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <img
-                      src={message.attachment.url}
-                      alt={message.attachment.name}
-                      className="max-h-72 w-full min-w-[160px] object-cover"
-                    />
-                  </button>
+                  {hideMediaByDefault && !mediaRevealed ? (
+                    <button
+                      type="button"
+                      onClick={() => setMediaRevealed(true)}
+                      className="flex h-36 w-52 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border bg-black/15 text-xs font-medium backdrop-blur-md"
+                    >
+                      <Eye className="size-4" />
+                      Tap to show photo
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxOpen(true)}
+                      className="block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <img
+                        src={message.attachment.url}
+                        alt={message.attachment.name}
+                        className="max-h-72 w-full min-w-[160px] object-cover"
+                      />
+                    </button>
+                  )}
                   <MediaLightbox
                     open={lightboxOpen}
                     onOpenChange={setLightboxOpen}
@@ -484,15 +597,36 @@ export function MessageBubble({
               ) : null}
 
               {message.type === 'video' && message.attachment ? (
-                <div className="mb-1 overflow-hidden rounded-xl bg-black">
-                  <video
-                    src={message.attachment.url}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="max-h-72 w-full min-w-[200px]"
-                  />
-                </div>
+                hideMediaByDefault && !mediaRevealed ? (
+                  <button
+                    type="button"
+                    onClick={() => setMediaRevealed(true)}
+                    className="mb-1 flex h-36 w-52 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border bg-black/15 text-xs font-medium"
+                  >
+                    <Eye className="size-4" />
+                    Tap to show video
+                  </button>
+                ) : message.attachment.isVideoNote ? (
+                  <div className="mb-1 size-52 overflow-hidden rounded-full border-2 border-[#25D366] bg-black shadow-md">
+                    <video
+                      src={message.attachment.url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="size-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <div className="mb-1 overflow-hidden rounded-xl bg-black">
+                    <video
+                      src={message.attachment.url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="max-h-72 w-full min-w-[200px]"
+                    />
+                  </div>
+                )
               ) : null}
 
               {message.type === 'location' && message.location ? (
@@ -539,12 +673,39 @@ export function MessageBubble({
                           dateStyle: 'medium',
                           timeStyle: 'short',
                         })}
+                        {message.event.endsAt
+                          ? ` – ${new Date(message.event.endsAt).toLocaleTimeString([], { timeStyle: 'short' })}`
+                          : ''}
                       </p>
                       {message.event.location ? (
                         <p className="truncate opacity-75">{message.event.location}</p>
                       ) : null}
                     </div>
+                    {onPin ? (
+                      <button
+                        type="button"
+                        aria-label="Pin event"
+                        onClick={() => onPin(message.id)}
+                        className="rounded p-1 opacity-70 hover:bg-black/10 hover:opacity-100"
+                      >
+                        <Pin className="size-3.5" />
+                      </button>
+                    ) : null}
                   </div>
+                  {message.event.allowGuests ? (
+                    <label className="flex items-center gap-1.5 text-[11px] opacity-85">
+                      <input
+                        type="checkbox"
+                        checked={rsvpGuest}
+                        onChange={(e) => setRsvpGuest(e.target.checked)}
+                        className="size-3 accent-primary"
+                      />
+                      Bringing a +1 guest
+                      {(message.event.rsvps?.plusOnes?.length ?? 0) > 0
+                        ? ` (${message.event.rsvps!.plusOnes!.length} +1s)`
+                        : ''}
+                    </label>
+                  ) : null}
                   <div className="flex gap-1.5">
                     {(['going', 'maybe', 'declined'] as const).map((status) => {
                       const list = message.event!.rsvps?.[status] ?? [];
@@ -557,7 +718,13 @@ export function MessageBubble({
                           onClick={() => {
                             void apiFetch(
                               `/api/conversations/${encodeURIComponent(message.conversationId)}/messages/${encodeURIComponent(message.id)}/rsvp`,
-                              { method: 'POST', body: JSON.stringify({ status }) },
+                              {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  status,
+                                  ...(status === 'going' && rsvpGuest ? { withGuest: true } : {}),
+                                }),
+                              },
                             ).catch(() => toast.error('Could not update RSVP'));
                           }}
                           className={cn(
@@ -657,11 +824,29 @@ export function MessageBubble({
               ) : null}
 
               {message.type === 'audio' && message.attachment ? (
-                <VoicePlayer
-                  url={message.attachment.url}
-                  durationSec={message.attachment.durationSec}
-                  isOwn={isOwn}
-                />
+                <div className="space-y-1">
+                  <VoicePlayer
+                    url={message.attachment.url}
+                    durationSec={message.attachment.durationSec}
+                    isOwn={isOwn}
+                  />
+                  {message.attachment.transcript ? (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowTranscript((v) => !v)}
+                        className="text-[10px] font-semibold underline opacity-80 hover:opacity-100"
+                      >
+                        {showTranscript ? 'Hide transcript' : 'Transcript'}
+                      </button>
+                      {showTranscript ? (
+                        <p className="mt-0.5 rounded bg-black/10 px-2 py-1 text-[11px] italic">
+                          {message.attachment.transcript}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
 
               {message.type === 'poll' && message.poll ? (
@@ -700,7 +885,7 @@ export function MessageBubble({
                   <span>
                     <RichText text={message.text} isOwn={isOwn} />
                   </span>
-                  {message.type === 'text' && !message.ephemeral ? (
+                  {message.type === 'text' && !message.ephemeral && !disableLinkPreviews ? (
                     <LinkPreviewCard text={message.text} isOwn={isOwn} />
                   ) : null}
                 </>
@@ -788,6 +973,12 @@ export function MessageBubble({
                   >
                     <Copy className="size-4" aria-hidden="true" />
                     Copy text
+                  </DropdownMenuItem>
+                ) : null}
+                {isGroup && !isOwn && message.senderId && onReplyPrivately ? (
+                  <DropdownMenuItem onSelect={() => onReplyPrivately(message)}>
+                    <Reply className="size-4" aria-hidden="true" />
+                    Reply privately
                   </DropdownMenuItem>
                 ) : null}
                 {onForward && !message.ephemeral && !message.encryptedPayload && !message.viewOnce ? (
@@ -905,6 +1096,7 @@ export function MessageBubble({
                 type="button"
                 aria-label={`${r.emoji} reaction, ${r.userIds.length}`}
                 aria-pressed={active}
+                title={active ? 'Tap to remove reaction' : 'Tap to echo +1 reaction'}
                 onClick={() => onReact?.(message.id, r.emoji)}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.7rem] leading-none shadow-2xs transition-colors',

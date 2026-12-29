@@ -79,7 +79,13 @@ export function createMessageRouter({
       const messageId = req.params.messageId ?? '';
       await conversationService.assertMember(conversationId, req.userId);
       const body = req.body as RsvpInput;
-      const message = await messageService.rsvpEvent(req.userId, conversationId, messageId, body.status);
+      const message = await messageService.rsvpEvent(
+        req.userId,
+        conversationId,
+        messageId,
+        body.status,
+        body.withGuest,
+      );
       res.status(200).json(message);
     }),
   );

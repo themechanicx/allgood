@@ -27,6 +27,11 @@ export interface IConversationMember {
   archived?: boolean;
   folder?: string | null;
   locked?: boolean;
+  mutedUntil?: Date | null;
+  favorite?: boolean;
+  notifyMode?: 'all' | 'highlights';
+  mediaVisibility?: 'default' | 'yes' | 'no';
+  customTag?: string | null;
   clearedBefore?: Date | null;
   hiddenAt?: Date | null;
   joinedAt: Date;
@@ -69,6 +74,7 @@ export interface IConversation {
   communityId?: Types.ObjectId;
   topicName?: string;
   isSecretChat?: boolean;
+  disappearingTtlSec?: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -111,6 +117,30 @@ const conversationMemberSchema = new Schema<IConversationMember>({
   locked: {
     type: Boolean,
     default: false,
+  },
+  mutedUntil: {
+    type: Date,
+    default: null,
+  },
+  favorite: {
+    type: Boolean,
+    default: false,
+  },
+  notifyMode: {
+    type: String,
+    enum: ['all', 'highlights'],
+    default: 'all',
+  },
+  mediaVisibility: {
+    type: String,
+    enum: ['default', 'yes', 'no'],
+    default: 'default',
+  },
+  customTag: {
+    type: String,
+    trim: true,
+    maxlength: 24,
+    default: null,
   },
   clearedBefore: {
     type: Date,
@@ -265,6 +295,10 @@ const conversationSchema = new Schema<IConversation, ConversationModel>(
     isSecretChat: {
       type: Boolean,
       default: false,
+    },
+    disappearingTtlSec: {
+      type: Number,
+      default: null,
     },
   },
   {

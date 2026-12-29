@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import type {
   ChannelAnalyticsDTO,
   ChannelCommentDTO,
   ChannelDTO,
   ChannelPostDTO,
+  ConversationDTO,
 } from '@chat/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,17 +15,29 @@ import {
   BarChart3,
   Eye,
   Flag,
+  Forward,
   Loader2,
   Megaphone,
   MessageSquare,
+  Mic,
   Radio,
   Send,
+  Square,
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { apiFetch } from '@/lib/api';
+import { uploadFile } from '../chat/upload';
+import { CONVERSATIONS_QUERY_KEY } from '../chat/useConversations';
 
 const EMOJIS = ['👍', '❤️', '🔥', '🎉'];
 
@@ -35,6 +48,16 @@ export function ChannelWorkspace({ channelId }: { channelId: string }) {
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [openCommentsId, setOpenCommentsId] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [forwardPost, setForwardPost] = useState<ChannelPostDTO | null>(null);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  const { data: conversations = [] } = useQuery<ConversationDTO[]>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+    queryFn: () => apiFetch<ConversationDTO[]>('/api/conversations'),
+    enabled: Boolean(forwardPost),
+  });
 
   const { data: channel, isLoading } = useQuery<ChannelDTO>({
     queryKey: ['channel', channelId],
@@ -156,6 +179,64 @@ export function ChannelWorkspace({ channelId }: { channelId: string }) {
     }
   };
 
+  const handleToggleVoicePost = async () => {
+    if (recording && recRef.current) {
+      recRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast.error('Voice recording unavailable in this browser');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (chunksRef.current.length === 0) return;
+        const baseMime = (rec.mimeType || 'audio/webm').split(';')[0]!;
+        const ext = baseMime.includes('mp4') ? 'm4a' : 'webm';
+        const file = new File([new Blob(chunksRef.current, { type: baseMime })], `channel-voice-${Date.now()}.${ext}`, { type: baseMime });
+        chunksRef.current = [];
+        setPosting(true);
+        void uploadFile(file, 'voice')
+          .then((uploaded) =>
+            apiFetch(`/api/channels/${encodeURIComponent(channelId)}/posts`, {
+              method: 'POST',
+              body: JSON.stringify({
+                text: text.trim() || 'Voice update',
+                mediaKey: uploaded.key,
+                mediaMime: uploaded.mime,
+                mediaName: uploaded.name,
+              }),
+            }),
+          )
+          .then(() => {
+            setText('');
+            refresh();
+            toast.success('Voice update posted');
+          })
+          .catch((err) => toast.error(err instanceof Error ? err.message : 'Could not post voice note'))
+          .finally(() => setPosting(false));
+      };
+      recRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      toast.error('Microphone access denied');
+    }
+  };
+
   const handleLiveToggle = async () => {
     try {
       const updated = await apiFetch<ChannelDTO>(
@@ -274,18 +355,36 @@ export function ChannelWorkspace({ channelId }: { channelId: string }) {
           posts.map((post) => (
             <article key={post.id} className="space-y-2.5 rounded-xl border border-border bg-card p-4 shadow-xs">
               <div className="flex items-start justify-between gap-2">
-                <p className="whitespace-pre-wrap text-sm leading-relaxed">{post.text}</p>
-                {channel.isAdmin ? (
+                <div className="min-w-0 flex-1 space-y-2">
+                  {post.text ? <p className="whitespace-pre-wrap text-sm leading-relaxed">{post.text}</p> : null}
+                  {post.mediaUrl && post.mediaMime?.startsWith('audio/') ? (
+                    <audio src={post.mediaUrl} controls className="w-full max-w-sm" />
+                  ) : post.mediaUrl && post.mediaMime?.startsWith('image/') ? (
+                    <img src={post.mediaUrl} alt={post.mediaName || 'Channel media'} className="max-h-72 rounded-lg object-contain" />
+                  ) : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="size-7 shrink-0 text-muted-foreground hover:text-danger"
-                    onClick={() => void handleDeletePost(post.id)}
-                    aria-label="Delete post"
+                    className="size-7 text-muted-foreground hover:text-foreground"
+                    onClick={() => setForwardPost(post)}
+                    aria-label="Forward post"
                   >
-                    <Trash2 className="size-3.5" />
+                    <Forward className="size-3.5" />
                   </Button>
-                ) : null}
+                  {channel.isAdmin ? (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-danger"
+                      onClick={() => void handleDeletePost(post.id)}
+                      aria-label="Delete post"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  ) : null}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -350,6 +449,16 @@ export function ChannelWorkspace({ channelId }: { channelId: string }) {
 
       {channel.isAdmin ? (
         <form onSubmit={(e) => void handleCreatePost(e)} className="flex shrink-0 items-center gap-2 border-t border-border bg-card p-3">
+          <Button
+            type="button"
+            variant={recording ? 'destructive' : 'outline'}
+            size="icon"
+            aria-label={recording ? 'Stop voice update' : 'Record voice update'}
+            onClick={() => void handleToggleVoicePost()}
+            className="size-10 shrink-0"
+          >
+            {recording ? <Square className="size-4 fill-current" /> : <Mic className="size-4" />}
+          </Button>
           <Input
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -361,6 +470,48 @@ export function ChannelWorkspace({ channelId }: { channelId: string }) {
           </Button>
         </form>
       ) : null}
+
+      <Dialog open={Boolean(forwardPost)} onOpenChange={(o) => (!o ? setForwardPost(null) : undefined)}>
+        <DialogContent className="sm:max-w-xs">
+          <DialogHeader>
+            <DialogTitle>Forward update</DialogTitle>
+            <DialogDescription>Send this channel update to a chat.</DialogDescription>
+          </DialogHeader>
+          <ul className="relay-scroll max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+            {conversations.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!forwardPost) return;
+                    const body = `📢 ${channel.title}: ${forwardPost.text || forwardPost.mediaName || 'Update'}`;
+                    void import('@/lib/socket')
+                      .then(({ getSocket }) => {
+                        getSocket().emit(
+                          'message:send',
+                          {
+                            conversationId: c.id,
+                            clientId: crypto.randomUUID(),
+                            type: 'text',
+                            text: body,
+                          },
+                          () => undefined,
+                        );
+                        toast.success(`Forwarded to ${c.name || 'chat'}`);
+                        setForwardPost(null);
+                      });
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-accent"
+                >
+                  <span className="truncate font-medium">
+                    {c.name || c.members[0]?.user.name || 'Chat'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

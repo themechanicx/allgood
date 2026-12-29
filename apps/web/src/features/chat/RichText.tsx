@@ -3,7 +3,7 @@
 import { Fragment, type ReactNode } from 'react';
 
 const TOKEN_RE =
-  /(https?:\/\/[^\s<]+)|(`[^`\n]+`)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)/g;
+  /(https?:\/\/[^\s<]+)|(`[^`\n]+`)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)|(@[A-Za-z0-9_]{2,24})/g;
 
 interface RichTextProps {
   text: string;
@@ -63,6 +63,19 @@ export function RichText({ text, isOwn = false }: RichTextProps) {
       nodes.push(<em key={`i-${keyIdx++}`}>{token.slice(1, -1)}</em>);
     } else if (match[5]) {
       nodes.push(<del key={`s-${keyIdx++}`}>{token.slice(1, -1)}</del>);
+    } else if (match[6]) {
+      nodes.push(
+        <span
+          key={`m-${keyIdx++}`}
+          className={
+            isOwn
+              ? 'font-semibold underline decoration-bubble-out-foreground/40 underline-offset-2'
+              : 'font-semibold text-primary'
+          }
+        >
+          {token}
+        </span>,
+      );
     }
 
     lastIndex = match.index + token.length;

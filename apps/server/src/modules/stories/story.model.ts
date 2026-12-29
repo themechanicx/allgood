@@ -22,6 +22,9 @@ export interface IStory {
   stickerOverlay?: string | null;
   musicLabel?: string | null;
   privacy: StoryPrivacy;
+  excludedUserIds: Types.ObjectId[];
+  allowedUserIds: Types.ObjectId[];
+  mentionedUserIds: Types.ObjectId[];
   albumName?: string | null;
   viewers: IStoryViewer[];
   reactions: IStoryReaction[];
@@ -38,7 +41,7 @@ const storySchema = new Schema<IStory, StoryModel>(
   {
     authorId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     channelId: { type: Schema.Types.ObjectId, ref: 'Channel', default: null, index: true },
-    kind: { type: String, enum: ['text', 'image', 'video'], required: true },
+    kind: { type: String, enum: ['text', 'image', 'video', 'audio'], required: true },
     text: { type: String, default: '', maxlength: 500 },
     backgroundGradient: { type: String, default: 'from-emerald-600 to-teal-700' },
     mediaKey: { type: String, default: null },
@@ -47,9 +50,12 @@ const storySchema = new Schema<IStory, StoryModel>(
     musicLabel: { type: String, default: null },
     privacy: {
       type: String,
-      enum: ['everyone', 'contacts', 'close_friends'],
+      enum: ['everyone', 'contacts', 'contacts_except', 'only_share_with', 'close_friends'],
       default: 'contacts',
     },
+    excludedUserIds: { type: [Schema.Types.ObjectId], default: [] },
+    allowedUserIds: { type: [Schema.Types.ObjectId], default: [] },
+    mentionedUserIds: { type: [Schema.Types.ObjectId], default: [] },
     albumName: { type: String, default: null, maxlength: 40 },
     viewers: {
       type: [

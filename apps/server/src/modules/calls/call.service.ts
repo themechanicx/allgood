@@ -33,6 +33,7 @@ interface InternalCall {
   connectedAt: Date | null;
   ringTimer: ReturnType<typeof setTimeout> | null;
   finalized: boolean;
+  isLounge?: boolean;
 }
 
 export interface CallServiceDeps {
@@ -55,6 +56,7 @@ export interface CallService {
     actorId: string,
     conversationId: string,
     kind: CallKind,
+    opts?: { lounge?: boolean },
   ): Promise<{ ok: true; call: ActiveCallDTO; joinedExisting: boolean } | { ok: false; error: string }>;
   acceptOrJoin(
     actorId: string,
@@ -95,6 +97,7 @@ function toDTO(call: InternalCall, viewerUserId?: string): ActiveCallDTO {
     conversationType: call.conversationType,
     conversationName,
     ringingTargets: Array.from(call.ringingTargets.values()),
+    ...(call.isLounge ? { isLounge: true } : {}),
   };
 }
 
@@ -210,6 +213,12 @@ export function createCallService({
       conversationId: call.conversationId,
       reason,
     });
+    if (call.isLounge) {
+      emitter.toConversation(call.conversationId, 'conversation:call-active', {
+        conversationId: call.conversationId,
+        call: null,
+      });
+    }
 
     if (
       onCallEnded &&
@@ -277,6 +286,7 @@ export function createCallService({
     actorId: string,
     conversationId: string,
     kind: CallKind,
+    opts?: { lounge?: boolean },
   ): Promise<{ ok: true; call: ActiveCallDTO; joinedExisting: boolean } | { ok: false; error: string }> {
     const existingId = callIdByConv.get(conversationId);
     if (existingId) {
@@ -305,7 +315,7 @@ export function createCallService({
       rawOtherIds.length > 0
         ? await User.find(
             { _id: { $in: rawOtherIds } },
-            { name: 1, avatarKey: 1, isBot: 1 },
+            { name: 1, avatarKey: 1, isBot: 1, isDemo: 1, contactUserIds: 1, 'privacy.silenceUnknownCallers': 1 },
           ).lean()
         : [];
     const humanUsers = otherUsers.filter((u) => !u.isBot);
@@ -315,6 +325,13 @@ export function createCallService({
     if (conv.type === 'direct' && humanUsers[0]) {
       if (await areUsersBlocked(actorId, humanUsers[0]._id.toString())) {
         return { ok: false, error: 'BLOCKED' };
+      }
+      if (
+        !humanUsers[0].isDemo &&
+        humanUsers[0].privacy?.silenceUnknownCallers &&
+        !(humanUsers[0].contactUserIds ?? []).some((id) => id.toString() === actorId)
+      ) {
+        return { ok: false, error: 'This user silences calls from unknown callers' };
       }
     }
 
@@ -353,6 +370,7 @@ export function createCallService({
     }
 
     const callId = crypto.randomUUID();
+    const isLounge = Boolean(opts?.lounge && conv.type === 'group');
     const call: InternalCall = {
       callId,
       conversationId,
@@ -362,32 +380,42 @@ export function createCallService({
       initiatorId: actorId,
       initiatorName: participant.name,
       participants: new Map([[actorId, participant]]),
-      invitedIds: new Set(otherIds),
+      invitedIds: isLounge ? new Set() : new Set(otherIds),
       ringingTargets,
-      everConnected: false,
+      everConnected: isLounge,
       startedAt: new Date(),
-      connectedAt: null,
+      connectedAt: isLounge ? new Date() : null,
       ringTimer: null,
       finalized: false,
+      isLounge,
     };
 
-    call.ringTimer = setTimeout(() => {
-      if (!call.finalized && !call.everConnected) {
-        void finalizeCall(call, 'missed', Array.from(call.participants.keys()));
-      }
-    }, RING_TIMEOUT_MS);
-    call.ringTimer.unref?.();
+    if (!isLounge) {
+      call.ringTimer = setTimeout(() => {
+        if (!call.finalized && !call.everConnected) {
+          void finalizeCall(call, 'missed', Array.from(call.participants.keys()));
+        }
+      }, RING_TIMEOUT_MS);
+      call.ringTimer.unref?.();
+    }
 
     callsById.set(callId, call);
     callIdByConv.set(conversationId, callId);
     trackUser(actorId, callId);
 
     const callerDto = toDTO(call, actorId);
-    for (const recipientId of otherIds) {
-      emitter.toUser(recipientId, 'call:incoming', toDTO(call, recipientId));
-    }
-    if (onCallInvite && otherIds.length > 0) {
-      Promise.resolve(onCallInvite(toDTO(call, otherIds[0]), otherIds)).catch(() => undefined);
+    if (isLounge) {
+      emitter.toConversation(conversationId, 'conversation:call-active', {
+        conversationId,
+        call: callerDto,
+      });
+    } else {
+      for (const recipientId of otherIds) {
+        emitter.toUser(recipientId, 'call:incoming', toDTO(call, recipientId));
+      }
+      if (onCallInvite && otherIds.length > 0) {
+        Promise.resolve(onCallInvite(toDTO(call, otherIds[0]), otherIds)).catch(() => undefined);
+      }
     }
 
     return { ok: true, call: callerDto, joinedExisting: false };

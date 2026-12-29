@@ -37,10 +37,10 @@ export function registerTypingHandlers(socket: AppSocket, ctx: TypingHandlerCont
   let nextSeq = 0;
   let disconnected = false;
 
-  const emitTyping = (conversationId: string, isTyping: boolean): void => {
+  const emitTyping = (conversationId: string, isTyping: boolean, mode?: 'typing' | 'recording'): void => {
     io.to(conversationRoom(conversationId))
       .except(userRoom(userId))
-      .emit('typing', { conversationId, userId, isTyping });
+      .emit('typing', { conversationId, userId, isTyping, ...(mode ? { mode } : {}) });
   };
 
   socket.on('typing', (payload) => {
@@ -75,7 +75,7 @@ export function registerTypingHandlers(socket: AppSocket, ctx: TypingHandlerCont
         }
 
         if (parsed.data.isTyping) {
-          emitTyping(convId, true);
+          emitTyping(convId, true, parsed.data.mode);
           const resolvedConvId = convId;
           const timer = setTimeout(() => {
             const current = timers.get(key);

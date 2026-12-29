@@ -2,10 +2,16 @@ import {
   googleAuthSchema,
   loginSchema,
   mergeAccountSchema,
+  passkeyLoginOptionsSchema,
+  passkeyLoginSchema,
+  passkeyRegisterSchema,
   registerSchema,
   type GoogleAuthInput,
   type LoginInput,
   type MergeAccountInput,
+  type PasskeyLoginInput,
+  type PasskeyLoginOptionsInput,
+  type PasskeyRegisterInput,
   type RegisterInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
@@ -148,6 +154,56 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
       }
       const revokedCount = await authService.revokeOtherSessions(req, req.userId);
       res.status(200).json({ ok: true, revokedCount });
+    }),
+  );
+
+  router.post(
+    '/passkey/register-options',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      res.status(200).json(await authService.createPasskeyRegisterOptions(req.userId));
+    }),
+  );
+
+  router.post(
+    '/passkey/register',
+    requireAuth,
+    validate(passkeyRegisterSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const user = await authService.registerPasskey(req.userId, req.body as PasskeyRegisterInput);
+      res.status(201).json({ user });
+    }),
+  );
+
+  router.delete(
+    '/passkey/:credentialId',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const user = await authService.removePasskey(req.userId, req.params.credentialId ?? '');
+      res.status(200).json({ user });
+    }),
+  );
+
+  router.post(
+    '/passkey/login-options',
+    loginLimit,
+    validate(passkeyLoginOptionsSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as PasskeyLoginOptionsInput;
+      res.status(200).json(await authService.createPasskeyLoginOptions(body.identifier));
+    }),
+  );
+
+  router.post(
+    '/passkey/login',
+    loginLimit,
+    validate(passkeyLoginSchema),
+    asyncHandler(async (req, res) => {
+      const result = await authService.loginWithPasskey(res, req.body as PasskeyLoginInput, req);
+      res.status(200).json(result);
     }),
   );
 

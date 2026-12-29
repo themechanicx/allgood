@@ -12,6 +12,8 @@ import {
   Play,
   Send,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -102,9 +104,51 @@ export function StoryViewerModal({
     }
   }, [story?.id, isOwn]);
 
-  // Auto-advance timer (6s per slide; pauses on hold, reply typing, viewers drawer, or Pause button)
+  // Optional synthesized ambient loop for built-in Status music clips.
   useEffect(() => {
-    if (!group || !story || isPaused || story.kind === 'video') return;
+    const label = story?.musicLabel;
+    if (!group || !story || isPaused || !label || !['Sunset Chill', 'Lo-Fi Pulse', 'Acoustic Spark'].includes(label)) {
+      return;
+    }
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = new AC();
+      const notes =
+        label === 'Sunset Chill'
+          ? [261.63, 329.63, 392.0, 493.88]
+          : label === 'Lo-Fi Pulse'
+            ? [220.0, 261.63, 329.63, 392.0]
+            : [293.66, 369.99, 440.0, 587.33];
+      let step = 0;
+      const timer = setInterval(() => {
+        if (!ctx || ctx.state === 'closed') return;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = notes[step % notes.length]!;
+        gain.gain.setValueAtTime(0.001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.04, ctx.currentTime + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.75);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.8);
+        step += 1;
+      }, 900);
+      return () => {
+        clearInterval(timer);
+        void ctx?.close().catch(() => undefined);
+      };
+    } catch {
+      return undefined;
+    }
+  }, [group, story, isPaused]);
+
+  // Auto-advance timer (6s per slide; pauses on hold, reply typing, viewers drawer, video/audio, or Pause button)
+  useEffect(() => {
+    if (!group || !story || isPaused || story.kind === 'video' || story.kind === 'audio') return;
     const timer = setInterval(() => {
       setProgress((prev) => {
         const next = prev + (TICK_MS / STORY_DURATION_MS) * 100;
@@ -198,6 +242,19 @@ export function StoryViewerModal({
     }
   };
 
+  const handleToggleMuteAuthor = async () => {
+    const nextMuted = !group.muted;
+    try {
+      await apiFetch(`/api/stories/mute/${encodeURIComponent(group.author.id)}`, {
+        method: nextMuted ? 'POST' : 'DELETE',
+      });
+      toast.success(nextMuted ? `Muted ${group.author.name}'s status` : `Unmuted ${group.author.name}'s status`);
+      onMutated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not update mute setting');
+    }
+  };
+
   const handleReport = async () => {
     try {
       await apiFetch('/api/reports', {
@@ -255,7 +312,7 @@ export function StoryViewerModal({
             </div>
           </div>
           <div className="flex items-center gap-0.5">
-            {story.kind !== 'video' ? (
+            {story.kind !== 'video' && story.kind !== 'audio' ? (
               <Button
                 variant="ghost"
                 size="icon"
@@ -277,15 +334,27 @@ export function StoryViewerModal({
                 <Trash2 className="size-4" />
               </Button>
             ) : (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => void handleReport()}
-                aria-label="Report story"
-                className="size-8 text-white hover:bg-white/15"
-              >
-                <Flag className="size-4" />
-              </Button>
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => void handleToggleMuteAuthor()}
+                  aria-label={group.muted ? 'Unmute status' : 'Mute status'}
+                  title={group.muted ? 'Unmute status' : 'Mute status'}
+                  className="size-8 text-white hover:bg-white/15"
+                >
+                  {group.muted ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => void handleReport()}
+                  aria-label="Report story"
+                  className="size-8 text-white hover:bg-white/15"
+                >
+                  <Flag className="size-4" />
+                </Button>
+              </>
             )}
             <Button
               variant="ghost"
@@ -345,6 +414,19 @@ export function StoryViewerModal({
               onEnded={goNext}
               className="relative z-20 max-h-full max-w-full rounded-xl"
             />
+          ) : story.kind === 'audio' && story.mediaUrl ? (
+            <div className="relative z-20 flex w-full max-w-[260px] flex-col items-center gap-3 rounded-2xl bg-black/35 p-4 backdrop-blur-sm">
+              <span className="text-xs font-medium tracking-wide text-white/85 uppercase">
+                Voice Status
+              </span>
+              <audio
+                src={story.mediaUrl}
+                controls
+                autoPlay
+                onEnded={goNext}
+                className="w-full"
+              />
+            </div>
           ) : null}
 
           {story.stickerOverlay ? (
@@ -361,6 +443,31 @@ export function StoryViewerModal({
             <span className="mt-3 rounded-full bg-black/40 px-3 py-1 text-xs">
               ♪ {story.musicLabel}
             </span>
+          ) : null}
+          {!isOwn && story.mentionedUserIds?.includes(meId) ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void apiFetch('/api/stories', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    kind: 'text',
+                    text: `Shared ${group.author.name}'s status${story.text ? `: "${story.text.slice(0, 120)}"` : ''}`,
+                    backgroundGradient: story.backgroundGradient,
+                    privacy: 'contacts',
+                  }),
+                })
+                  .then(() => {
+                    toast.success('Reshared to your status');
+                    onMutated();
+                  })
+                  .catch(() => toast.error('Could not reshare status'));
+              }}
+              className="relative z-20 mt-3 rounded-full bg-white/20 px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/30"
+            >
+              Reshare to my status
+            </button>
           ) : null}
 
           {floatingEmoji ? (

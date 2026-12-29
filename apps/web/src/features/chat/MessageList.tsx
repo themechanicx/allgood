@@ -36,8 +36,12 @@ interface MessageListProps {
   onForward?: (message: MessageDTO) => void;
   onReport?: (message: MessageDTO) => void;
   onMessageContact?: (userId: string) => void;
+  onReplyPrivately?: (message: MessageDTO) => void;
   onCallBack?: (kind: 'audio' | 'video') => void;
   jumpToMessageId?: string | null;
+  selectMode?: boolean;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (messageId: string) => void;
 }
 
 const NEAR_BOTTOM_PX = 120;
@@ -67,8 +71,12 @@ export function MessageList({
   onForward,
   onReport,
   onMessageContact,
+  onReplyPrivately,
   onCallBack,
   jumpToMessageId,
+  selectMode = false,
+  selectedIds,
+  onToggleSelect,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -286,6 +294,11 @@ export function MessageList({
                 conversation.type === 'group' && !isOwn
                   ? getSenderName(msg.senderId, conversation)
                   : undefined;
+              const senderTag =
+                conversation.type === 'group' && !isOwn
+                  ? (conversation.members.find((m) => m.user.id === msg.senderId)?.customTag ??
+                    undefined)
+                  : undefined;
 
               const status = isOwn ? messageStatus(msg, conversation, meId) : undefined;
 
@@ -310,6 +323,8 @@ export function MessageList({
                     isOwn={isOwn}
                     isGroup={conversation.type === 'group'}
                     senderName={senderName}
+                    senderTag={senderTag}
+                    hideMediaByDefault={conversation.mediaVisibility === 'no'}
                     showSenderName={showSenderName}
                     isLastInGroup={!sameGroupAsNext}
                     status={status}
@@ -327,8 +342,12 @@ export function MessageList({
                     onForward={onForward}
                     onReport={onReport}
                     onMessageContact={onMessageContact}
+                    onReplyPrivately={onReplyPrivately}
                     onJumpTo={jumpToMessage}
                     onCallBack={onCallBack}
+                    selectable={selectMode}
+                    selected={Boolean(selectedIds?.has(msg.id))}
+                    onToggleSelect={onToggleSelect}
                   />
                 </div>
               );

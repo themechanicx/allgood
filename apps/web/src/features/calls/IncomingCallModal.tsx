@@ -16,20 +16,55 @@ const INCOMING_WALLPAPER_STYLE = {
 export function IncomingCallModal() {
   const incomingCall = useCallStore((s) => s.incomingCall);
   const activeCall = useCallStore((s) => s.activeCall);
-  const showing = Boolean(incomingCall && !activeCall);
+  const showing = Boolean(incomingCall && (!activeCall || incomingCall.callId !== activeCall.callId));
+  const isWaiting = Boolean(incomingCall && activeCall && incomingCall.callId !== activeCall.callId);
 
   useEffect(() => {
-    if (!showing) return;
+    if (!showing || isWaiting) return;
     return playIncomingRingtone();
-  }, [showing, incomingCall?.callId]);
+  }, [showing, isWaiting, incomingCall?.callId]);
 
-  if (!incomingCall || activeCall) return null;
+  if (!incomingCall || !showing) return null;
 
   const caller =
     incomingCall.participants.find((p) => p.userId === incomingCall.initiatorId) ??
     incomingCall.participants[0];
   const isGroup = incomingCall.conversationType === 'group';
   const callerName = caller?.name ?? 'Relay User';
+
+  if (isWaiting) {
+    return (
+      <div
+        role="alertdialog"
+        aria-label="Call waiting"
+        className="fixed top-16 left-1/2 z-[60] flex w-[min(94vw,400px)] -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border border-white/15 bg-[#111b21]/95 px-4 py-2.5 text-white shadow-2xl backdrop-blur-md"
+      >
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold">{callerName} is calling…</p>
+          <p className="text-[11px] text-[#25D366]">Call waiting ({incomingCall.kind})</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => callManager.rejectCall(incomingCall.callId)}
+            className="rounded-full bg-[#ef233c] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#dc1d34]"
+          >
+            Decline
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              callManager.endCall();
+              setTimeout(() => void callManager.acceptCall(incomingCall), 150);
+            }}
+            className="rounded-full bg-[#25D366] px-2.5 py-1 text-[11px] font-semibold text-[#04241a] hover:bg-[#20bd5a]"
+          >
+            End &amp; Answer
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

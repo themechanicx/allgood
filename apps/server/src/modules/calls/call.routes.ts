@@ -1,14 +1,21 @@
 import crypto from 'node:crypto';
-import type { CallHistoryItemDTO } from '@chat/shared';
+import {
+  createCallLinkSchema,
+  type CallHistoryItemDTO,
+  type CallLinkDTO,
+  type CreateCallLinkInput,
+} from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import type { StorageService } from '../../lib/storage.js';
+import { validate } from '../../lib/validate.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { Message } from '../messages/message.model.js';
 import { parseObjectId } from '../messages/message.service.js';
 import { User } from '../users/user.model.js';
 import type { CallService } from './call.service.js';
+import { CallLink } from './callLink.model.js';
 import type { IceService } from './ice.service.js';
 
 export interface CallRouterDeps {
@@ -71,6 +78,106 @@ export function createCallRouter({
   );
 
   router.use(requireAuth);
+
+  // Mount call links before /:callId wildcard routes.
+  router.get(
+    '/links',
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const docs = await CallLink.find({
+        createdBy: parseObjectId(req.userId, 'user ID'),
+        expiresAt: { $gt: new Date() },
+      })
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .exec();
+      const items: CallLinkDTO[] = docs.map((d) => ({
+        id: d._id.toString(),
+        code: d.code,
+        title: d.title,
+        kind: d.kind,
+        scheduledFor: d.scheduledFor ? d.scheduledFor.toISOString() : null,
+        conversationId: d.conversationId ? d.conversationId.toString() : null,
+        createdBy: d.createdBy.toString(),
+        createdAt: d.createdAt.toISOString(),
+      }));
+      res.status(200).json(items);
+    }),
+  );
+
+  router.post(
+    '/links',
+    validate(createCallLinkSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const body = req.body as CreateCallLinkInput;
+      const code = crypto.randomBytes(4).toString('hex');
+      const baseTime = body.scheduledFor ? new Date(body.scheduledFor) : new Date();
+      const expiresAt = new Date(Math.max(Date.now(), baseTime.getTime()) + 7 * 24 * 3600_000);
+      if (body.conversationId) {
+        await conversationService.assertMember(body.conversationId, req.userId);
+      }
+      const doc = await CallLink.create({
+        code,
+        title: body.title,
+        kind: body.kind,
+        scheduledFor: body.scheduledFor ? new Date(body.scheduledFor) : null,
+        conversationId: body.conversationId ? parseObjectId(body.conversationId, 'conversation ID') : null,
+        createdBy: parseObjectId(req.userId, 'user ID'),
+        expiresAt,
+      });
+      const dto: CallLinkDTO = {
+        id: doc._id.toString(),
+        code: doc.code,
+        title: doc.title,
+        kind: doc.kind,
+        scheduledFor: doc.scheduledFor ? doc.scheduledFor.toISOString() : null,
+        conversationId: doc.conversationId ? doc.conversationId.toString() : null,
+        createdBy: doc.createdBy.toString(),
+        createdAt: doc.createdAt.toISOString(),
+      };
+      res.status(201).json(dto);
+    }),
+  );
+
+  router.get(
+    '/links/:code',
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const code = (req.params.code ?? '').trim().toLowerCase();
+      const doc = await CallLink.findOne({ code, expiresAt: { $gt: new Date() } }).exec();
+      if (!doc) throw new HttpError(404, 'NOT_FOUND', 'Call link not found or expired');
+
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      if (!doc.conversationId) {
+        const room = await Conversation.create({
+          type: 'group',
+          name: doc.title.slice(0, 50),
+          isEphemeralRoom: true,
+          expiresAt: doc.expiresAt,
+          members: [{ userId: doc.createdBy, role: 'admin', joinedAt: new Date() }],
+        });
+        doc.conversationId = room._id;
+        await doc.save();
+      }
+      await Conversation.updateOne(
+        { _id: doc.conversationId, 'members.userId': { $ne: actorOid } },
+        { $push: { members: { userId: actorOid, role: 'member', joinedAt: new Date() } } },
+      ).exec();
+
+      const dto: CallLinkDTO = {
+        id: doc._id.toString(),
+        code: doc.code,
+        title: doc.title,
+        kind: doc.kind,
+        scheduledFor: doc.scheduledFor ? doc.scheduledFor.toISOString() : null,
+        conversationId: doc.conversationId.toString(),
+        createdBy: doc.createdBy.toString(),
+        createdAt: doc.createdAt.toISOString(),
+      };
+      res.status(200).json(dto);
+    }),
+  );
 
   router.get(
     '/ice-servers',

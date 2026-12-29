@@ -63,6 +63,7 @@ export function GroupInfoSheet({
   const [draftName, setDraftName] = useState(conversation.name ?? '');
   const [showAddMember, setShowAddMember] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [memberFilter, setMemberFilter] = useState('');
   const [confirmingLeave, setConfirmingLeave] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -90,7 +91,17 @@ export function GroupInfoSheet({
   const memberIds = new Set(conversation.members.map((m) => m.user.id));
   const addCandidates = results.filter((u) => !memberIds.has(u.id));
 
-  const sortedMembers = [...conversation.members].sort((a, b) => {
+  const sortedMembers = [...conversation.members]
+    .filter((m) => {
+      const q = memberFilter.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        m.user.name.toLowerCase().includes(q) ||
+        (m.user.username ?? '').toLowerCase().includes(q) ||
+        (m.customTag ?? '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
     if (a.user.id === meId) return -1;
     if (b.user.id === meId) return 1;
     if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
@@ -415,6 +426,25 @@ export function GroupInfoSheet({
                     className="size-4 accent-primary"
                   />
                 </label>
+                <label className="flex items-center justify-between gap-2">
+                  <span>Media visibility</span>
+                  <select
+                    value={conversation.mediaVisibility ?? 'default'}
+                    onChange={(e) => {
+                      void apiFetch(`/api/conversations/${encodeURIComponent(conversation.id)}/meta`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ mediaVisibility: e.target.value }),
+                      })
+                        .then(() => queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY }))
+                        .catch(() => toast.error('Could not update media visibility'));
+                    }}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-[11px]"
+                  >
+                    <option value="default">Default</option>
+                    <option value="yes">Always show</option>
+                    <option value="no">Hide preview</option>
+                  </select>
+                </label>
                 <div className="flex items-center gap-2 pt-1">
                   <Button
                     type="button"
@@ -484,9 +514,17 @@ export function GroupInfoSheet({
             ) : null}
 
             <div className="mt-6">
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Members
-              </h3>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Members ({conversation.members.length})
+                </h3>
+                <Input
+                  value={memberFilter}
+                  onChange={(e) => setMemberFilter(e.target.value)}
+                  placeholder="Search members…"
+                  className="h-7 w-36 text-xs"
+                />
+              </div>
               <ul className="divide-y divide-border/70">
                 {sortedMembers.map((member) => {
                   const isSelf = member.user.id === meId;
@@ -518,6 +556,11 @@ export function GroupInfoSheet({
                               Admin
                             </Badge>
                           ) : null}
+                          {member.customTag ? (
+                            <Badge variant="outline" className="px-1.5 py-0 text-[0.65rem] text-primary">
+                              {member.customTag}
+                            </Badge>
+                          ) : null}
                         </div>
                         <p className="truncate text-xs text-muted-foreground">
                           {member.user.online
@@ -526,7 +569,7 @@ export function GroupInfoSheet({
                         </p>
                       </div>
 
-                      {canManage ? (
+                      {canManage || isSelf ? (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
@@ -539,7 +582,28 @@ export function GroupInfoSheet({
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            {member.role !== 'admin' ? (
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                const next = window.prompt(
+                                  `Custom tag for ${member.user.name} (e.g. Designer, Host). Leave blank to clear:`,
+                                  member.customTag ?? '',
+                                );
+                                if (next === null) return;
+                                void apiFetch(
+                                  `/api/conversations/${encodeURIComponent(conversation.id)}/members/${encodeURIComponent(member.user.id)}/tag`,
+                                  { method: 'PATCH', body: JSON.stringify({ tag: next.trim() || null }) },
+                                )
+                                  .then(() => {
+                                    void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+                                    toast.success('Member tag updated');
+                                  })
+                                  .catch((err) => toast.error(err instanceof Error ? err.message : 'Failed'));
+                              }}
+                            >
+                              <Pencil className="size-4 text-primary" aria-hidden="true" />
+                              Edit role tag
+                            </DropdownMenuItem>
+                            {canManage && member.role !== 'admin' ? (
                               <DropdownMenuItem
                                 disabled={promoteAdmin.isPending}
                                 onSelect={() =>
@@ -550,16 +614,18 @@ export function GroupInfoSheet({
                                 Make admin
                               </DropdownMenuItem>
                             ) : null}
-                            <DropdownMenuItem
-                              disabled={removeMember.isPending}
-                              onSelect={() =>
-                                void handleRemoveMember(member.user.id, member.user.name)
-                              }
-                              className="text-danger focus:text-danger"
-                            >
-                              <UserMinus className="size-4" aria-hidden="true" />
-                              Remove
-                            </DropdownMenuItem>
+                            {canManage ? (
+                              <DropdownMenuItem
+                                disabled={removeMember.isPending}
+                                onSelect={() =>
+                                  void handleRemoveMember(member.user.id, member.user.name)
+                                }
+                                className="text-danger focus:text-danger"
+                              >
+                                <UserMinus className="size-4" aria-hidden="true" />
+                                Remove
+                              </DropdownMenuItem>
+                            ) : null}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       ) : null}

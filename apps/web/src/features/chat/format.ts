@@ -41,6 +41,9 @@ export function getConversationTitle(conv: ConversationDTO, meId: string): strin
     const trimmed = conv.name?.trim();
     return trimmed && trimmed.length > 0 ? trimmed : 'Untitled group';
   }
+  if (conv.members.length === 1 && conv.members[0]?.user.id === meId) {
+    return 'Message Yourself (You)';
+  }
   return getOtherMember(conv, meId)?.user.name ?? 'Conversation';
 }
 
@@ -136,16 +139,18 @@ export function formatTypingText(
   typingUserIds: string[],
   conv: ConversationDTO,
   meId: string,
+  modesByKey?: Record<string, 'typing' | 'recording'>,
 ): string | null {
   const active = typingUserIds.filter((uid) => uid !== meId);
   if (active.length === 0) return null;
-  if (conv.type === 'direct') return 'Typing…';
+  const anyRecording = active.some((uid) => modesByKey?.[`${conv.id}:${uid}`] === 'recording');
+  if (conv.type === 'direct') return anyRecording ? 'Recording audio…' : 'Typing…';
   if (active.length === 1) {
     const member = conv.members.find((m) => m.user.id === active[0]);
     const firstName = member?.user.name.trim().split(/\s+/)[0] ?? 'Someone';
-    return `${firstName} is typing…`;
+    return anyRecording ? `${firstName} is recording audio…` : `${firstName} is typing…`;
   }
-  return `${active.length} people typing…`;
+  return anyRecording ? `${active.length} recording…` : `${active.length} people typing…`;
 }
 
 export function getSenderName(

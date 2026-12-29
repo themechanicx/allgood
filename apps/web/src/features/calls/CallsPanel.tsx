@@ -1,20 +1,24 @@
 'use client';
 
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { CallHistoryItemDTO } from '@chat/shared';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Link2,
   Loader2,
   Phone,
   PhoneMissed,
   Video,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
 import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { ChatAvatar } from '../chat/ChatAvatar';
 import { formatListTime } from '../chat/format';
+import { CallLinksDialog } from './CallLinksDialog';
 import { callManager } from './webrtc';
 
 function formatDuration(sec: number): string {
@@ -26,6 +30,7 @@ function formatDuration(sec: number): string {
 }
 
 export function CallsPanel() {
+  const [linksOpen, setLinksOpen] = useState(false);
   const { data: items = [], isLoading, isError, refetch } = useQuery<CallHistoryItemDTO[]>({
     queryKey: ['calls-history'],
     queryFn: () => apiFetch<CallHistoryItemDTO[]>('/api/calls/history'),
@@ -72,12 +77,24 @@ export function CallsPanel() {
         <p className="max-w-xs text-xs text-muted-foreground">
           Open any conversation to start an HD voice or video call.
         </p>
+        <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => setLinksOpen(true)}>
+          <Link2 className="size-3.5" aria-hidden="true" />
+          Create call link
+        </Button>
+        <CallLinksDialog open={linksOpen} onOpenChange={setLinksOpen} />
       </div>
     );
   }
 
   return (
-    <ul className="divide-y divide-border/50">
+    <div className="flex flex-col">
+      <div className="border-b border-border/50 px-3 py-2">
+        <Button type="button" size="sm" variant="outline" className="w-full justify-start gap-2 text-xs" onClick={() => setLinksOpen(true)}>
+          <Link2 className="size-3.5 text-primary" aria-hidden="true" />
+          Create / schedule call link
+        </Button>
+      </div>
+      <ul className="divide-y divide-border/50">
       {items.map((item) => {
         const isMissed = item.status === 'missed' || item.status === 'declined' || item.status === 'canceled';
         const title =
@@ -142,6 +159,8 @@ export function CallsPanel() {
           </li>
         );
       })}
-    </ul>
+      </ul>
+      <CallLinksDialog open={linksOpen} onOpenChange={setLinksOpen} />
+    </div>
   );
 }

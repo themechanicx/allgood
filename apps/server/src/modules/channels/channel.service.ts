@@ -57,6 +57,7 @@ export function createChannelService({
       handle: ch.handle,
       title: ch.title,
       description: ch.description,
+      category: ch.category ?? 'general',
       avatarUrl,
       isPublic: ch.isPublic,
       ownerId: ch.ownerId.toString(),
@@ -120,7 +121,7 @@ export function createChannelService({
 
   async function list(
     viewerId: string,
-    opts: { q?: string; scope?: string },
+    opts: { q?: string; scope?: string; category?: string },
   ): Promise<ChannelDTO[]> {
     const viewerOid = parseObjectId(viewerId, 'user ID');
     const filter: Record<string, unknown> = {};
@@ -130,6 +131,14 @@ export function createChannelService({
       filter.adminIds = viewerOid;
     } else {
       filter.$or = [{ isPublic: true }, { followerIds: viewerOid }, { adminIds: viewerOid }];
+    }
+    if (
+      opts.category &&
+      ['general', 'news', 'tech', 'sports', 'entertainment', 'education', 'lifestyle'].includes(
+        opts.category,
+      )
+    ) {
+      filter.category = opts.category;
     }
     if (opts.q && opts.q.trim().length > 0) {
       const rx = new RegExp(escapeRegExp(opts.q.trim().slice(0, 60)), 'i');
@@ -146,6 +155,7 @@ export function createChannelService({
         handle: input.handle,
         title: input.title,
         description: input.description,
+        category: input.category ?? 'general',
         isPublic: input.isPublic,
         allowComments: input.allowComments,
         ownerId: actorOid,
@@ -183,6 +193,7 @@ export function createChannelService({
     assertAdmin(ch, actorId);
     if (input.title !== undefined) ch.title = input.title;
     if (input.description !== undefined) ch.description = input.description;
+    if (input.category !== undefined) ch.category = input.category;
     if (input.isPublic !== undefined) ch.isPublic = input.isPublic;
     if (input.allowComments !== undefined) ch.allowComments = input.allowComments;
     await ch.save();
@@ -247,7 +258,8 @@ export function createChannelService({
     assertAdmin(ch, actorId);
 
     if (input.mediaKey) {
-      assertKeyOwnedBy(input.mediaKey, actorId, 'attachment');
+      const expectedKind = input.mediaMime?.startsWith('audio/') ? 'voice' : 'attachment';
+      assertKeyOwnedBy(input.mediaKey, actorId, expectedKind);
     }
 
     const publishAt = input.publishAt ? new Date(input.publishAt) : new Date();

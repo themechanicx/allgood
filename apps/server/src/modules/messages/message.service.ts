@@ -7,6 +7,7 @@ import type {
   ContactCardDTO,
   EncryptedPayloadDTO,
   EventInput,
+  GlobalSearchResultDTO,
   InlineButtonDTO,
   LocationDTO,
   LocationInput,
@@ -54,10 +55,12 @@ function escapeRegExp(value: string): string {
 export function buildLastMessageSnapshot(doc: MessageDocument) {
   const fallbackText = doc.encryptedPayload
     ? 'Encrypted message'
-    : doc.viewOnce
-      ? doc.type === 'video'
-        ? 'View-once video'
-        : 'View-once photo'
+      : doc.viewOnce
+        ? doc.type === 'video'
+          ? 'View-once video'
+          : doc.type === 'audio'
+            ? 'View-once voice note'
+            : 'View-once photo'
       : doc.type === 'checklist'
         ? doc.checklist?.title
           ? `Checklist: ${doc.checklist.title}`
@@ -164,6 +167,15 @@ export interface MessageService {
   addSystemMessage(conversationId: string, text: string): Promise<MessageDTO>;
   listMessages(conversationId: string, options?: ListMessagesOptions): Promise<ListMessagesResult>;
   searchMessages(conversationId: string, query: string, viewerUserId?: string): Promise<MessageDTO[]>;
+  searchAllConversations(
+    actorId: string,
+    opts: { q?: string; type?: string; from?: string; to?: string },
+  ): Promise<GlobalSearchResultDTO[]>;
+  listConversationMedia(
+    actorId: string,
+    conversationId: string,
+    tab: 'media' | 'docs' | 'links',
+  ): Promise<MessageDTO[]>;
   hydrateMessage(doc: MessageDocument, viewerUserId?: string): Promise<MessageDTO>;
   hydrateMessages(docs: MessageDocument[], viewerUserId?: string): Promise<MessageDTO[]>;
   editMessage(actorId: string, conversationId: string, messageId: string, text: string): Promise<MessageDTO>;
@@ -206,6 +218,7 @@ export interface MessageService {
     conversationId: string,
     messageId: string,
     status: 'going' | 'maybe' | 'declined',
+    withGuest?: boolean,
   ): Promise<MessageDTO>;
   updateLiveLocation(
     actorId: string,
@@ -375,9 +388,11 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       ? {
           title: input.event.title,
           startsAt: input.event.startsAt,
+          endsAt: input.event.endsAt ?? null,
+          allowGuests: Boolean(input.event.allowGuests),
           location: input.event.location ?? null,
           description: input.event.description ?? null,
-          rsvps: { going: [], maybe: [], declined: [] },
+          rsvps: { going: [], maybe: [], declined: [], plusOnes: [] },
         }
       : null;
 
@@ -406,8 +421,24 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     const seqDoc = await Conversation.findOneAndUpdate(
       { _id: convOid },
       { $inc: { messageSeq: 1 } },
-      { new: true, timestamps: false, projection: { messageSeq: 1, isSecretChat: 1 } },
+      {
+        new: true,
+        timestamps: false,
+        projection: { messageSeq: 1, isSecretChat: 1, disappearingTtlSec: 1 },
+      },
     ).lean();
+    const resolvedEphemeral =
+      ephemeralData ??
+      (!input.viewOnce &&
+      input.type !== 'system' &&
+      input.type !== 'call' &&
+      seqDoc?.disappearingTtlSec &&
+      seqDoc.disappearingTtlSec > 0
+        ? {
+            ttlSeconds: seqDoc.disappearingTtlSec,
+            expiresAt: new Date(Date.now() + seqDoc.disappearingTtlSec * 1000),
+          }
+        : null);
     if (seqDoc?.isSecretChat && input.type !== 'system') {
       if (input.text && input.text.length > 0) {
         throw new HttpError(
@@ -439,11 +470,14 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         replyTo,
         poll: pollData,
         checklist: checklistData,
-        viewOnce: Boolean(input.viewOnce && (input.type === 'image' || input.type === 'video')),
+        viewOnce: Boolean(
+          input.viewOnce &&
+            (input.type === 'image' || input.type === 'video' || input.type === 'audio'),
+        ),
         viewedBy: [],
         event: eventData,
         callInfo: callInfoData,
-        ephemeral: ephemeralData,
+        ephemeral: resolvedEphemeral,
         silent: Boolean(input.silent),
         forwarded: Boolean(input.forwarded),
         location: locationData,
@@ -617,6 +651,144 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       .exec();
 
     return hydrateMessages(docs, viewerUserId);
+  }
+
+  async function searchAllConversations(
+    actorId: string,
+    opts: { q?: string; type?: string; from?: string; to?: string },
+  ): Promise<GlobalSearchResultDTO[]> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const convs = await Conversation.find({
+      members: {
+        $elemMatch: {
+          userId: actorOid,
+          locked: { $ne: true },
+          $or: [{ hiddenAt: null }, { hiddenAt: { $exists: false } }],
+        },
+      },
+    })
+      .select({ _id: 1, type: 1, name: 1, members: 1 })
+      .lean();
+    if (convs.length === 0) return [];
+
+    const peerIds = new Set<string>();
+    for (const c of convs) {
+      if (c.type === 'direct') {
+        const peer = c.members.find((m) => m.userId.toString() !== actorId);
+        if (peer) peerIds.add(peer.userId.toString());
+      }
+    }
+    const peerUsers =
+      peerIds.size > 0
+        ? await User.find({ _id: { $in: Array.from(peerIds) } }, { name: 1 }).lean()
+        : [];
+    const peerNameMap = new Map(peerUsers.map((u) => [u._id.toString(), u.name]));
+    const convTitleMap = new Map<string, { title: string; type: 'direct' | 'group' }>();
+    const perConvClauses: Record<string, unknown>[] = [];
+    for (const c of convs) {
+      const cid = c._id.toString();
+      const me = c.members.find((m) => m.userId.toString() === actorId);
+      const clause: Record<string, unknown> = { conversationId: c._id };
+      if (me?.clearedBefore) clause.createdAt = { $gt: me.clearedBefore };
+      perConvClauses.push(clause);
+      let title = c.name || 'Group';
+      if (c.type === 'direct') {
+        const peer = c.members.find((m) => m.userId.toString() !== actorId);
+        title = (peer ? peerNameMap.get(peer.userId.toString()) : null) ?? 'Direct chat';
+      }
+      convTitleMap.set(cid, { title, type: c.type });
+    }
+
+    const andFilters: Record<string, unknown>[] = [
+      { $or: perConvClauses },
+      { deletedAt: null },
+      { deletedFor: { $ne: actorOid } },
+      {
+        $or: [
+          { ephemeral: null },
+          { 'ephemeral.expiresAt': { $gt: new Date() } },
+        ],
+      },
+    ];
+
+    const trimmed = opts.q?.trim().slice(0, 100);
+    if (trimmed) {
+      const regex = new RegExp(escapeRegExp(trimmed), 'i');
+      andFilters.push({
+        $or: [
+          { text: regex },
+          { 'attachment.name': regex },
+          { 'poll.question': regex },
+          { 'checklist.title': regex },
+        ],
+      });
+    }
+    if (opts.type === 'link') {
+      andFilters.push({ text: /https?:\/\//i });
+    } else if (
+      opts.type === 'image' ||
+      opts.type === 'video' ||
+      opts.type === 'audio' ||
+      opts.type === 'file'
+    ) {
+      andFilters.push({ type: opts.type });
+    }
+    if (opts.from) {
+      const d = new Date(opts.from);
+      if (!Number.isNaN(d.getTime())) andFilters.push({ createdAt: { $gte: d } });
+    }
+    if (opts.to) {
+      const d = new Date(opts.to);
+      if (!Number.isNaN(d.getTime())) andFilters.push({ createdAt: { $lte: d } });
+    }
+
+    const docs = await Message.find({ $and: andFilters })
+      .sort({ _id: -1 })
+      .limit(SEARCH_LIMIT)
+      .exec();
+    const dtos = await hydrateMessages(docs, actorId);
+    return dtos.map((message) => {
+      const info = convTitleMap.get(message.conversationId) ?? {
+        title: 'Chat',
+        type: 'direct' as const,
+      };
+      return {
+        message,
+        conversationTitle: info.title,
+        conversationType: info.type,
+      };
+    });
+  }
+
+  async function listConversationMedia(
+    actorId: string,
+    conversationId: string,
+    tab: 'media' | 'docs' | 'links',
+  ): Promise<MessageDTO[]> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const convOid = parseObjectId(conversationId, 'conversation ID');
+    const clearedBefore = await getClearedBeforeForViewer(convOid, actorId);
+
+    const filter: Record<string, unknown> = {
+      conversationId: convOid,
+      deletedAt: null,
+      deletedFor: { $ne: actorOid },
+      viewOnce: { $ne: true },
+      $or: [{ ephemeral: null }, { 'ephemeral.expiresAt': { $gt: new Date() } }],
+    };
+    if (clearedBefore) {
+      filter.createdAt = { $gt: clearedBefore };
+    }
+    if (tab === 'media') {
+      filter.type = { $in: ['image', 'video'] };
+    } else if (tab === 'docs') {
+      filter.type = { $in: ['file', 'audio'] };
+    } else {
+      filter.text = /https?:\/\//i;
+    }
+
+    const docs = await Message.find(filter).sort({ _id: -1 }).limit(100).exec();
+    return hydrateMessages(docs, actorId);
   }
 
   async function syncLastMessageIfMatching(doc: MessageDocument): Promise<void> {
@@ -902,7 +1074,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       : msg.viewOnce
         ? msg.type === 'video'
           ? 'View-once video'
-          : 'View-once photo'
+          : msg.type === 'audio'
+            ? 'View-once voice note'
+            : 'View-once photo'
         : (msg.deletedAt
             ? 'Message'
             : msg.text || msg.attachment?.name || msg.checklist?.title || msg.poll?.question || msg.type
@@ -1060,6 +1234,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     conversationId: string,
     messageId: string,
     status: 'going' | 'maybe' | 'declined',
+    withGuest?: boolean,
   ): Promise<MessageDTO> {
     const convOid = parseObjectId(conversationId, 'conversation ID');
     const msgOid = parseObjectId(messageId, 'message ID');
@@ -1074,8 +1249,12 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       going: (msg.event.rsvps?.going ?? []).filter((id) => id !== actorHex),
       maybe: (msg.event.rsvps?.maybe ?? []).filter((id) => id !== actorHex),
       declined: (msg.event.rsvps?.declined ?? []).filter((id) => id !== actorHex),
+      plusOnes: (msg.event.rsvps?.plusOnes ?? []).filter((id) => id !== actorHex),
     };
     rsvps[status].push(actorHex);
+    if (status === 'going' && msg.event.allowGuests && withGuest) {
+      rsvps.plusOnes.push(actorHex);
+    }
     msg.event.rsvps = rsvps;
     msg.markModified('event');
     await msg.save();
@@ -1503,6 +1682,8 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     addSystemMessage,
     listMessages,
     searchMessages,
+    searchAllConversations,
+    listConversationMedia,
     hydrateMessage,
     hydrateMessages,
     editMessage,

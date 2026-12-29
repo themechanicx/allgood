@@ -15,6 +15,7 @@ import type {
   ConversationDTO,
   MessageDTO,
   PollInput,
+  PublicUser,
   SendMessageInput,
   StickerDTO,
 } from '@chat/shared';
@@ -26,16 +27,21 @@ import {
   CheckSquare,
   Contact,
   Flame,
+  Lock,
   MapPin,
   Mic,
   Paperclip,
+  Pause,
+  Play,
   Plus,
+  ScanLine,
   Send,
   ShieldBan,
   Smile,
   Speech,
   Square,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -58,10 +64,14 @@ import { apiFetch } from '@/lib/api';
 import { clearDraft, loadDraft, saveDraft } from '@/lib/offlineDb';
 import { getSocket } from '@/lib/socket';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/stores/auth';
 import { ChatAvatar } from './ChatAvatar';
 import { CreatePollDialog } from './CreatePollDialog';
+import { DocumentScannerDialog } from './DocumentScannerDialog';
+import { MediaEditorDialog } from './MediaEditorDialog';
 import { ScheduleMessageDialog } from './ScheduleMessageDialog';
 import { StickerPickerDialog } from './StickerPicker';
+import { VideoNoteRecorderDialog } from './VideoNoteRecorderDialog';
 import { uploadFile } from './upload';
 
 const TYPING_THROTTLE_MS = 3000;
@@ -74,6 +84,7 @@ interface ComposerProps {
   blockedByMe?: boolean;
   blockedByOther?: boolean;
   contacts?: ContactCardDTO[];
+  groupMembers?: PublicUser[];
   conversations?: ConversationDTO[];
   onUnblock?: () => void;
   replyTo?: MessageDTO | null;
@@ -97,6 +108,7 @@ export function Composer({
   blockedByMe = false,
   blockedByOther = false,
   contacts = [],
+  groupMembers = [],
   onUnblock,
   replyTo = null,
   editingMessage = null,
@@ -106,7 +118,9 @@ export function Composer({
   onSend,
   onSendRich,
 }: ComposerProps) {
+  const meId = useAuth((s) => s.user?.id ?? '');
   const [value, setValue] = useState('');
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [whisperTtl, setWhisperTtl] = useState<30 | 300 | null>(null);
   const [silent, setSilent] = useState(false);
   const [viewOnce, setViewOnce] = useState(false);
@@ -123,12 +137,20 @@ export function Composer({
   const [eventOpen, setEventOpen] = useState(false);
   const [eventTitle, setEventTitle] = useState('');
   const [eventStartsAt, setEventStartsAt] = useState('');
+  const [eventEndsAt, setEventEndsAt] = useState('');
+  const [eventAllowGuests, setEventAllowGuests] = useState(false);
   const [eventLocation, setEventLocation] = useState('');
   const [liveLocOpen, setLiveLocOpen] = useState(false);
+  const [pendingEditImage, setPendingEditImage] = useState<File | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [videoNoteOpen, setVideoNoteOpen] = useState(false);
+  const [recordPaused, setRecordPaused] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const voiceTranscriptRef = useRef('');
+  const voiceRecogRef = useRef<{ stop: () => void } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -138,7 +160,27 @@ export function Composer({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordTypingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordStartRef = useRef<number>(0);
+  const viewOnceRef = useRef(false);
+
+  useEffect(() => {
+    viewOnceRef.current = viewOnce;
+  }, [viewOnce]);
+
+  const mirrorDraftLocal = useCallback(
+    (nextText: string) => {
+      if (typeof window === 'undefined') return;
+      const key = `relay:draft:${conversationId}`;
+      try {
+        if (nextText.trim()) window.localStorage.setItem(key, nextText);
+        else window.localStorage.removeItem(key);
+      } catch {
+        // Ignore storage quota errors.
+      }
+    },
+    [conversationId],
+  );
 
   const emitStopTyping = useCallback(() => {
     if (idleTimerRef.current) {
@@ -192,6 +234,7 @@ export function Composer({
     return () => {
       emitStopTyping();
       if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      if (recordTypingTimerRef.current) clearInterval(recordTypingTimerRef.current);
       recorderRef.current?.stream.getTracks().forEach((t) => t.stop());
     };
   }, [emitStopTyping]);
@@ -214,6 +257,11 @@ export function Composer({
       clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
     }
+    if (recordTypingTimerRef.current) {
+      clearInterval(recordTypingTimerRef.current);
+      recordTypingTimerRef.current = null;
+    }
+    setMentionQuery(null);
     if (recorderRef.current) {
       const rec = recorderRef.current;
       recorderRef.current = null;
@@ -247,7 +295,12 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT_PX)}px`;
   }, []);
 
-  const handleUploadAndSend = async (file: File, kind: 'attachment' | 'voice' = 'attachment', durationSec?: number) => {
+  const handleUploadAndSend = async (
+    file: File,
+    kind: 'attachment' | 'voice' = 'attachment',
+    durationSec?: number,
+    extra?: { caption?: string; isVideoNote?: boolean; transcript?: string | null },
+  ) => {
     if (!onSendRich) return;
     setUploadPct(0);
     try {
@@ -255,17 +308,21 @@ export function Composer({
       const isImage = uploaded.mime.startsWith('image/');
       const isVideo = uploaded.mime.startsWith('video/');
       const msgType = kind === 'voice' ? 'audio' : isImage ? 'image' : isVideo ? 'video' : 'file';
-      const allowViewOnce = viewOnce && (msgType === 'image' || msgType === 'video');
+      const allowViewOnce =
+        (viewOnce || (kind === 'voice' && viewOnceRef.current)) &&
+        (msgType === 'image' || msgType === 'video' || msgType === 'audio');
       const sent = onSendRich(
         {
           type: msgType,
-          text: '',
+          text: extra?.caption ?? '',
           attachment: {
             key: uploaded.key,
             name: uploaded.name,
             size: uploaded.size,
             mime: uploaded.mime,
             durationSec: uploaded.durationSec,
+            ...(extra?.isVideoNote ? { isVideoNote: true } : {}),
+            ...(extra?.transcript ? { transcript: extra.transcript.slice(0, 2000) } : {}),
           },
           replyToId: replyTo?.id,
           ephemeralTtlSec: whisperTtl ?? undefined,
@@ -290,7 +347,12 @@ export function Composer({
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (file) void handleUploadAndSend(file, 'attachment');
+    if (!file) return;
+    if (file.type.startsWith('image/') && file.type !== 'image/gif' && !viewOnce) {
+      setPendingEditImage(file);
+      return;
+    }
+    void handleUploadAndSend(file, 'attachment');
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -332,11 +394,60 @@ export function Composer({
       };
       recorderRef.current = recorder;
       recordStartRef.current = Date.now();
+      voiceTranscriptRef.current = '';
+      setRecordPaused(false);
       setRecordSec(0);
       setIsRecording(true);
+      try {
+        const win = window as unknown as {
+          SpeechRecognition?: new () => {
+            lang: string;
+            continuous: boolean;
+            interimResults: boolean;
+            onresult: ((ev: { resultIndex?: number; results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }> }) => void) | null;
+            start: () => void;
+            stop: () => void;
+          };
+          webkitSpeechRecognition?: new () => {
+            lang: string;
+            continuous: boolean;
+            interimResults: boolean;
+            onresult: ((ev: { resultIndex?: number; results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }> }) => void) | null;
+            start: () => void;
+            stop: () => void;
+          };
+        };
+        const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+        if (SR) {
+          const sr = new SR();
+          sr.lang = dictateLang;
+          sr.continuous = true;
+          sr.interimResults = false;
+          sr.onresult = (ev) => {
+            for (let i = ev.resultIndex ?? 0; i < ev.results.length; i += 1) {
+              const txt = ev.results[i]?.[0]?.transcript?.trim();
+              if (txt) voiceTranscriptRef.current = `${voiceTranscriptRef.current} ${txt}`.trim();
+            }
+          };
+          sr.start();
+          voiceRecogRef.current = sr;
+        }
+      } catch {
+        // Optional browser speech transcription; ignore if unavailable.
+      }
+      const emitRecording = () => {
+        const socket = getSocket();
+        if (socket.connected) {
+          socket.emit('typing', { conversationId, isTyping: true, mode: 'recording' });
+        }
+      };
+      emitRecording();
+      recordTypingTimerRef.current = setInterval(emitRecording, TYPING_THROTTLE_MS);
       recordTimerRef.current = setInterval(() => {
-        setRecordSec(Math.floor((Date.now() - recordStartRef.current) / 1000));
-      }, 500);
+        if (recorderRef.current?.state === 'recording') {
+          setRecordSec((s) => s + 1);
+        }
+      }, 1000);
       recorder.start();
     } catch (err) {
       const name =
@@ -361,10 +472,27 @@ export function Composer({
       clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
     }
+    if (recordTypingTimerRef.current) {
+      clearInterval(recordTypingTimerRef.current);
+      recordTypingTimerRef.current = null;
+    }
+    const socket = getSocket();
+    if (socket.connected) {
+      socket.emit('typing', { conversationId, isTyping: false });
+    }
     setIsRecording(false);
+    setRecordPaused(false);
+    try {
+      voiceRecogRef.current?.stop();
+    } catch {
+      // Ignore stop errors.
+    }
+    voiceRecogRef.current = null;
+    const capturedTranscript = voiceTranscriptRef.current.trim() || null;
+    voiceTranscriptRef.current = '';
     if (!recorder) return;
 
-    const elapsedSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+    const elapsedSec = Math.max(1, recordSec || Math.round((Date.now() - recordStartRef.current) / 1000));
     recorder.onstop = () => {
       recorder.stream.getTracks().forEach((t) => t.stop());
       if (send && chunksRef.current.length > 0) {
@@ -373,7 +501,7 @@ export function Composer({
         const ext = normalizedMime.includes('ogg') ? 'ogg' : normalizedMime.includes('mp4') ? 'm4a' : normalizedMime.includes('aac') ? 'aac' : 'webm';
         const blob = new Blob(chunksRef.current, { type: normalizedMime });
         const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: normalizedMime });
-        void handleUploadAndSend(file, 'voice', elapsedSec);
+        void handleUploadAndSend(file, 'voice', elapsedSec, { transcript: capturedTranscript });
       }
       chunksRef.current = [];
     };
@@ -492,6 +620,7 @@ export function Composer({
       body: JSON.stringify(input),
     });
     setValue('');
+    mirrorDraftLocal('');
     void clearDraft(conversationId);
     setSilent(false);
     toast.success('Message scheduled');
@@ -538,12 +667,15 @@ export function Composer({
       toast.error('Enter a valid event date and time');
       return;
     }
+    const parsedEnd = eventEndsAt ? new Date(eventEndsAt) : null;
     onSendRich({
       type: 'event',
       text: '',
       event: {
         title: eventTitle.trim(),
         startsAt: parsedDate.toISOString(),
+        endsAt: parsedEnd && !Number.isNaN(parsedEnd.getTime()) ? parsedEnd.toISOString() : null,
+        allowGuests: eventAllowGuests,
         location: eventLocation.trim() || null,
       },
       replyToId: replyTo?.id,
@@ -551,6 +683,8 @@ export function Composer({
     });
     setEventTitle('');
     setEventStartsAt('');
+    setEventEndsAt('');
+    setEventAllowGuests(false);
     setEventLocation('');
     setEventOpen(false);
     onCancelReply?.();
@@ -589,10 +723,40 @@ export function Composer({
     const next = e.target.value;
     setValue(next);
     adjustHeight();
+    if (groupMembers.length > 0) {
+      const cursor = e.target.selectionStart ?? next.length;
+      const before = next.slice(0, cursor);
+      const m = /(?:^|\s)@([^\s@]{0,24})$/.exec(before);
+      setMentionQuery(m ? (m[1] ?? '').toLowerCase() : null);
+    } else {
+      setMentionQuery(null);
+    }
     if (!editingMessage) {
+      mirrorDraftLocal(next);
       void saveDraft(conversationId, next);
       scheduleTypingPing(next);
     }
+  };
+
+  const insertMention = (member: PublicUser) => {
+    const el = textareaRef.current;
+    const cursor = el?.selectionStart ?? value.length;
+    const before = value.slice(0, cursor);
+    const after = value.slice(cursor);
+    const replaced = before.replace(/@([^\s@]{0,24})$/, `@${member.name} `);
+    const next = `${replaced}${after}`;
+    setValue(next);
+    setMentionQuery(null);
+    if (!editingMessage) {
+      mirrorDraftLocal(next);
+      void saveDraft(conversationId, next);
+    }
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(replaced.length, replaced.length);
+      }
+    });
   };
 
   const handleSubmit = () => {
@@ -617,6 +781,8 @@ export function Composer({
       })
     ) {
       setValue('');
+      setMentionQuery(null);
+      mirrorDraftLocal('');
       void clearDraft(conversationId);
       onCancelReply?.();
       setWhisperTtl(null);
@@ -631,7 +797,8 @@ export function Composer({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (disabled) return;
     if (e.key === 'Escape') {
-      if (editingMessage) onCancelEdit?.();
+      if (mentionQuery !== null) setMentionQuery(null);
+      else if (editingMessage) onCancelEdit?.();
       else if (replyTo) onCancelReply?.();
       return;
     }
@@ -791,15 +958,89 @@ export function Composer({
           accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/*,application/pdf,text/plain,.doc,.docx,.xls,.xlsx,.zip"
         />
 
+        {mentionQuery !== null && groupMembers.length > 0 ? (
+          (() => {
+            const matches = groupMembers
+              .filter(
+                (m) =>
+                  m.id !== meId &&
+                  (m.name.toLowerCase().includes(mentionQuery) ||
+                    (m.username ?? '').toLowerCase().includes(mentionQuery)),
+              )
+              .slice(0, 5);
+            if (matches.length === 0) return null;
+            return (
+              <div
+                role="listbox"
+                aria-label="Mention group member"
+                className="mb-1.5 overflow-hidden rounded-2xl border border-border bg-card shadow-lg"
+              >
+                {matches.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onMouseDown={(ev) => {
+                      ev.preventDefault();
+                      insertMention(m);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-accent"
+                  >
+                    <ChatAvatar name={m.name} seed={m.id} avatarUrl={m.avatarUrl} size="sm" />
+                    <span className="truncate font-medium text-foreground">{m.name}</span>
+                    {m.username ? (
+                      <span className="truncate text-muted-foreground">@{m.username}</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            );
+          })()
+        ) : null}
+
         {isRecording ? (
           <div className="flex min-h-11 items-center justify-between gap-3 rounded-3xl border border-primary/40 bg-card px-4 py-2">
             <div className="flex items-center gap-2 text-sm text-foreground">
               <span className="size-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
               <span className="font-medium tabular-nums">
-                Recording {Math.floor(recordSec / 60)}:{String(recordSec % 60).padStart(2, '0')}
+                {recordPaused ? 'Paused' : 'Recording'} {Math.floor(recordSec / 60)}:{String(recordSec % 60).padStart(2, '0')}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = recorderRef.current;
+                  if (!rec) return;
+                  if (rec.state === 'recording' && typeof rec.pause === 'function') {
+                    rec.pause();
+                    setRecordPaused(true);
+                  } else if (rec.state === 'paused' && typeof rec.resume === 'function') {
+                    rec.resume();
+                    setRecordPaused(false);
+                  }
+                }}
+                aria-label={recordPaused ? 'Resume recording' : 'Pause recording'}
+                className="inline-flex size-8 items-center justify-center rounded-full border border-border text-foreground hover:bg-accent"
+              >
+                {recordPaused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewOnce((v) => !v)}
+                aria-label="Toggle view-once voice note"
+                aria-pressed={viewOnce}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold transition-colors',
+                  viewOnce
+                    ? 'border-[#25D366] bg-[#E8F5EC] text-[#075E54] dark:bg-[#14332a] dark:text-[#25D366]'
+                    : 'border-border text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Lock className="size-3" aria-hidden="true" />
+                1×
+              </button>
               <button
                 type="button"
                 onClick={() => stopRecording(false)}
@@ -835,6 +1076,14 @@ export function Composer({
                 <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
                   <Paperclip className="size-4 text-primary" aria-hidden="true" />
                   Photo, video or file
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setVideoNoteOpen(true)}>
+                  <Video className="size-4 text-primary" aria-hidden="true" />
+                  Instant video note (60s)
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setScannerOpen(true)}>
+                  <ScanLine className="size-4 text-primary" aria-hidden="true" />
+                  Scan document (PDF)
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setStickerOpen(true)}>
                   <Smile className="size-4 text-primary" aria-hidden="true" />
@@ -995,6 +1244,25 @@ export function Composer({
         open={stickerOpen}
         onOpenChange={setStickerOpen}
         onSelect={handleSendSticker}
+        onSendImageFile={(f) => void handleUploadAndSend(f, 'attachment')}
+      />
+      <MediaEditorDialog
+        file={pendingEditImage}
+        onCancel={() => setPendingEditImage(null)}
+        onSend={(edited, caption) => {
+          setPendingEditImage(null);
+          void handleUploadAndSend(edited, 'attachment', undefined, { caption });
+        }}
+      />
+      <DocumentScannerDialog
+        open={scannerOpen}
+        onOpenChange={setScannerOpen}
+        onSendPdf={(pdf) => void handleUploadAndSend(pdf, 'attachment')}
+      />
+      <VideoNoteRecorderDialog
+        open={videoNoteOpen}
+        onOpenChange={setVideoNoteOpen}
+        onSend={(f, dur) => void handleUploadAndSend(f, 'attachment', dur, { isVideoNote: true })}
       />
       <Dialog open={contactOpen} onOpenChange={setContactOpen}>
         <DialogContent className="sm:max-w-xs">
@@ -1065,8 +1333,25 @@ export function Composer({
               type="datetime-local"
               value={eventStartsAt}
               onChange={(e) => setEventStartsAt(e.target.value)}
+              aria-label="Event start time"
               className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
             />
+            <input
+              type="datetime-local"
+              value={eventEndsAt}
+              onChange={(e) => setEventEndsAt(e.target.value)}
+              aria-label="Event end time (optional)"
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            />
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={eventAllowGuests}
+                onChange={(e) => setEventAllowGuests(e.target.checked)}
+                className="size-3.5 accent-primary"
+              />
+              Allow +1 guests on RSVP
+            </label>
             <input
               value={eventLocation}
               onChange={(e) => setEventLocation(e.target.value)}

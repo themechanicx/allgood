@@ -86,6 +86,24 @@ export function createStoryRouter({
     }),
   );
 
+  router.post(
+    '/mute/:userId',
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      await storyService.muteAuthor(req.userId, req.params.userId ?? '');
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/mute/:userId',
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      await storyService.unmuteAuthor(req.userId, req.params.userId ?? '');
+      res.status(204).send();
+    }),
+  );
+
   router.delete(
     '/:id',
     asyncHandler(async (req, res) => {

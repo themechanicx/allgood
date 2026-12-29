@@ -3,6 +3,8 @@ import {
   cloudBackupInputSchema,
   normalizePhone,
   restoreBackupSchema,
+  twoStepDisableSchema,
+  twoStepEnableSchema,
   updateFoldersSchema,
   updateProfileSchema,
   type BackupCountsDTO,
@@ -11,9 +13,13 @@ import {
   type CloudBackupInput,
   type RestoreBackupInput,
   type RestoreBackupResultDTO,
+  type StorageBreakdownDTO,
+  type TwoStepDisableInput,
+  type TwoStepEnableInput,
   type UpdateFoldersInput,
   type UpdateProfileInput,
 } from '@chat/shared';
+import bcrypt from 'bcryptjs';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
@@ -208,6 +214,18 @@ export function createUserRouter({
         user.privacy = {
           showLastSeen: input.privacy.showLastSeen ?? user.privacy?.showLastSeen ?? 'everyone',
           sendReadReceipts: input.privacy.sendReadReceipts ?? user.privacy?.sendReadReceipts ?? true,
+          profilePhoto: input.privacy.profilePhoto ?? user.privacy?.profilePhoto ?? 'everyone',
+          about: input.privacy.about ?? user.privacy?.about ?? 'everyone',
+          groupAdd: input.privacy.groupAdd ?? user.privacy?.groupAdd ?? 'everyone',
+          silenceUnknownCallers:
+            input.privacy.silenceUnknownCallers ?? user.privacy?.silenceUnknownCallers ?? false,
+          relayCallsOnly: input.privacy.relayCallsOnly ?? user.privacy?.relayCallsOnly ?? false,
+          disableLinkPreviews:
+            input.privacy.disableLinkPreviews ?? user.privacy?.disableLinkPreviews ?? false,
+          hideMessagePreview:
+            input.privacy.hideMessagePreview ?? user.privacy?.hideMessagePreview ?? false,
+          defaultSecretChats:
+            input.privacy.defaultSecretChats ?? user.privacy?.defaultSecretChats ?? false,
         };
       }
 
@@ -833,6 +851,100 @@ export function createUserRouter({
         profileUpdated,
       };
       res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/me/two-step',
+    requireAuth,
+    validate(twoStepEnableSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const body = req.body as TwoStepEnableInput;
+      const user = await User.findById(parseObjectId(req.userId, 'user ID')).exec();
+      if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      const ok = await bcrypt.compare(body.currentPassword, user.passwordHash);
+      if (!ok) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
+      user.twoStepPinHash = await bcrypt.hash(body.pin, 10);
+      await user.save();
+      const avatarUrl =
+        user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
+      res.status(200).json({ user: user.toPublic(avatarUrl) });
+    }),
+  );
+
+  router.delete(
+    '/me/two-step',
+    requireAuth,
+    validate(twoStepDisableSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const body = req.body as TwoStepDisableInput;
+      const user = await User.findById(parseObjectId(req.userId, 'user ID')).exec();
+      if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      const ok = await bcrypt.compare(body.currentPassword, user.passwordHash);
+      if (!ok) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
+      user.twoStepPinHash = null;
+      await user.save();
+      const avatarUrl =
+        user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
+      res.status(200).json({ user: user.toPublic(avatarUrl) });
+    }),
+  );
+
+  router.get(
+    '/me/storage',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      const actorOid = parseObjectId(req.userId, 'user ID');
+      const convs = await Conversation.find({ 'members.userId': actorOid })
+        .select({ _id: 1, name: 1, type: 1 })
+        .lean();
+      if (convs.length === 0) {
+        const empty: StorageBreakdownDTO = { totalBytes: 0, totalFiles: 0, conversations: [] };
+        res.status(200).json(empty);
+        return;
+      }
+      const nameById = new Map(
+        convs.map((c) => [c._id.toString(), c.name || (c.type === 'group' ? 'Group chat' : 'Direct chat')]),
+      );
+      const grouped = await Message.aggregate<{
+        _id: { toString(): string };
+        bytes: number;
+        count: number;
+      }>([
+        {
+          $match: {
+            conversationId: { $in: convs.map((c) => c._id) },
+            deletedAt: null,
+            'attachment.size': { $gt: 0 },
+          },
+        },
+        {
+          $group: {
+            _id: '$conversationId',
+            bytes: { $sum: '$attachment.size' },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { bytes: -1 } },
+      ]);
+      const items = grouped.map((g) => {
+        const cid = g._id.toString();
+        return {
+          conversationId: cid,
+          name: nameById.get(cid) ?? 'Chat',
+          bytes: g.bytes,
+          count: g.count,
+        };
+      });
+      const dto: StorageBreakdownDTO = {
+        totalBytes: items.reduce((sum, x) => sum + x.bytes, 0),
+        totalFiles: items.reduce((sum, x) => sum + x.count, 0),
+        conversations: items,
+      };
+      res.status(200).json(dto);
     }),
   );
 

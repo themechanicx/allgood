@@ -57,6 +57,7 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
           userId,
           parsed.data.conversationId,
           parsed.data.kind,
+          { lounge: parsed.data.lounge },
         );
         if (!result.ok) {
           safeAck({ ok: false, error: result.error });

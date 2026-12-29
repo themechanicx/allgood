@@ -25,6 +25,7 @@ export function CreateChannelDialog({ open, onOpenChange, onCreated }: CreateCha
   const [title, setTitle] = useState('');
   const [handle, setHandle] = useState('');
   const [description, setDescription] = useState('');
+  const [category, setCategory] = useState<'general' | 'news' | 'tech' | 'sports' | 'entertainment' | 'education' | 'lifestyle'>('general');
   const [isPublic, setIsPublic] = useState(true);
   const [allowComments, setAllowComments] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -44,6 +45,7 @@ export function CreateChannelDialog({ open, onOpenChange, onCreated }: CreateCha
           title: title.trim(),
           handle: cleanHandle,
           description: description.trim(),
+          category,
           isPublic,
           allowComments,
         }),
@@ -99,6 +101,20 @@ export function CreateChannelDialog({ open, onOpenChange, onCreated }: CreateCha
               placeholder="What subscribers will receive"
               maxLength={300}
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">Category</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as typeof category)}
+              className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
+            >
+              {(['general', 'news', 'tech', 'sports', 'entertainment', 'education', 'lifestyle'] as const).map((cat) => (
+                <option key={cat} value={cat} className="capitalize">
+                  {cat}
+                </option>
+              ))}
+            </select>
           </div>
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} />

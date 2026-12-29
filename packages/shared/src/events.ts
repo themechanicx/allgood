@@ -21,6 +21,14 @@ import type {
 export interface PrivacySettingsDTO {
   showLastSeen: 'everyone' | 'contacts' | 'nobody';
   sendReadReceipts: boolean;
+  profilePhoto?: 'everyone' | 'contacts' | 'nobody';
+  about?: 'everyone' | 'contacts' | 'nobody';
+  groupAdd?: 'everyone' | 'contacts' | 'nobody';
+  silenceUnknownCallers?: boolean;
+  relayCallsOnly?: boolean;
+  disableLinkPreviews?: boolean;
+  hideMessagePreview?: boolean;
+  defaultSecretChats?: boolean;
 }
 
 export interface DeviceSessionDTO {
@@ -55,11 +63,14 @@ export interface EventRsvpsDTO {
   going: string[];
   maybe: string[];
   declined: string[];
+  plusOnes?: string[];
 }
 
 export interface EventDTO {
   title: string;
   startsAt: string;
+  endsAt?: string | null;
+  allowGuests?: boolean;
   location?: string | null;
   description?: string | null;
   rsvps: EventRsvpsDTO;
@@ -100,6 +111,8 @@ export interface PublicUser {
   online?: boolean;
   isBot?: boolean;
   isGuest?: boolean;
+  hasTwoStepPin?: boolean;
+  passkeyCount?: number;
 }
 
 export interface AuthProvidersDTO {
@@ -269,6 +282,8 @@ export interface AttachmentDTO {
   size: number;
   mime: string;
   durationSec?: number;
+  isVideoNote?: boolean;
+  transcript?: string | null;
 }
 
 export interface ReactionGroupDTO {
@@ -512,6 +527,7 @@ export type ConversationMemberRole = 'admin' | 'member';
 export interface ConversationMemberDTO {
   user: PublicUser;
   role: ConversationMemberRole;
+  customTag?: string | null;
   lastReadMessageId: string | null;
   joinedAt: string;
 }
@@ -546,10 +562,57 @@ export interface ConversationDTO {
   archived?: boolean;
   folder?: string | null;
   locked?: boolean;
+  mutedUntil?: string | null;
+  favorite?: boolean;
+  notifyMode?: 'all' | 'highlights';
+  mediaVisibility?: 'default' | 'yes' | 'no';
+  disappearingTtlSec?: number | null;
 }
 
-export type StoryKind = 'text' | 'image' | 'video';
-export type StoryPrivacy = 'everyone' | 'contacts' | 'close_friends';
+export interface BroadcastListDTO {
+  id: string;
+  name: string;
+  recipientIds: string[];
+  recipients: PublicUser[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CallLinkDTO {
+  id: string;
+  code: string;
+  title: string;
+  kind: CallKind;
+  scheduledFor: string | null;
+  conversationId: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface StorageBreakdownDTO {
+  totalBytes: number;
+  totalFiles: number;
+  conversations: Array<{
+    conversationId: string;
+    name: string;
+    bytes: number;
+    count: number;
+  }>;
+}
+
+export interface GlobalSearchResultDTO {
+  message: MessageDTO;
+  conversationTitle: string;
+  conversationType: ConversationType;
+}
+
+export type StoryKind = 'text' | 'image' | 'video' | 'audio';
+export type StoryPrivacy =
+  | 'everyone'
+  | 'contacts'
+  | 'contacts_except'
+  | 'only_share_with'
+  | 'close_friends';
 
 export interface StoryDTO {
   id: string;
@@ -563,6 +626,7 @@ export interface StoryDTO {
   stickerOverlay?: string | null;
   musicLabel?: string | null;
   privacy: StoryPrivacy;
+  mentionedUserIds?: string[];
   albumName?: string | null;
   viewCount: number;
   viewedByMe: boolean;
@@ -576,6 +640,7 @@ export interface StoryGroupDTO {
   author: PublicUser;
   stories: StoryDTO[];
   hasUnviewed: boolean;
+  muted?: boolean;
 }
 
 export interface StoryViewerDTO {
@@ -588,6 +653,7 @@ export interface ChannelDTO {
   handle: string;
   title: string;
   description: string;
+  category?: 'general' | 'news' | 'tech' | 'sports' | 'entertainment' | 'education' | 'lifestyle';
   avatarUrl: string | null;
   isPublic: boolean;
   ownerId: string;
@@ -694,6 +760,7 @@ export interface ActiveCallDTO {
   conversationType?: ConversationType;
   conversationName?: string | null;
   ringingTargets?: CallCalleeDTO[];
+  isLounge?: boolean;
 }
 
 export interface IceServerDTO {
@@ -752,7 +819,12 @@ export interface ServerToClientEvents {
     userId: string;
   }) => void;
   'message:read': (payload: { conversationId: string; messageId: string; userId: string }) => void;
-  typing: (payload: { conversationId: string; userId: string; isTyping: boolean }) => void;
+  typing: (payload: {
+    conversationId: string;
+    userId: string;
+    isTyping: boolean;
+    mode?: 'typing' | 'recording';
+  }) => void;
   presence: (payload: { userId: string; online: boolean; lastSeen: string | null }) => void;
   'user:updated': (payload: PublicUser) => void;
   'conversation:new': (payload: ConversationDTO) => void;
@@ -797,6 +869,10 @@ export interface ServerToClientEvents {
     callId: string;
     conversationId: string;
     reason: 'ended' | 'declined' | 'missed' | 'canceled';
+  }) => void;
+  'conversation:call-active': (payload: {
+    conversationId: string;
+    call: ActiveCallDTO | null;
   }) => void;
   'reminder:due': (payload: MessageReminderDTO) => void;
 }

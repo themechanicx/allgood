@@ -33,7 +33,8 @@ export function createChannelRouter({
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const q = typeof req.query.q === 'string' ? req.query.q : undefined;
       const scope = typeof req.query.scope === 'string' ? req.query.scope : undefined;
-      res.status(200).json(await channelService.list(req.userId, { q, scope }));
+      const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+      res.status(200).json(await channelService.list(req.userId, { q, scope, category }));
     }),
   );
 

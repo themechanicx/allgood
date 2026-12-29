@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import type { AuditLogDTO, DeviceSessionDTO, MergeAccountResultDTO, PublicUser } from '@chat/shared';
-import { Bell, BellOff, Camera, ChevronDown, KeyRound, Laptop, Loader2, LogOut, Merge, PhoneCall, ShieldBan, Trash2, Volume2 } from 'lucide-react';
+import type { AuditLogDTO, DeviceSessionDTO, MergeAccountResultDTO, PrivacySettingsDTO, PublicUser, StorageBreakdownDTO } from '@chat/shared';
+import { Bell, BellOff, Camera, ChevronDown, Copy, HardDrive, KeyRound, Laptop, Loader2, LogOut, Merge, PhoneCall, QrCode, ShieldBan, ShieldCheck, Trash2, Volume2 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { GoogleSignInButton } from '@/features/auth/GoogleSignInButton';
 import { previewCallRingtone, previewNotificationTone } from '@/features/calls/ringtone';
 import { ensureDeviceKeyRegistered, rotateDeviceKey } from '@/features/e2ee/e2eeStore';
@@ -18,6 +19,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { apiFetch } from '@/lib/api';
+import { clearOfflineCache } from '@/lib/offlineDb';
+import { getChatLockConfig, setupChatLockSecretCode } from '@/lib/chatLock';
 import {
   getPushState,
   getServerPushStatus,
@@ -29,6 +32,7 @@ import {
 } from '@/lib/push';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
+import { CHAT_THEME_OPTIONS, usePreferencesStore, type ChatFontSize } from '@/stores/preferences';
 import { ChatAvatar } from './ChatAvatar';
 import { uploadFile } from './upload';
 import { CONVERSATIONS_QUERY_KEY } from './useConversations';
@@ -70,6 +74,44 @@ export function ProfileSettingsDialog({
   const [sendReadReceipts, setSendReadReceipts] = useState(
     user?.privacy?.sendReadReceipts ?? true,
   );
+  const [profilePhoto, setProfilePhoto] = useState<'everyone' | 'contacts' | 'nobody'>(
+    user?.privacy?.profilePhoto ?? 'everyone',
+  );
+  const [aboutPrivacy, setAboutPrivacy] = useState<'everyone' | 'contacts' | 'nobody'>(
+    user?.privacy?.about ?? 'everyone',
+  );
+  const [groupAdd, setGroupAdd] = useState<'everyone' | 'contacts' | 'nobody'>(
+    user?.privacy?.groupAdd ?? 'everyone',
+  );
+  const [silenceUnknownCallers, setSilenceUnknownCallers] = useState(
+    Boolean(user?.privacy?.silenceUnknownCallers),
+  );
+  const [relayCallsOnly, setRelayCallsOnly] = useState(Boolean(user?.privacy?.relayCallsOnly));
+  const [disableLinkPreviews, setDisableLinkPreviews] = useState(
+    Boolean(user?.privacy?.disableLinkPreviews),
+  );
+  const [hideMessagePreview, setHideMessagePreview] = useState(
+    Boolean(user?.privacy?.hideMessagePreview),
+  );
+  const [defaultSecretChats, setDefaultSecretChats] = useState(
+    Boolean(user?.privacy?.defaultSecretChats),
+  );
+  const [storageStats, setStorageStats] = useState<StorageBreakdownDTO | null>(null);
+  const [browserQuotaMb, setBrowserQuotaMb] = useState<number | null>(null);
+  const [twoStepPinInput, setTwoStepPinInput] = useState('');
+  const [twoStepPassword, setTwoStepPassword] = useState('');
+  const [twoStepBusy, setTwoStepBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [secretCodeInput, setSecretCodeInput] = useState('');
+  const [hideLockedChats, setHideLockedChats] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [clearingCache, setClearingCache] = useState(false);
+  const fontSize = usePreferencesStore((s) => s.fontSize);
+  const chatTheme = usePreferencesStore((s) => s.chatTheme);
+  const setFontSize = usePreferencesStore((s) => s.setFontSize);
+  const setChatTheme = usePreferencesStore((s) => s.setChatTheme);
+  const hydratePrefs = usePreferencesStore((s) => s.hydrate);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushStatus>('unsupported');
@@ -96,6 +138,19 @@ export function ProfileSettingsDialog({
     setBio(user?.bio ?? '');
     setShowLastSeen(user?.privacy?.showLastSeen ?? 'everyone');
     setSendReadReceipts(user?.privacy?.sendReadReceipts ?? true);
+    setProfilePhoto(user?.privacy?.profilePhoto ?? 'everyone');
+    setAboutPrivacy(user?.privacy?.about ?? 'everyone');
+    setGroupAdd(user?.privacy?.groupAdd ?? 'everyone');
+    setSilenceUnknownCallers(Boolean(user?.privacy?.silenceUnknownCallers));
+    setRelayCallsOnly(Boolean(user?.privacy?.relayCallsOnly));
+    setDisableLinkPreviews(Boolean(user?.privacy?.disableLinkPreviews));
+    setHideMessagePreview(Boolean(user?.privacy?.hideMessagePreview));
+    setDefaultSecretChats(Boolean(user?.privacy?.defaultSecretChats));
+    if (user?.id) {
+      setHideLockedChats(Boolean(getChatLockConfig(user.id)?.hideLockedChats));
+    }
+    setQrOpen(false);
+    hydratePrefs();
     void Promise.all([getPushState(), getServerPushStatus()]).then(async ([localState, srv]) => {
       setPushStatus(localState);
       if (srv) {
@@ -116,10 +171,25 @@ export function ProfileSettingsDialog({
     if (!open) return;
     if (tab === 'privacy') {
       setLoadingTab(true);
-      apiFetch<PublicUser[]>('/api/users/me/blocks')
-        .then(setBlocks)
-        .catch(() => setBlocks([]))
+      Promise.all([
+        apiFetch<PublicUser[]>('/api/users/me/blocks').catch(() => []),
+        apiFetch<StorageBreakdownDTO>('/api/users/me/storage').catch(() => null),
+      ])
+        .then(([b, st]) => {
+          setBlocks(b);
+          setStorageStats(st);
+        })
         .finally(() => setLoadingTab(false));
+      if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+        void navigator.storage
+          .estimate()
+          .then((est) => {
+            if (typeof est.usage === 'number') {
+              setBrowserQuotaMb(Number((est.usage / (1024 * 1024)).toFixed(1)));
+            }
+          })
+          .catch(() => undefined);
+      }
     } else if (tab === 'devices') {
       setLoadingTab(true);
       apiFetch<DeviceSessionDTO[]>('/api/auth/sessions')
@@ -139,6 +209,14 @@ export function ProfileSettingsDialog({
         .finally(() => setLoadingTab(false));
     }
   }, [open, tab, user]);
+
+  useEffect(() => {
+    if (!qrOpen || !user?.id || typeof window === 'undefined') return;
+    const link = `${window.location.origin}/chat?addUser=${encodeURIComponent(user.id)}`;
+    void QRCode.toDataURL(link, { width: 220, margin: 1 })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(''));
+  }, [qrOpen, user?.id]);
 
   if (!user) return null;
 
@@ -179,30 +257,70 @@ export function ProfileSettingsDialog({
     }
   };
 
-  const handleSavePrivacy = async (next: {
-    showLastSeen?: 'everyone' | 'contacts' | 'nobody';
-    sendReadReceipts?: boolean;
-  }) => {
-    const prevLast = showLastSeen;
-    const prevReceipts = sendReadReceipts;
-    if (next.showLastSeen !== undefined) setShowLastSeen(next.showLastSeen);
-    if (next.sendReadReceipts !== undefined) setSendReadReceipts(next.sendReadReceipts);
+  const handleSavePrivacy = async (next: Partial<PrivacySettingsDTO>) => {
+    const merged: PrivacySettingsDTO = {
+      showLastSeen: next.showLastSeen ?? showLastSeen,
+      sendReadReceipts: next.sendReadReceipts ?? sendReadReceipts,
+      profilePhoto: next.profilePhoto ?? profilePhoto,
+      about: next.about ?? aboutPrivacy,
+      groupAdd: next.groupAdd ?? groupAdd,
+      silenceUnknownCallers: next.silenceUnknownCallers ?? silenceUnknownCallers,
+      relayCallsOnly: next.relayCallsOnly ?? relayCallsOnly,
+      disableLinkPreviews: next.disableLinkPreviews ?? disableLinkPreviews,
+      hideMessagePreview: next.hideMessagePreview ?? hideMessagePreview,
+      defaultSecretChats: next.defaultSecretChats ?? defaultSecretChats,
+    };
+    const prev = {
+      showLastSeen,
+      sendReadReceipts,
+      profilePhoto,
+      about: aboutPrivacy,
+      groupAdd,
+      silenceUnknownCallers,
+      relayCallsOnly,
+      disableLinkPreviews,
+      hideMessagePreview,
+    };
+    setShowLastSeen(merged.showLastSeen);
+    setSendReadReceipts(merged.sendReadReceipts);
+    setProfilePhoto(merged.profilePhoto ?? 'everyone');
+    setAboutPrivacy(merged.about ?? 'everyone');
+    setGroupAdd(merged.groupAdd ?? 'everyone');
+    setSilenceUnknownCallers(Boolean(merged.silenceUnknownCallers));
+    setRelayCallsOnly(Boolean(merged.relayCallsOnly));
+    setDisableLinkPreviews(Boolean(merged.disableLinkPreviews));
+    setHideMessagePreview(Boolean(merged.hideMessagePreview));
+    setDefaultSecretChats(Boolean(merged.defaultSecretChats));
     try {
       const updated = await apiFetch<PublicUser>('/api/users/me', {
         method: 'PATCH',
-        body: JSON.stringify({
-          privacy: {
-            showLastSeen: next.showLastSeen ?? showLastSeen,
-            sendReadReceipts: next.sendReadReceipts ?? sendReadReceipts,
-          },
-        }),
+        body: JSON.stringify({ privacy: merged }),
       });
       updateUser(updated);
       toast.success('Privacy updated');
     } catch {
-      setShowLastSeen(prevLast);
-      setSendReadReceipts(prevReceipts);
+      setShowLastSeen(prev.showLastSeen);
+      setSendReadReceipts(prev.sendReadReceipts);
+      setProfilePhoto(prev.profilePhoto);
+      setAboutPrivacy(prev.about);
+      setGroupAdd(prev.groupAdd);
+      setSilenceUnknownCallers(prev.silenceUnknownCallers);
+      setRelayCallsOnly(prev.relayCallsOnly);
+      setDisableLinkPreviews(prev.disableLinkPreviews);
+      setHideMessagePreview(prev.hideMessagePreview);
       toast.error('Could not update privacy settings');
+    }
+  };
+
+  const handleClearLocalCache = async () => {
+    setClearingCache(true);
+    try {
+      await clearOfflineCache();
+      toast.success('Local offline cache cleared');
+    } catch {
+      toast.error('Could not clear local cache');
+    } finally {
+      setClearingCache(false);
     }
   };
 
@@ -596,6 +714,89 @@ export function ProfileSettingsDialog({
               </div>
             ) : null}
 
+            <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-medium text-foreground">Appearance</p>
+                <div className="flex items-center gap-1 rounded-md border border-border bg-background p-0.5">
+                  {(['sm', 'md', 'lg'] as ChatFontSize[]).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setFontSize(sz)}
+                      aria-pressed={fontSize === sz}
+                      className={cn(
+                        'rounded px-2 py-0.5 text-[11px] font-semibold uppercase',
+                        fontSize === sz ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">Chat bubble theme</span>
+                <div className="flex items-center gap-1.5">
+                  {CHAT_THEME_OPTIONS.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      title={t.label}
+                      aria-label={`Chat theme ${t.label}`}
+                      aria-pressed={chatTheme === t.id}
+                      onClick={() => setChatTheme(t.id)}
+                      style={{ backgroundColor: t.swatch }}
+                      className={cn(
+                        'size-5 rounded-full ring-offset-2 ring-offset-background transition-transform hover:scale-110',
+                        chatTheme === t.id && 'ring-2 ring-primary',
+                      )}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border bg-muted/30 p-3">
+              <button
+                type="button"
+                onClick={() => setQrOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left text-sm font-medium text-foreground"
+              >
+                <span className="flex items-center gap-2">
+                  <QrCode className="size-4 text-primary" aria-hidden="true" />
+                  My Contact QR Code
+                </span>
+                <ChevronDown
+                  className={cn('size-4 text-muted-foreground transition-transform', qrOpen && 'rotate-180')}
+                  aria-hidden="true"
+                />
+              </button>
+              {qrOpen ? (
+                <div className="mt-3 flex flex-col items-center gap-2 border-t border-border/60 pt-3">
+                  {qrDataUrl ? (
+                    <img src={qrDataUrl} alt="My Relay contact QR code" className="size-40 rounded-lg border border-border bg-white p-1" />
+                  ) : (
+                    <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const link = `${window.location.origin}/chat?addUser=${encodeURIComponent(user.id)}`;
+                      void navigator.clipboard?.writeText(link).then(
+                        () => toast.success('Contact link copied'),
+                        () => toast.error('Could not copy link'),
+                      );
+                    }}
+                  >
+                    <Copy className="size-3.5" aria-hidden="true" />
+                    Copy contact link
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+
             <div className="space-y-2.5 rounded-lg border border-border bg-muted/40 p-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -692,41 +893,198 @@ export function ProfileSettingsDialog({
         ) : null}
 
         {tab === 'privacy' ? (
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="privacy-last-seen" className="text-xs font-medium text-muted-foreground">
-                Last seen & online status
-              </label>
-              <select
-                id="privacy-last-seen"
-                value={showLastSeen}
-                onChange={(e) =>
-                  void handleSavePrivacy({
-                    showLastSeen: e.target.value as 'everyone' | 'contacts' | 'nobody',
-                  })
-                }
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <option value="everyone">Everyone</option>
-                <option value="contacts">Contacts</option>
-                <option value="nobody">Nobody</option>
-              </select>
+          <div className="relay-scroll max-h-[60vh] space-y-3.5 overflow-y-auto pr-1">
+            <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <ShieldCheck className="size-4" aria-hidden="true" />
+                Privacy checkup
+              </p>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {[
+                  silenceUnknownCallers ? 'Unknown callers silenced' : 'Unknown callers allowed',
+                  relayCallsOnly ? 'Call IP relayed' : 'Direct P2P calls',
+                  hideMessagePreview ? 'Lockscreen previews hidden' : 'Previews visible',
+                ].join(' · ')}
+              </p>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3">
-              <div>
-                <p className="text-sm font-medium text-foreground">Read receipts</p>
-                <p className="text-xs text-muted-foreground">
-                  Show blue ticks when you read messages.
-                </p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="privacy-last-seen" className="text-xs font-medium text-muted-foreground">
+                  Last seen &amp; online
+                </label>
+                <select
+                  id="privacy-last-seen"
+                  value={showLastSeen}
+                  onChange={(e) =>
+                    void handleSavePrivacy({
+                      showLastSeen: e.target.value as 'everyone' | 'contacts' | 'nobody',
+                    })
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">My contacts</option>
+                  <option value="nobody">Nobody</option>
+                </select>
               </div>
-              <input
-                type="checkbox"
-                aria-label="Send read receipts"
-                checked={sendReadReceipts}
-                onChange={(e) => void handleSavePrivacy({ sendReadReceipts: e.target.checked })}
-                className="size-4 accent-primary"
-              />
+              <div className="space-y-1">
+                <label htmlFor="privacy-photo" className="text-xs font-medium text-muted-foreground">
+                  Profile photo
+                </label>
+                <select
+                  id="privacy-photo"
+                  value={profilePhoto}
+                  onChange={(e) =>
+                    void handleSavePrivacy({
+                      profilePhoto: e.target.value as 'everyone' | 'contacts' | 'nobody',
+                    })
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">My contacts</option>
+                  <option value="nobody">Nobody</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="privacy-about" className="text-xs font-medium text-muted-foreground">
+                  About / Bio
+                </label>
+                <select
+                  id="privacy-about"
+                  value={aboutPrivacy}
+                  onChange={(e) =>
+                    void handleSavePrivacy({
+                      about: e.target.value as 'everyone' | 'contacts' | 'nobody',
+                    })
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">My contacts</option>
+                  <option value="nobody">Nobody</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="privacy-group-add" className="text-xs font-medium text-muted-foreground">
+                  Who can add me to groups
+                </label>
+                <select
+                  id="privacy-group-add"
+                  value={groupAdd}
+                  onChange={(e) =>
+                    void handleSavePrivacy({
+                      groupAdd: e.target.value as 'everyone' | 'contacts' | 'nobody',
+                    })
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">My contacts</option>
+                  <option value="nobody">Nobody</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {(
+                [
+                  {
+                    label: 'Read receipts',
+                    desc: 'Show blue ticks when you read messages.',
+                    checked: sendReadReceipts,
+                    onChange: (v: boolean) => void handleSavePrivacy({ sendReadReceipts: v }),
+                  },
+                  {
+                    label: 'Silence unknown callers',
+                    desc: 'Block calls from people not in your contacts.',
+                    checked: silenceUnknownCallers,
+                    onChange: (v: boolean) => void handleSavePrivacy({ silenceUnknownCallers: v }),
+                  },
+                  {
+                    label: 'Protect IP address in calls',
+                    desc: 'Force calls through TURN relay when available.',
+                    checked: relayCallsOnly,
+                    onChange: (v: boolean) => void handleSavePrivacy({ relayCallsOnly: v }),
+                  },
+                  {
+                    label: 'Disable link previews',
+                    desc: 'Avoid fetching website preview cards in chats.',
+                    checked: disableLinkPreviews,
+                    onChange: (v: boolean) => void handleSavePrivacy({ disableLinkPreviews: v }),
+                  },
+                  {
+                    label: 'Hide message preview in push',
+                    desc: 'Show "New message" instead of message text.',
+                    checked: hideMessagePreview,
+                    onChange: (v: boolean) => void handleSavePrivacy({ hideMessagePreview: v }),
+                  },
+                ] as const
+              ).map((item) => (
+                <label
+                  key={item.label}
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-foreground">{item.label}</p>
+                    <p className="text-[11px] text-muted-foreground">{item.desc}</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label={item.label}
+                    checked={item.checked}
+                    onChange={(e) => item.onChange(e.target.checked)}
+                    className="size-4 shrink-0 accent-primary"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <HardDrive className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    Storage &amp; data usage
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {storageStats
+                      ? `${storageStats.totalFiles} files · ${(storageStats.totalBytes / (1024 * 1024)).toFixed(2)} MB cloud`
+                      : 'Loading usage…'}
+                    {browserQuotaMb !== null ? ` · ${browserQuotaMb} MB browser cache` : ''}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={clearingCache}
+                  onClick={() => void handleClearLocalCache()}
+                >
+                  {clearingCache ? 'Clearing…' : 'Clear cache'}
+                </Button>
+              </div>
+              {storageStats && storageStats.conversations.length > 0 ? (
+                <ul className="space-y-1 border-t border-border/60 pt-1.5 text-[11px]">
+                  {storageStats.conversations.slice(0, 5).map((c) => {
+                    const pct = Math.max(4, Math.round((c.bytes / Math.max(1, storageStats.totalBytes)) * 100));
+                    return (
+                      <li key={c.conversationId} className="space-y-0.5">
+                        <div className="flex justify-between gap-2">
+                          <span className="truncate">{c.name}</span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">
+                            {(c.bytes / 1024).toFixed(0)} KB ({c.count})
+                          </span>
+                        </div>
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                          <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
             </div>
 
             <div className="space-y-2">
@@ -812,7 +1170,7 @@ export function ProfileSettingsDialog({
           </div>
         ) : null}
         {tab === 'security' ? (
-          <div className="space-y-4">
+          <div className="relay-scroll max-h-[60vh] space-y-3 overflow-y-auto pr-1">
             <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="flex items-center gap-1.5 text-sm font-medium">
@@ -840,7 +1198,202 @@ export function ProfileSettingsDialog({
               <p className="truncate font-mono text-[11px] text-muted-foreground">
                 {myFingerprint ? `${myFingerprint.slice(0, 40)}…` : 'Web Crypto key active on supported browsers'}
               </p>
+              <label className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs">
+                <span>Default new 1:1 chats to Secret Chat (E2EE)</span>
+                <input
+                  type="checkbox"
+                  checked={defaultSecretChats}
+                  onChange={(e) => void handleSavePrivacy({ defaultSecretChats: e.target.checked })}
+                  className="size-4 accent-primary"
+                />
+              </label>
             </div>
+
+            {!user.isDemo && !user.isGuest ? (
+              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <p className="font-semibold text-foreground">Two-step verification (6-digit PIN)</p>
+                  <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                    {user.hasTwoStepPin ? 'Enabled' : 'Off'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {!user.hasTwoStepPin ? (
+                    <Input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={twoStepPinInput}
+                      onChange={(e) => setTwoStepPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="6-digit PIN"
+                      className="h-8 text-xs"
+                    />
+                  ) : null}
+                  <Input
+                    type="password"
+                    value={twoStepPassword}
+                    onChange={(e) => setTwoStepPassword(e.target.value)}
+                    placeholder="Current password"
+                    className={cn('h-8 text-xs', user.hasTwoStepPin && 'col-span-2')}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={user.hasTwoStepPin ? 'destructive' : 'default'}
+                  disabled={twoStepBusy || !twoStepPassword || (!user.hasTwoStepPin && twoStepPinInput.length !== 6)}
+                  onClick={() => {
+                    setTwoStepBusy(true);
+                    const req = user.hasTwoStepPin
+                      ? apiFetch<{ user: PublicUser }>('/api/users/me/two-step', {
+                          method: 'DELETE',
+                          body: JSON.stringify({ currentPassword: twoStepPassword }),
+                        })
+                      : apiFetch<{ user: PublicUser }>('/api/users/me/two-step', {
+                          method: 'POST',
+                          body: JSON.stringify({ pin: twoStepPinInput, currentPassword: twoStepPassword }),
+                        });
+                    void req
+                      .then((res) => {
+                        updateUser(res.user);
+                        setTwoStepPinInput('');
+                        setTwoStepPassword('');
+                        toast.success(user.hasTwoStepPin ? 'Two-step PIN removed' : 'Two-step PIN enabled');
+                      })
+                      .catch((err) => toast.error(err instanceof Error ? err.message : 'Update failed'))
+                      .finally(() => setTwoStepBusy(false));
+                  }}
+                >
+                  {user.hasTwoStepPin ? 'Disable PIN' : 'Enable two-step PIN'}
+                </Button>
+              </div>
+            ) : null}
+
+            {!user.isDemo && !user.isGuest ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+                <div>
+                  <p className="font-semibold text-foreground">Passkeys (WebAuthn)</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {user.passkeyCount ?? 0} passkey{(user.passkeyCount ?? 0) === 1 ? '' : 's'} registered
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={passkeyBusy}
+                  onClick={() => {
+                    if (!navigator.credentials?.create) {
+                      toast.error('Passkeys are not supported in this browser');
+                      return;
+                    }
+                    setPasskeyBusy(true);
+                    const toBuf = (b64u: string) => {
+                      const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
+                      const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+                      const bytes = new Uint8Array(bin.length);
+                      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+                      return bytes;
+                    };
+                    const toB64Url = (buf: ArrayBuffer) => {
+                      const bytes = new Uint8Array(buf);
+                      let bin = '';
+                      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]!);
+                      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                    };
+                    const toB64 = (buf: ArrayBuffer) => {
+                      const bytes = new Uint8Array(buf);
+                      let bin = '';
+                      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]!);
+                      return btoa(bin);
+                    };
+                    void apiFetch<{ challengeId: string; challenge: string; userId: string; userName: string }>(
+                      '/api/auth/passkey/register-options',
+                      { method: 'POST' },
+                    )
+                      .then(async (opts) => {
+                        const cred = (await navigator.credentials.create({
+                          publicKey: {
+                            challenge: toBuf(opts.challenge),
+                            rp: { name: 'Relay' },
+                            user: {
+                              id: new TextEncoder().encode(opts.userId).slice(0, 32),
+                              name: opts.userName,
+                              displayName: user.name,
+                            },
+                            pubKeyCredParams: [
+                              { type: 'public-key', alg: -7 },
+                              { type: 'public-key', alg: -257 },
+                            ],
+                            authenticatorSelection: { userVerification: 'preferred' },
+                            timeout: 60_000,
+                          },
+                        })) as PublicKeyCredential | null;
+                        if (!cred) return;
+                        const resp = cred.response as AuthenticatorAttestationResponse & {
+                          getPublicKey?: () => ArrayBuffer | null;
+                        };
+                        const spki = resp.getPublicKey?.();
+                        if (!spki) {
+                          throw new Error('Browser did not expose SPKI public key for passkey');
+                        }
+                        const saved = await apiFetch<{ user: PublicUser }>('/api/auth/passkey/register', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            challengeId: opts.challengeId,
+                            credentialId: toB64Url(cred.rawId),
+                            publicKeySpki: toB64(spki),
+                            label: 'This device',
+                          }),
+                        });
+                        updateUser(saved.user);
+                        toast.success('Passkey registered');
+                      })
+                      .catch((err) => toast.error(err instanceof Error ? err.message : 'Could not register passkey'))
+                      .finally(() => setPasskeyBusy(false));
+                  }}
+                >
+                  {passkeyBusy ? 'Saving…' : 'Register passkey'}
+                </Button>
+              </div>
+            ) : null}
+
+            <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+              <p className="font-semibold text-foreground">Secret code for locked chats</p>
+              <div className="flex gap-1.5">
+                <Input
+                  value={secretCodeInput}
+                  onChange={(e) => setSecretCodeInput(e.target.value)}
+                  placeholder="Secret word (3–32 chars)"
+                  className="h-8 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!secretCodeInput.trim()}
+                  onClick={() => {
+                    void setupChatLockSecretCode(user.id, secretCodeInput, hideLockedChats)
+                      .then(() => {
+                        setSecretCodeInput('');
+                        toast.success('Secret code saved');
+                      })
+                      .catch((err) => toast.error(err instanceof Error ? err.message : 'Set a chat lock PIN first'));
+                  }}
+                >
+                  Save
+                </Button>
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={hideLockedChats}
+                  onChange={(e) => setHideLockedChats(e.target.checked)}
+                />
+                Hide locked chats from list until secret code is typed in search
+              </label>
+            </div>
+
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-muted-foreground">Security audit log</p>
               {loadingTab ? (

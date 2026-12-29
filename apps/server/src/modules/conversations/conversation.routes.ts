@@ -3,27 +3,33 @@ import {
   conversationMetaSchema,
   createDirectSchema,
   createGroupSchema,
+  disappearingTimerSchema,
   groupSettingsSchema,
   markUnreadSchema,
+  memberTagSchema,
   pinMessageSchema,
   updateGroupSchema,
   type AddMembersInput,
   type ConversationMetaInput,
   type CreateDirectInput,
   type CreateGroupInput,
+  type DisappearingTimerInput,
   type GroupSettingsInput,
   type MarkUnreadInput,
+  type MemberTagInput,
   type PinMessageInput,
   type UpdateGroupInput,
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { validate } from '../../lib/validate.js';
+import type { MessageService } from '../messages/message.service.js';
 import type { ConversationService } from './conversation.service.js';
 
 export interface ConversationRouterDeps {
   requireAuth: RequestHandler;
   conversationService: ConversationService;
+  messageService?: MessageService;
 }
 
 function getActorId(userId: string | undefined): string {
@@ -36,6 +42,7 @@ function getActorId(userId: string | undefined): string {
 export function createConversationRouter({
   requireAuth,
   conversationService,
+  messageService,
 }: ConversationRouterDeps): Router {
   const router = Router();
 
@@ -46,6 +53,32 @@ export function createConversationRouter({
     asyncHandler(async (req, res) => {
       const conversations = await conversationService.listForUser(getActorId(req.userId));
       res.status(200).json(conversations);
+    }),
+  );
+
+  // Must remain mounted before /:id routes so Express does not treat "search-all" as a conversation ID.
+  router.get(
+    '/search-all',
+    asyncHandler(async (req, res) => {
+      const actorId = getActorId(req.userId);
+      if (!messageService) {
+        res.status(200).json([]);
+        return;
+      }
+      const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+      const type = typeof req.query.type === 'string' ? req.query.type : undefined;
+      const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+      const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+      const results = await messageService.searchAllConversations(actorId, { q, type, from, to });
+      res.status(200).json(results);
+    }),
+  );
+
+  router.post(
+    '/self',
+    asyncHandler(async (req, res) => {
+      const { conversation, created } = await conversationService.createSelf(getActorId(req.userId));
+      res.status(created ? 201 : 200).json(conversation);
     }),
   );
 
@@ -191,6 +224,37 @@ export function createConversationRouter({
     }),
   );
 
+  router.patch(
+    '/:id/disappearing',
+    validate(disappearingTimerSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as DisappearingTimerInput;
+      const conversation = await conversationService.setDisappearingTimer(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        body.ttlSeconds ?? null,
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.get(
+    '/:id/media',
+    asyncHandler(async (req, res) => {
+      const actorId = getActorId(req.userId);
+      const convId = req.params.id ?? '';
+      await conversationService.assertMember(convId, actorId);
+      if (!messageService) {
+        res.status(200).json([]);
+        return;
+      }
+      const rawTab = typeof req.query.tab === 'string' ? req.query.tab : 'media';
+      const tab = rawTab === 'docs' || rawTab === 'links' ? rawTab : 'media';
+      const messages = await messageService.listConversationMedia(actorId, convId, tab);
+      res.status(200).json(messages);
+    }),
+  );
+
   router.post(
     '/:id/clear',
     asyncHandler(async (req, res) => {
@@ -247,6 +311,21 @@ export function createConversationRouter({
         getActorId(req.userId),
         req.params.id ?? '',
         req.params.userId ?? '',
+      );
+      res.status(200).json(conversation);
+    }),
+  );
+
+  router.patch(
+    '/:id/members/:userId/tag',
+    validate(memberTagSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as MemberTagInput;
+      const conversation = await conversationService.setMemberTag(
+        getActorId(req.userId),
+        req.params.id ?? '',
+        req.params.userId ?? '',
+        body.tag,
       );
       res.status(200).json(conversation);
     }),

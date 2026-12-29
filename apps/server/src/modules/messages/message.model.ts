@@ -34,6 +34,8 @@ export interface IMessageAttachment {
   size: number;
   mime: string;
   durationSec?: number;
+  isVideoNote?: boolean;
+  transcript?: string | null;
 }
 
 export interface IMessageReplyTo {
@@ -170,6 +172,8 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
           size: { type: Number, required: true },
           mime: { type: String, required: true },
           durationSec: { type: Number },
+          isVideoNote: { type: Boolean, default: false },
+          transcript: { type: String, default: null },
         },
         { _id: false },
       ),
@@ -312,6 +316,8 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
         {
           title: { type: String, required: true },
           startsAt: { type: String, required: true },
+          endsAt: { type: String, default: null },
+          allowGuests: { type: Boolean, default: false },
           location: { type: String, default: null },
           description: { type: String, default: null },
           rsvps: {
@@ -320,10 +326,11 @@ const messageSchema = new Schema<IMessage, MessageModel, IMessageMethods>(
                 going: { type: [String], default: [] },
                 maybe: { type: [String], default: [] },
                 declined: { type: [String], default: [] },
+                plusOnes: { type: [String], default: [] },
               },
               { _id: false },
             ),
-            default: () => ({ going: [], maybe: [], declined: [] }),
+            default: () => ({ going: [], maybe: [], declined: [], plusOnes: [] }),
           },
         },
         { _id: false },
@@ -420,6 +427,8 @@ messageSchema.method(
               size: this.attachment.size,
               mime: this.attachment.mime,
               durationSec: this.attachment.durationSec,
+              ...(this.attachment.isVideoNote ? { isVideoNote: true } : {}),
+              ...(this.attachment.transcript ? { transcript: this.attachment.transcript } : {}),
             }
           : null,
       replyTo: this.replyTo
@@ -502,12 +511,15 @@ messageSchema.method(
           ? {
               title: this.event.title,
               startsAt: this.event.startsAt,
+              endsAt: this.event.endsAt ?? null,
+              allowGuests: Boolean(this.event.allowGuests),
               location: this.event.location ?? null,
               description: this.event.description ?? null,
               rsvps: {
                 going: [...(this.event.rsvps?.going ?? [])],
                 maybe: [...(this.event.rsvps?.maybe ?? [])],
                 declined: [...(this.event.rsvps?.declined ?? [])],
+                plusOnes: [...(this.event.rsvps?.plusOnes ?? [])],
               },
             }
           : null,

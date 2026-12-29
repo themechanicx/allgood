@@ -7,21 +7,30 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  Bell,
+  BellOff,
+  CheckSquare,
+  Download,
   Eraser,
   Flag,
   Image as ImageIcon,
+  Images,
   Info,
   Lock,
   Mail,
   MoreVertical,
+  Palette,
   Phone,
   Pin,
   PinOff,
+  Radio,
   Search,
   ShieldBan,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Star,
+  Timer,
   Trash2,
   Unlock,
   Video,
@@ -49,6 +58,17 @@ interface ChatHeaderProps {
   onTogglePin?: () => void;
   onToggleArchive?: () => void;
   onToggleLock?: () => void;
+  onToggleMute?: () => void;
+  onToggleFavorite?: () => void;
+  onOpenMediaGallery?: () => void;
+  onSetDisappearing?: () => void;
+  onToggleHighlightsOnly?: () => void;
+  onToggleMediaVisibility?: () => void;
+  onOpenChatTheme?: () => void;
+  onStartVoiceLounge?: () => void;
+  onStartSelect?: () => void;
+  onExportChat?: () => void;
+  onExportChatHtml?: () => void;
   onOpenWallpaper?: () => void;
   onClearChat?: () => void;
   onDeleteChat?: () => void;
@@ -71,6 +91,17 @@ export function ChatHeader({
   onTogglePin,
   onToggleArchive,
   onToggleLock,
+  onToggleMute,
+  onToggleFavorite,
+  onOpenMediaGallery,
+  onSetDisappearing,
+  onToggleHighlightsOnly,
+  onToggleMediaVisibility,
+  onOpenChatTheme,
+  onStartVoiceLounge,
+  onStartSelect,
+  onExportChat,
+  onExportChatHtml,
   onOpenWallpaper,
   onClearChat,
   onDeleteChat,
@@ -86,12 +117,26 @@ export function ChatHeader({
   const title = getConversationTitle(conversation, meId);
   const isBlocked = Boolean(conversation.blockedByMe || conversation.blockedByOther);
   const canCall = Boolean(onStartCall) && !isBlocked && (isGroup || !other?.user.isBot);
+  const isMuted = Boolean(
+    conversation.mutedUntil && new Date(conversation.mutedUntil).getTime() > Date.now(),
+  );
+  const disappearingLabel =
+    conversation.disappearingTtlSec === 86400
+      ? '24h'
+      : conversation.disappearingTtlSec === 604800
+        ? '7d'
+        : conversation.disappearingTtlSec === 7776000
+          ? '90d'
+          : null;
 
   let subtitle: string;
   if (typingLabel) {
     subtitle = typingLabel;
   } else if (isGroup) {
-    subtitle = `${conversation.members.length} ${conversation.members.length === 1 ? 'member' : 'members'}`;
+    const onlineCount = conversation.members.filter(
+      (m) => m.user.id !== meId && m.user.online,
+    ).length;
+    subtitle = `${conversation.members.length} ${conversation.members.length === 1 ? 'member' : 'members'}${onlineCount > 0 ? ` · ${onlineCount} online` : ''}`;
   } else if (other?.user.online) {
     subtitle = 'Online';
   } else {
@@ -141,6 +186,18 @@ export function ChatHeader({
                 <Lock className="size-2.5" aria-hidden="true" />
                 E2EE
               </span>
+            ) : null}
+            {disappearingLabel ? (
+              <span
+                title="Disappearing messages active"
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+              >
+                <Timer className="size-2.5" aria-hidden="true" />
+                {disappearingLabel}
+              </span>
+            ) : null}
+            {isMuted ? (
+              <BellOff className="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" />
             ) : null}
           </h1>
           <p
@@ -266,6 +323,83 @@ export function ChatHeader({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
+              {onOpenMediaGallery ? (
+                <DropdownMenuItem onSelect={onOpenMediaGallery}>
+                  <Images className="size-4" aria-hidden="true" />
+                  Media, links &amp; docs
+                </DropdownMenuItem>
+              ) : null}
+              {onToggleFavorite ? (
+                <DropdownMenuItem onSelect={onToggleFavorite}>
+                  <Star
+                    className={cn('size-4', conversation.favorite && 'fill-amber-400 text-amber-500')}
+                    aria-hidden="true"
+                  />
+                  {conversation.favorite ? 'Remove favorite' : 'Add to favorites'}
+                </DropdownMenuItem>
+              ) : null}
+              {onToggleMute ? (
+                <DropdownMenuItem onSelect={onToggleMute}>
+                  {isMuted ? (
+                    <Bell className="size-4" aria-hidden="true" />
+                  ) : (
+                    <BellOff className="size-4" aria-hidden="true" />
+                  )}
+                  {isMuted ? 'Unmute notifications' : 'Mute notifications'}
+                </DropdownMenuItem>
+              ) : null}
+              {onSetDisappearing ? (
+                <DropdownMenuItem onSelect={onSetDisappearing}>
+                  <Timer className="size-4" aria-hidden="true" />
+                  Disappearing ({disappearingLabel ?? 'Off'})
+                </DropdownMenuItem>
+              ) : null}
+              {isGroup && onStartVoiceLounge && !activeCall ? (
+                <DropdownMenuItem onSelect={onStartVoiceLounge}>
+                  <Radio className="size-4 text-[#25D366]" aria-hidden="true" />
+                  Start Voice Lounge
+                </DropdownMenuItem>
+              ) : null}
+              {isGroup && onToggleHighlightsOnly ? (
+                <DropdownMenuItem onSelect={onToggleHighlightsOnly}>
+                  <Bell className="size-4" aria-hidden="true" />
+                  {conversation.notifyMode === 'highlights'
+                    ? 'Alerts: Highlights only'
+                    : 'Alerts: All messages'}
+                </DropdownMenuItem>
+              ) : null}
+              {onToggleMediaVisibility ? (
+                <DropdownMenuItem onSelect={onToggleMediaVisibility}>
+                  <Images className="size-4" aria-hidden="true" />
+                  {conversation.mediaVisibility === 'no'
+                    ? 'Media visibility: Hidden'
+                    : 'Media visibility: Show'}
+                </DropdownMenuItem>
+              ) : null}
+              {onOpenChatTheme ? (
+                <DropdownMenuItem onSelect={onOpenChatTheme}>
+                  <Palette className="size-4" aria-hidden="true" />
+                  Chat bubble theme
+                </DropdownMenuItem>
+              ) : null}
+              {onExportChatHtml ? (
+                <DropdownMenuItem onSelect={onExportChatHtml}>
+                  <Download className="size-4" aria-hidden="true" />
+                  Export chat (.html)
+                </DropdownMenuItem>
+              ) : null}
+              {onStartSelect ? (
+                <DropdownMenuItem onSelect={onStartSelect}>
+                  <CheckSquare className="size-4" aria-hidden="true" />
+                  Select messages
+                </DropdownMenuItem>
+              ) : null}
+              {onExportChat ? (
+                <DropdownMenuItem onSelect={onExportChat}>
+                  <Download className="size-4" aria-hidden="true" />
+                  Export chat (.txt)
+                </DropdownMenuItem>
+              ) : null}
               {onMarkUnread ? (
                 <DropdownMenuItem onSelect={onMarkUnread}>
                   <Mail className="size-4" aria-hidden="true" />

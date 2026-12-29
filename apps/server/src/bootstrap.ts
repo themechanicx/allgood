@@ -320,15 +320,55 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
                                 ? `${message.sticker?.emoji ?? ''} Sticker`
                                 : message.text.slice(0, 120) || 'New message';
 
-      const memberLockMap = new Map(
-        conv.members.map((m) => [m.userId.toString(), Boolean(m.locked)]),
+      const memberMetaMap = new Map(
+        conv.members.map((m) => [
+          m.userId.toString(),
+          {
+            locked: Boolean(m.locked),
+            muted: Boolean(m.mutedUntil && new Date(m.mutedUntil).getTime() > Date.now()),
+            highlightsOnly: m.notifyMode === 'highlights',
+          },
+        ]),
       );
+      const recipientPrivacyDocs =
+        recipientIds.length > 0
+          ? await User.find(
+              { _id: { $in: recipientIds } },
+              { 'privacy.hideMessagePreview': 1, name: 1, username: 1 },
+            ).lean()
+          : [];
+      const hidePreviewMap = new Map(
+        recipientPrivacyDocs.map((u) => [
+          u._id.toString(),
+          Boolean(u.privacy?.hideMessagePreview),
+        ]),
+      );
+      const recipientIdentityMap = new Map(
+        recipientPrivacyDocs.map((u) => [
+          u._id.toString(),
+          { name: u.name ?? '', username: u.username ?? '' },
+        ]),
+      );
+      const msgTextLower = (message.text ?? '').toLowerCase();
 
       // Always send high-priority push even if presence still shows online (Socket.IO ping timeout
       // can stay online ~45s after app close); sw.js suppresses duplicates when actively viewing this chat.
       await Promise.allSettled(
         recipientIds.map(async (recipientId) => {
-          const isLocked = memberLockMap.get(recipientId) === true;
+          const meta = memberMetaMap.get(recipientId);
+          if (meta?.muted) return;
+          if (meta?.highlightsOnly && conv.type === 'group') {
+            const ident = recipientIdentityMap.get(recipientId);
+            const mentioned = Boolean(
+              ident &&
+                ((ident.name && msgTextLower.includes(`@${ident.name.toLowerCase()}`)) ||
+                  (ident.username && msgTextLower.includes(`@${ident.username.toLowerCase()}`))),
+            );
+            const isReplyToMe = message.replyTo?.senderId === recipientId;
+            if (!mentioned && !isReplyToMe) return;
+          }
+          const isLocked = meta?.locked === true;
+          const hidePreview = isLocked || hidePreviewMap.get(recipientId) === true;
           await pushService.notifyUser(recipientId, {
             type: 'message',
             title: isLocked
@@ -336,7 +376,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
               : conv.type === 'group'
                 ? (conv.name ?? 'Relay group')
                 : (sender?.name ?? 'Relay'),
-            body: isLocked
+            body: hidePreview
               ? 'New message'
               : conv.type === 'group'
                 ? `${sender?.name ?? 'Member'}: ${body}`

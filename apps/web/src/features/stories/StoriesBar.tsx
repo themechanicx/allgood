@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { StoryGroupDTO } from '@chat/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Plus, VolumeX } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
@@ -17,6 +17,8 @@ export function StoriesBar() {
   const [createOpen, setCreateOpen] = useState(false);
   const [activeAuthorId, setActiveAuthorId] = useState<string | null>(null);
 
+  const [showMuted, setShowMuted] = useState(false);
+
   const { data: groups = [] } = useQuery<StoryGroupDTO[]>({
     queryKey: ['stories'],
     queryFn: () => apiFetch<StoryGroupDTO[]>('/api/stories'),
@@ -29,7 +31,9 @@ export function StoriesBar() {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['stories'] });
   const myGroup = groups.find((g) => g.author.id === user.id) ?? null;
   const otherGroups = groups.filter((g) => g.author.id !== user.id);
-  const orderedGroups = myGroup ? [myGroup, ...otherGroups] : otherGroups;
+  const activeOtherGroups = otherGroups.filter((g) => !g.muted);
+  const mutedOtherGroups = otherGroups.filter((g) => Boolean(g.muted));
+  const orderedGroups = myGroup ? [myGroup, ...activeOtherGroups, ...mutedOtherGroups] : [...activeOtherGroups, ...mutedOtherGroups];
   const activeGroup = activeAuthorId
     ? (orderedGroups.find((g) => g.author.id === activeAuthorId) ?? null)
     : null;
@@ -68,7 +72,7 @@ export function StoriesBar() {
           </span>
         </div>
 
-        {otherGroups.map((g) => (
+        {activeOtherGroups.map((g) => (
           <button
             key={g.author.id}
             type="button"
@@ -97,6 +101,47 @@ export function StoriesBar() {
             </span>
           </button>
         ))}
+
+        {mutedOtherGroups.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setShowMuted((v) => !v)}
+            aria-expanded={showMuted}
+            className="flex shrink-0 flex-col items-center gap-1 opacity-75 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <span className="flex size-11 items-center justify-center rounded-full border border-dashed border-muted-foreground/50 bg-muted/60 text-muted-foreground">
+              <VolumeX className="size-4" aria-hidden="true" />
+            </span>
+            <span className="max-w-16 truncate text-[10px] font-medium text-muted-foreground">
+              Muted ({mutedOtherGroups.length})
+            </span>
+          </button>
+        ) : null}
+
+        {showMuted
+          ? mutedOtherGroups.map((g) => (
+              <button
+                key={g.author.id}
+                type="button"
+                onClick={() => setActiveAuthorId(g.author.id)}
+                className="flex shrink-0 flex-col items-center gap-1 opacity-60 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <span className="rounded-full bg-muted-foreground/30 p-[2.5px]">
+                  <span className="block rounded-full bg-card p-[2px]">
+                    <ChatAvatar
+                      name={g.author.name}
+                      seed={g.author.id}
+                      avatarUrl={g.author.avatarUrl}
+                      size="md"
+                    />
+                  </span>
+                </span>
+                <span className="max-w-14 truncate text-[11px] font-medium text-muted-foreground">
+                  {g.author.name.split(/\s+/)[0]}
+                </span>
+              </button>
+            ))
+          : null}
       </div>
 
       <CreateStoryDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={refresh} />

@@ -88,6 +88,10 @@ export const loginSchema = z
       z.string().trim().min(1).max(160).optional(),
     ),
     password: z.string().min(1),
+    twoStepPin: z
+      .string()
+      .regex(/^\d{6}$/)
+      .optional(),
   })
   .superRefine((v, ctx) => {
     if (!v.email && !v.phone && !v.identifier) {
@@ -98,6 +102,34 @@ export const loginSchema = z
       });
     }
   });
+
+export const twoStepEnableSchema = z.object({
+  pin: z.string().regex(/^\d{6}$/, 'PIN must be exactly 6 digits'),
+  currentPassword: z.string().min(1),
+});
+
+export const twoStepDisableSchema = z.object({
+  currentPassword: z.string().min(1),
+});
+
+export const passkeyRegisterSchema = z.object({
+  challengeId: nonEmptyId,
+  credentialId: z.string().trim().min(8).max(1024),
+  publicKeySpki: z.string().trim().min(16).max(4096),
+  label: z.string().trim().min(1).max(60).default('Passkey'),
+});
+
+export const passkeyLoginOptionsSchema = z.object({
+  identifier: z.string().trim().min(1).max(160),
+});
+
+export const passkeyLoginSchema = z.object({
+  challengeId: nonEmptyId,
+  credentialId: z.string().trim().min(8).max(1024),
+  authenticatorData: z.string().min(16).max(4096),
+  clientDataJSON: z.string().min(16).max(8192),
+  signature: z.string().min(16).max(2048),
+});
 
 export const googleAuthSchema = z.object({
   idToken: z.string().trim().min(20).max(8192),
@@ -115,6 +147,14 @@ export const addContactByPhoneSchema = z.object({
 export const privacySettingsSchema = z.object({
   showLastSeen: z.enum(['everyone', 'contacts', 'nobody']).optional(),
   sendReadReceipts: z.boolean().optional(),
+  profilePhoto: z.enum(['everyone', 'contacts', 'nobody']).optional(),
+  about: z.enum(['everyone', 'contacts', 'nobody']).optional(),
+  groupAdd: z.enum(['everyone', 'contacts', 'nobody']).optional(),
+  silenceUnknownCallers: z.boolean().optional(),
+  relayCallsOnly: z.boolean().optional(),
+  disableLinkPreviews: z.boolean().optional(),
+  hideMessagePreview: z.boolean().optional(),
+  defaultSecretChats: z.boolean().optional(),
 });
 
 export const autoBackupModeSchema = z.enum(['off', 'daily', 'weekly']);
@@ -194,12 +234,15 @@ export const liveLocationUpdateSchema = z.object({
 export const eventInputSchema = z.object({
   title: z.string().trim().min(1).max(100),
   startsAt: z.string().datetime(),
+  endsAt: z.string().datetime().nullable().optional(),
+  allowGuests: z.boolean().optional(),
   location: z.string().trim().max(120).nullable().optional(),
   description: z.string().trim().max(400).nullable().optional(),
 });
 
 export const rsvpSchema = z.object({
   status: z.enum(['going', 'maybe', 'declined']),
+  withGuest: z.boolean().optional(),
 });
 
 export const usernameSchema = z
@@ -327,14 +370,19 @@ export const closeFriendsSchema = z.object({
 
 export const createStorySchema = z
   .object({
-    kind: z.enum(['text', 'image', 'video']),
+    kind: z.enum(['text', 'image', 'video', 'audio']),
     text: z.string().trim().max(500).default(''),
     backgroundGradient: z.string().trim().min(1).max(160).default('from-emerald-600 to-teal-700'),
     mediaKey: z.string().trim().min(1).max(512).optional(),
     mediaMime: z.string().trim().min(1).max(128).optional(),
     stickerOverlay: z.string().trim().max(16).optional(),
     musicLabel: z.string().trim().max(80).optional(),
-    privacy: z.enum(['everyone', 'contacts', 'close_friends']).default('contacts'),
+    privacy: z
+      .enum(['everyone', 'contacts', 'contacts_except', 'only_share_with', 'close_friends'])
+      .default('contacts'),
+    excludedUserIds: z.array(nonEmptyId).max(200).optional(),
+    allowedUserIds: z.array(nonEmptyId).max(200).optional(),
+    mentionedUserIds: z.array(nonEmptyId).max(20).optional(),
     albumName: z.string().trim().max(40).optional(),
     ttlHours: z.union([z.literal(6), z.literal(12), z.literal(24), z.literal(48)]).default(24),
     publishAt: z.string().datetime().optional(),
@@ -344,11 +392,11 @@ export const createStorySchema = z
     if (v.kind === 'text' && v.text.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['text'], message: 'Story text is required' });
     }
-    if ((v.kind === 'image' || v.kind === 'video') && !v.mediaKey) {
+    if ((v.kind === 'image' || v.kind === 'video' || v.kind === 'audio') && !v.mediaKey) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['mediaKey'],
-        message: 'Media is required for image/video stories',
+        message: 'Media is required for image, video, or voice stories',
       });
     }
   });
@@ -361,6 +409,16 @@ export const storyReplySchema = z.object({
   text: z.string().trim().min(1).max(1000),
 });
 
+export const channelCategorySchema = z.enum([
+  'general',
+  'news',
+  'tech',
+  'sports',
+  'entertainment',
+  'education',
+  'lifestyle',
+]);
+
 export const createChannelSchema = z.object({
   handle: z
     .string()
@@ -369,6 +427,7 @@ export const createChannelSchema = z.object({
     .regex(/^[a-z0-9_]{3,30}$/, 'Handle must be 3-30 lowercase letters, numbers, or underscores'),
   title: z.string().trim().min(1).max(60),
   description: z.string().trim().max(300).default(''),
+  category: channelCategorySchema.default('general'),
   isPublic: z.boolean().default(true),
   allowComments: z.boolean().default(true),
 });
@@ -376,6 +435,7 @@ export const createChannelSchema = z.object({
 export const updateChannelSchema = z.object({
   title: z.string().trim().min(1).max(60).optional(),
   description: z.string().trim().max(300).optional(),
+  category: channelCategorySchema.optional(),
   isPublic: z.boolean().optional(),
   allowComments: z.boolean().optional(),
 });
@@ -441,6 +501,8 @@ export const attachmentInputSchema = z.object({
   size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
   mime: z.string().trim().min(1).max(128),
   durationSec: z.number().finite().min(0).max(3600).optional(),
+  isVideoNote: z.boolean().optional(),
+  transcript: z.string().trim().max(2000).nullable().optional(),
 });
 
 export const pollInputSchema = z.object({
@@ -478,15 +540,50 @@ export const conversationMetaSchema = z
       z.string().trim().min(1).max(24).nullable().optional(),
     ),
     locked: z.boolean().optional(),
+    mutedUntil: z.string().datetime().nullable().optional(),
+    favorite: z.boolean().optional(),
+    notifyMode: z.enum(['all', 'highlights']).optional(),
+    mediaVisibility: z.enum(['default', 'yes', 'no']).optional(),
   })
   .refine(
     (v) =>
       v.pinned !== undefined ||
       v.archived !== undefined ||
       v.folder !== undefined ||
-      v.locked !== undefined,
+      v.locked !== undefined ||
+      v.mutedUntil !== undefined ||
+      v.favorite !== undefined ||
+      v.notifyMode !== undefined ||
+      v.mediaVisibility !== undefined,
     { message: 'Provide at least one conversation meta field to update' },
   );
+
+export const memberTagSchema = z.object({
+  tag: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+    z.string().trim().max(24).nullable(),
+  ),
+});
+
+export const createBroadcastSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  recipientIds: z.array(nonEmptyId).min(1).max(50),
+});
+
+export const sendBroadcastSchema = z.object({
+  text: z.string().trim().min(1).max(4000),
+});
+
+export const createCallLinkSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  kind: z.enum(['audio', 'video']).default('video'),
+  scheduledFor: z.string().datetime().nullable().optional(),
+  conversationId: nonEmptyId.nullable().optional(),
+});
+
+export const disappearingTimerSchema = z.object({
+  ttlSeconds: z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)]).nullable(),
+});
 
 export const updateFoldersSchema = z.object({
   folders: z.array(z.string().trim().min(1).max(24)).max(10),
@@ -589,11 +686,11 @@ export const sendMessageSchema = z
         message: 'Checklist payload is required for checklist messages',
       });
     }
-    if (val.viewOnce && val.type !== 'image' && val.type !== 'video') {
+    if (val.viewOnce && val.type !== 'image' && val.type !== 'video' && val.type !== 'audio') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['viewOnce'],
-        message: 'View-once is only supported for image and video messages',
+        message: 'View-once is only supported for image, video, and voice messages',
       });
     }
     if (val.type === 'event' && !val.event) {
@@ -673,6 +770,7 @@ export const readSchema = z.object({
 export const typingSchema = z.object({
   conversationId: nonEmptyId,
   isTyping: z.boolean(),
+  mode: z.enum(['typing', 'recording']).optional(),
 });
 
 export const demoJoinSchema = z.object({
@@ -685,6 +783,7 @@ export const callKindSchema = z.enum(['audio', 'video']);
 export const callInviteSchema = z.object({
   conversationId: nonEmptyId,
   kind: callKindSchema,
+  lounge: z.boolean().optional(),
 });
 
 export const callActionSchema = z.object({
@@ -752,6 +851,20 @@ export const callCollabSchema = z.discriminatedUnion('kind', [
     payload: z.object({
       text: z.string().max(20_000),
       language: z.string().max(24).default('ts'),
+    }),
+  }),
+  z.object({
+    callId: nonEmptyId,
+    kind: z.literal('reaction'),
+    payload: z.object({
+      emoji: z.string().trim().min(1).max(16),
+    }),
+  }),
+  z.object({
+    callId: nonEmptyId,
+    kind: z.literal('hand'),
+    payload: z.object({
+      raised: z.boolean(),
     }),
   }),
 ]);
@@ -854,6 +967,17 @@ export type PollInput = z.infer<typeof pollInputSchema>;
 export type ChecklistInput = z.infer<typeof checklistInputSchema>;
 export type ChecklistActionInput = z.infer<typeof checklistActionSchema>;
 export type ConversationMetaInput = z.infer<typeof conversationMetaSchema>;
+export type MemberTagInput = z.infer<typeof memberTagSchema>;
+export type CreateBroadcastInput = z.infer<typeof createBroadcastSchema>;
+export type SendBroadcastInput = z.infer<typeof sendBroadcastSchema>;
+export type CreateCallLinkInput = z.infer<typeof createCallLinkSchema>;
+export type TwoStepEnableInput = z.infer<typeof twoStepEnableSchema>;
+export type TwoStepDisableInput = z.infer<typeof twoStepDisableSchema>;
+export type PasskeyRegisterInput = z.infer<typeof passkeyRegisterSchema>;
+export type PasskeyLoginOptionsInput = z.infer<typeof passkeyLoginOptionsSchema>;
+export type PasskeyLoginInput = z.infer<typeof passkeyLoginSchema>;
+export type ChannelCategory = z.infer<typeof channelCategorySchema>;
+export type DisappearingTimerInput = z.infer<typeof disappearingTimerSchema>;
 export type UpdateFoldersInput = z.infer<typeof updateFoldersSchema>;
 export type CreateReminderInput = z.infer<typeof createReminderSchema>;
 export type SendMessageInput = z.input<typeof sendMessageSchema>;

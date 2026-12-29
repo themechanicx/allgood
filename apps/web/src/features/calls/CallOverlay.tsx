@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   CircleDot,
+  Hand,
   Lock,
   Maximize2,
   Mic,
@@ -15,6 +16,7 @@ import {
   PhoneOff,
   Settings2,
   Signal,
+  Smile,
   SwitchCamera,
   Video,
   VideoOff,
@@ -240,6 +242,8 @@ export function CallOverlay() {
   const facingMode = useCallStore((s) => s.facingMode);
   const minimized = useCallStore((s) => s.minimized);
   const collabOpen = useCallStore((s) => s.collabOpen);
+  const floatingReactions = useCallStore((s) => s.floatingReactions);
+  const raisedHands = useCallStore((s) => s.raisedHands);
   const statusText = useCallStore((s) => s.statusText);
   const mediaError = useCallStore((s) => s.mediaError);
   const setMinimized = useCallStore((s) => s.setMinimized);
@@ -251,6 +255,7 @@ export function CallOverlay() {
   const [activeSpeakerId, setActiveSpeakerId] = useState<string | null>(null);
   const [networkQuality, setNetworkQuality] = useState<'good' | 'fair' | 'poor'>('good');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [reactOpen, setReactOpen] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -258,6 +263,8 @@ export function CallOverlay() {
   const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState('');
   const [outputDeviceId, setOutputDeviceId] = useState('');
   const [recording, setRecording] = useState(false);
+  const [videoFilter, setVideoFilter] = useState<'none' | 'low-light' | 'warm' | 'bw' | 'soft-blur'>('none');
+  const [noiseSuppressed, setNoiseSuppressed] = useState(true);
   const [consentOpen, setConsentOpen] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
@@ -554,6 +561,14 @@ export function CallOverlay() {
                     REC
                   </span>
                 ) : null}
+                {Object.keys(raisedHands).length > 0 ? (
+                  <span
+                    aria-label="Hand raised"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-400/90 px-1.5 py-0.5 text-[9px] font-bold text-[#111b21]"
+                  >
+                    ✋ {Object.keys(raisedHands).length}
+                  </span>
+                ) : null}
               </p>
             </div>
 
@@ -845,8 +860,64 @@ export function CallOverlay() {
             </div>
           )}
 
+          {/* Floating Call Reactions */}
+          {floatingReactions.length > 0 ? (
+            <div
+              aria-live="polite"
+              className="pointer-events-none fixed bottom-28 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2"
+            >
+              {floatingReactions.slice(-5).map((r) => (
+                <span
+                  key={r.id}
+                  className="animate-bounce rounded-full bg-black/55 px-2.5 py-1 text-2xl shadow-lg backdrop-blur-sm"
+                >
+                  {r.emoji}
+                </span>
+              ))}
+            </div>
+          ) : null}
+
           {/* Sleek Floating WhatsApp-Style Bottom Dock */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            {reactOpen ? (
+              <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/10 bg-[#182229]/95 px-3 py-1.5 shadow-2xl backdrop-blur-md">
+                {['👍', '❤️', '😂', '😮', '👏', '🎉'].map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    aria-label={`React ${emoji}`}
+                    onClick={() => {
+                      callManager.sendCollab('reaction', { emoji });
+                      setReactOpen(false);
+                    }}
+                    className="rounded-full p-1.5 text-xl transition-transform hover:scale-125 hover:bg-white/10"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+                <span className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
+                <button
+                  type="button"
+                  aria-label={raisedHands[me?.id ?? ''] ? 'Lower hand' : 'Raise hand'}
+                  aria-pressed={Boolean(raisedHands[me?.id ?? ''])}
+                  onClick={() => {
+                    const nextRaised = !raisedHands[me?.id ?? ''];
+                    callManager.sendCollab('hand', { raised: nextRaised });
+                    setReactOpen(false);
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors',
+                    raisedHands[me?.id ?? '']
+                      ? 'bg-amber-400 text-[#111b21]'
+                      : 'text-white hover:bg-white/10',
+                  )}
+                >
+                  <Hand className="size-3.5" aria-hidden="true" />
+                  {raisedHands[me?.id ?? ''] ? 'Lower' : 'Hand'}
+                </button>
+              </div>
+            ) : null}
+
             {moreOpen ? (
               <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-white/10 bg-[#182229]/95 px-3 py-2 shadow-2xl backdrop-blur-md">
                 <button
@@ -894,17 +965,80 @@ export function CallOverlay() {
                   <Settings2 className="size-4.5" aria-hidden="true" />
                   <span>Devices</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void callManager.toggleNoiseSuppression().then((enabled) => {
+                      setNoiseSuppressed(enabled);
+                      toast.success(enabled ? 'Noise suppression ON' : 'Noise suppression OFF');
+                    });
+                  }}
+                  aria-label="Toggle noise suppression"
+                  className={cn(
+                    'flex flex-col items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-medium transition-colors',
+                    noiseSuppressed ? 'bg-[#25D366]/20 text-[#25D366]' : 'text-white/75 hover:bg-white/10',
+                  )}
+                >
+                  <Mic className="size-4.5" aria-hidden="true" />
+                  <span>{noiseSuppressed ? 'NR On' : 'NR Off'}</span>
+                </button>
+                {isVideoMode ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const order: Array<'none' | 'low-light' | 'warm' | 'bw' | 'soft-blur'> = [
+                        'none',
+                        'low-light',
+                        'warm',
+                        'bw',
+                        'soft-blur',
+                      ];
+                      const next = order[(order.indexOf(videoFilter) + 1) % order.length]!;
+                      setVideoFilter(next);
+                      void callManager.setVideoFilter(next);
+                      toast.info(`Filter: ${next}`);
+                    }}
+                    aria-label="Cycle video filter"
+                    className={cn(
+                      'flex flex-col items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-medium transition-colors',
+                      videoFilter !== 'none' ? 'bg-amber-400/25 text-amber-200' : 'text-white/90 hover:bg-white/10',
+                    )}
+                  >
+                    <Video className="size-4.5" aria-hidden="true" />
+                    <span className="capitalize">{videoFilter === 'none' ? 'Filter' : videoFilter}</span>
+                  </button>
+                ) : null}
               </div>
             ) : null}
 
-            <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-white/10 bg-[#182229]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-md sm:gap-3.5 sm:px-4">
+            <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-white/10 bg-[#182229]/95 px-3 py-2.5 shadow-2xl backdrop-blur-md sm:gap-3.5 sm:px-4">
               <button
                 type="button"
-                onClick={() => setMoreOpen((v) => !v)}
+                onClick={() => {
+                  setMoreOpen(false);
+                  setReactOpen((v) => !v);
+                }}
+                aria-label="Reactions and raise hand"
+                aria-expanded={reactOpen}
+                className={cn(
+                  'inline-flex size-11 items-center justify-center rounded-full transition-colors sm:size-12',
+                  reactOpen || raisedHands[me?.id ?? '']
+                    ? 'bg-amber-400 text-[#111b21]'
+                    : 'bg-white/12 text-white hover:bg-white/20',
+                )}
+              >
+                <Smile className="size-5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReactOpen(false);
+                  setMoreOpen((v) => !v);
+                }}
                 aria-label="More call options"
                 aria-expanded={moreOpen}
                 className={cn(
-                  'inline-flex size-12 items-center justify-center rounded-full transition-colors',
+                  'inline-flex size-11 items-center justify-center rounded-full transition-colors sm:size-12',
                   moreOpen ? 'bg-white text-[#111b21]' : 'bg-white/12 text-white hover:bg-white/20',
                 )}
               >

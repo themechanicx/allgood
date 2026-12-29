@@ -18,6 +18,7 @@ import {
   createExternalBotApiRouter,
 } from './modules/bots/bot.routes.js';
 import { createBotService } from './modules/bots/bot.service.js';
+import { createBroadcastRouter } from './modules/broadcasts/broadcast.routes.js';
 import { createBusinessRouter } from './modules/business/business.routes.js';
 import { createCallRouter } from './modules/calls/call.routes.js';
 import { createCallService, type CallService } from './modules/calls/call.service.js';
@@ -129,6 +130,7 @@ export function createApp(deps: AppDeps): express.Express {
     conversationService,
     emitter,
     fetchFn: deps.fetchFn,
+    redis: deps.redis,
   });
   const requireAuth = createRequireAuth(tokens.verifyAccess);
   const demoService = createDemoService({
@@ -289,6 +291,53 @@ export function createApp(deps: AppDeps): express.Express {
   );
 
   app.use(
+    '/api/broadcasts',
+    createBroadcastRouter({
+      requireAuth,
+      conversationService,
+      messageService,
+      emitter,
+      storage,
+    }),
+  );
+
+  app.get('/api/gifs/search', requireAuth, (req, res) => {
+    void (async () => {
+      const apiKey = (process.env.TENOR_API_KEY ?? '').trim();
+      const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
+      if (!apiKey) {
+        res.status(200).json({ configured: false, items: [] });
+        return;
+      }
+      try {
+        const url = `https://tenor.googleapis.com/v2/search?q=${encodeURIComponent(q || 'happy')}&key=${encodeURIComponent(apiKey)}&limit=16&media_filter=gif`;
+        const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (!resp.ok) {
+          res.status(200).json({ configured: true, items: [] });
+          return;
+        }
+        const json = (await resp.json()) as {
+          results?: Array<{
+            id: string;
+            content_description?: string;
+            media_formats?: { gif?: { url?: string } };
+          }>;
+        };
+        const items = (json.results ?? [])
+          .map((r) => ({
+            id: r.id,
+            title: r.content_description || 'GIF',
+            url: r.media_formats?.gif?.url ?? '',
+          }))
+          .filter((x) => x.url.startsWith('https://'));
+        res.status(200).json({ configured: true, items });
+      } catch {
+        res.status(200).json({ configured: true, items: [] });
+      }
+    })();
+  });
+
+  app.use(
     '/api/stories',
     createStoryRouter({
       requireAuth,
@@ -360,7 +409,10 @@ export function createApp(deps: AppDeps): express.Express {
       messageService,
     }),
   );
-  app.use('/api/conversations', createConversationRouter({ requireAuth, conversationService }));
+  app.use(
+    '/api/conversations',
+    createConversationRouter({ requireAuth, conversationService, messageService }),
+  );
   app.use(
     '/api/conversations',
     createMessageRouter({ requireAuth, conversationService, messageService }),

@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
-import type { ActiveCallDTO } from '@chat/shared';
+import type { ActiveCallDTO, CallLinkDTO, ConversationDTO } from '@chat/shared';
 import { Bell, WifiOff, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
@@ -57,6 +57,46 @@ function CallDeepLinkWatcher({ meId, pathname }: { meId: string; pathname: strin
       })
       .catch(() => undefined)
       .finally(() => {
+        router.replace(pathname || '/chat');
+      });
+  }, [searchParams, meId, pathname, router]);
+
+  useEffect(() => {
+    const addUserId = searchParams?.get('addUser');
+    if (!addUserId || !meId || addUserId === meId) return;
+    const marker = `addUser:${addUserId}`;
+    if (handledCallParamRef.current === marker) return;
+    handledCallParamRef.current = marker;
+
+    void apiFetch<ConversationDTO>('/api/conversations/direct', {
+      method: 'POST',
+      body: JSON.stringify({ userId: addUserId }),
+    })
+      .then((conv) => {
+        router.replace(`/chat/${conv.id}`);
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : 'Could not open contact chat');
+        router.replace(pathname || '/chat');
+      });
+  }, [searchParams, meId, pathname, router]);
+
+  useEffect(() => {
+    const joinCallCode = searchParams?.get('joinCall');
+    if (!joinCallCode || !meId) return;
+    const marker = `joinCall:${joinCallCode}`;
+    if (handledCallParamRef.current === marker) return;
+    handledCallParamRef.current = marker;
+
+    void apiFetch<CallLinkDTO>(`/api/calls/links/${encodeURIComponent(joinCallCode)}`)
+      .then((link) => {
+        if (link.conversationId) {
+          router.replace(`/chat/${link.conversationId}`);
+          void callManager.startCall(link.conversationId, link.kind);
+        }
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : 'Call link invalid or expired');
         router.replace(pathname || '/chat');
       });
   }, [searchParams, meId, pathname, router]);

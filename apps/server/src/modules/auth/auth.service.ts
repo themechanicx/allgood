@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { Redis } from 'ioredis';
 import {
   normalizePhone,
   type AuthProvidersDTO,
@@ -6,6 +7,8 @@ import {
   type LoginInput,
   type MergeAccountInput,
   type MergeAccountResultDTO,
+  type PasskeyLoginInput,
+  type PasskeyRegisterInput,
   type PublicUser,
   type RegisterInput,
 } from '@chat/shared';
@@ -44,6 +47,7 @@ export interface AuthServiceOptions {
   conversationService?: ConversationService;
   emitter?: RealtimeEmitter;
   fetchFn?: typeof fetch;
+  redis?: Redis;
 }
 
 export interface AuthService {
@@ -59,6 +63,11 @@ export interface AuthService {
   listSessions(req: Request, userId: string): Promise<DeviceSessionDTO[]>;
   revokeSession(req: Request, res: Response, userId: string, sessionId: string): Promise<void>;
   revokeOtherSessions(req: Request, userId: string): Promise<number>;
+  createPasskeyRegisterOptions(userId: string): Promise<{ challengeId: string; challenge: string; userId: string; userName: string }>;
+  registerPasskey(userId: string, input: PasskeyRegisterInput): Promise<PublicUser>;
+  removePasskey(userId: string, credentialId: string): Promise<PublicUser>;
+  createPasskeyLoginOptions(identifier: string): Promise<{ challengeId: string; challenge: string; allowCredentials: string[] }>;
+  loginWithPasskey(res: Response, input: PasskeyLoginInput, req?: Request): Promise<AuthSessionResult>;
   signAccess(userId: string): string;
   issueRefresh(res: Response, userId: string, options?: IssueRefreshOptions): Promise<string>;
 }
@@ -204,6 +213,16 @@ export function createAuthService(
     const valid = await bcrypt.compare(input.password, user.passwordHash);
     if (!valid) {
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+    }
+
+    if (user.twoStepPinHash) {
+      if (!input.twoStepPin) {
+        throw new HttpError(403, 'TWO_STEP_REQUIRED', 'Enter your 6-digit two-step verification PIN');
+      }
+      const pinOk = await bcrypt.compare(input.twoStepPin, user.twoStepPinHash);
+      if (!pinOk) {
+        throw new HttpError(401, 'INVALID_TWO_STEP_PIN', 'Incorrect two-step verification PIN');
+      }
     }
 
     const userId = user._id.toString();
@@ -461,6 +480,158 @@ export function createAuthService(
     return res.modifiedCount;
   }
 
+  function toB64Url(buf: Buffer): string {
+    return buf.toString('base64url');
+  }
+
+  function fromB64Url(str: string): Buffer {
+    return Buffer.from(str, 'base64url');
+  }
+
+  async function createPasskeyRegisterOptions(userId: string) {
+    if (!options.redis) throw new HttpError(503, 'PASSKEYS_UNAVAILABLE', 'Passkey store unavailable');
+    const user = await User.findById(userId).exec();
+    if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    const challengeId = crypto.randomUUID();
+    const challenge = toB64Url(crypto.randomBytes(32));
+    await options.redis.set(
+      `passkey:reg:${challengeId}`,
+      JSON.stringify({ userId, challenge }),
+      'EX',
+      120,
+    );
+    return {
+      challengeId,
+      challenge,
+      userId,
+      userName: user.email && !user.email.endsWith('@phone.relay.local') ? user.email : user.name,
+    };
+  }
+
+  async function registerPasskey(userId: string, input: PasskeyRegisterInput): Promise<PublicUser> {
+    if (!options.redis) throw new HttpError(503, 'PASSKEYS_UNAVAILABLE', 'Passkey store unavailable');
+    const key = `passkey:reg:${input.challengeId}`;
+    const raw = await options.redis.get(key);
+    await options.redis.del(key);
+    if (!raw) throw new HttpError(400, 'INVALID_CHALLENGE', 'Passkey challenge expired');
+    const stored = JSON.parse(raw) as { userId: string; challenge: string };
+    if (stored.userId !== userId) {
+      throw new HttpError(403, 'FORBIDDEN', 'Passkey challenge mismatch');
+    }
+    try {
+      crypto.createPublicKey({
+        key: Buffer.from(input.publicKeySpki, 'base64'),
+        format: 'der',
+        type: 'spki',
+      });
+    } catch {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid passkey public key format');
+    }
+    const user = await User.findById(userId).exec();
+    if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    const exists = (user.passkeys ?? []).some((p) => p.credentialId === input.credentialId);
+    if (!exists) {
+      user.passkeys = [
+        ...(user.passkeys ?? []),
+        {
+          credentialId: input.credentialId,
+          publicKeySpki: input.publicKeySpki,
+          counter: 0,
+          label: input.label || 'Passkey',
+          createdAt: new Date(),
+        },
+      ];
+      await user.save();
+    }
+    return toPublicWithAvatar(user);
+  }
+
+  async function removePasskey(userId: string, credentialId: string): Promise<PublicUser> {
+    const user = await User.findById(userId).exec();
+    if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    user.passkeys = (user.passkeys ?? []).filter((p) => p.credentialId !== credentialId);
+    await user.save();
+    return toPublicWithAvatar(user);
+  }
+
+  async function createPasskeyLoginOptions(identifier: string) {
+    if (!options.redis) throw new HttpError(503, 'PASSKEYS_UNAVAILABLE', 'Passkey store unavailable');
+    const user = await findUserByIdentifier(identifier);
+    if (!user || user.isBot || (user.passkeys ?? []).length === 0) {
+      throw new HttpError(404, 'PASSKEY_NOT_FOUND', 'No passkey registered for this account');
+    }
+    const challengeId = crypto.randomUUID();
+    const challenge = toB64Url(crypto.randomBytes(32));
+    await options.redis.set(
+      `passkey:auth:${challengeId}`,
+      JSON.stringify({ userId: user._id.toString(), challenge }),
+      'EX',
+      120,
+    );
+    return {
+      challengeId,
+      challenge,
+      allowCredentials: user.passkeys.map((p) => p.credentialId),
+    };
+  }
+
+  async function loginWithPasskey(
+    res: Response,
+    input: PasskeyLoginInput,
+    req?: Request,
+  ): Promise<AuthSessionResult> {
+    if (!options.redis) throw new HttpError(503, 'PASSKEYS_UNAVAILABLE', 'Passkey store unavailable');
+    const key = `passkey:auth:${input.challengeId}`;
+    const raw = await options.redis.get(key);
+    await options.redis.del(key);
+    if (!raw) throw new HttpError(400, 'INVALID_CHALLENGE', 'Passkey challenge expired');
+    const stored = JSON.parse(raw) as { userId: string; challenge: string };
+
+    const user = await User.findById(stored.userId).exec();
+    if (!user || user.isBot) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'Account not found');
+    }
+    const passkey = (user.passkeys ?? []).find((p) => p.credentialId === input.credentialId);
+    if (!passkey) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey not recognized');
+    }
+
+    const clientDataBuf = fromB64Url(input.clientDataJSON);
+    let clientData: { challenge?: string; type?: string };
+    try {
+      clientData = JSON.parse(clientDataBuf.toString('utf8')) as { challenge?: string; type?: string };
+    } catch {
+      throw new HttpError(400, 'INVALID_CHALLENGE', 'Malformed clientDataJSON');
+    }
+    if (clientData.type !== 'webauthn.get' || clientData.challenge !== stored.challenge) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey challenge verification failed');
+    }
+
+    const authDataBuf = fromB64Url(input.authenticatorData);
+    if (authDataBuf.length < 37 || (authDataBuf[32]! & 0x01) === 0) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'User presence bit missing');
+    }
+    const clientDataHash = crypto.createHash('sha256').update(clientDataBuf).digest();
+    const signedData = Buffer.concat([authDataBuf, clientDataHash]);
+    const sigBuf = fromB64Url(input.signature);
+    const pubKey = crypto.createPublicKey({
+      key: Buffer.from(passkey.publicKeySpki, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+    const verified = crypto.verify('sha256', signedData, pubKey, sigBuf);
+    if (!verified) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey signature verification failed');
+    }
+
+    const userId = user._id.toString();
+    await tokens.issueRefresh(res, userId, { req });
+    return {
+      user: await toPublicWithAvatar(user),
+      accessToken: tokens.signAccess(userId),
+    };
+  }
+
   return {
     register,
     login,
@@ -474,6 +645,11 @@ export function createAuthService(
     listSessions,
     revokeSession,
     revokeOtherSessions,
+    createPasskeyRegisterOptions,
+    registerPasskey,
+    removePasskey,
+    createPasskeyLoginOptions,
+    loginWithPasskey,
     signAccess: tokens.signAccess,
     issueRefresh: tokens.issueRefresh,
   };

@@ -9,6 +9,9 @@ export interface ChatLockConfig {
   pinSaltB64: string;
   pinHashB64: string;
   webauthnCredentialId?: string;
+  secretCodeSaltB64?: string;
+  secretCodeHashB64?: string;
+  hideLockedChats?: boolean;
 }
 
 function bytesToB64(bytes: Uint8Array): string {
@@ -71,6 +74,15 @@ export function getChatLockConfig(userId: string): ChatLockConfig | null {
         pinHashB64: parsed.pinHashB64,
         ...(typeof parsed.webauthnCredentialId === 'string'
           ? { webauthnCredentialId: parsed.webauthnCredentialId }
+          : {}),
+        ...(typeof parsed.secretCodeSaltB64 === 'string'
+          ? { secretCodeSaltB64: parsed.secretCodeSaltB64 }
+          : {}),
+        ...(typeof parsed.secretCodeHashB64 === 'string'
+          ? { secretCodeHashB64: parsed.secretCodeHashB64 }
+          : {}),
+        ...(typeof parsed.hideLockedChats === 'boolean'
+          ? { hideLockedChats: parsed.hideLockedChats }
           : {}),
       };
     }
@@ -215,6 +227,49 @@ export async function verifyBiometricUnlock(userId: string): Promise<boolean> {
     },
   });
   return Boolean(assertion);
+}
+
+export async function setupChatLockSecretCode(
+  userId: string,
+  code: string,
+  hideLockedChats: boolean,
+): Promise<void> {
+  const existing = getChatLockConfig(userId);
+  if (!existing) throw new Error('Set a chat lock PIN first');
+  const trimmed = code.trim().toLowerCase();
+  if (trimmed.length < 3 || trimmed.length > 32) {
+    throw new Error('Secret code must be 3 to 32 characters');
+  }
+  const salt = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(salt);
+  const hash = await derivePinHash(trimmed, salt);
+  if (typeof window !== 'undefined' && userId) {
+    window.localStorage.setItem(
+      `${STORAGE_PREFIX}${userId}`,
+      JSON.stringify({
+        ...existing,
+        secretCodeSaltB64: bytesToB64(salt),
+        secretCodeHashB64: bytesToB64(hash),
+        hideLockedChats,
+      }),
+    );
+  }
+}
+
+export async function verifyChatLockSecretCode(
+  userId: string,
+  candidate: string,
+): Promise<boolean> {
+  const cfg = getChatLockConfig(userId);
+  if (!cfg?.secretCodeSaltB64 || !cfg.secretCodeHashB64) return false;
+  const trimmed = candidate.trim().toLowerCase();
+  if (!trimmed) return false;
+  const actual = await derivePinHash(trimmed, b64ToBytes(cfg.secretCodeSaltB64));
+  return timingSafeEqual(actual, b64ToBytes(cfg.secretCodeHashB64));
+}
+
+export function shouldHideLockedChats(userId: string): boolean {
+  return Boolean(getChatLockConfig(userId)?.hideLockedChats);
 }
 
 interface ChatLockStoreState {

@@ -49,6 +49,7 @@ export function createStoryService({
       stickerOverlay: doc.stickerOverlay ?? null,
       musicLabel: doc.musicLabel ?? null,
       privacy: doc.privacy,
+      mentionedUserIds: (doc.mentionedUserIds ?? []).map((id) => id.toString()),
       albumName: doc.albumName ?? null,
       viewCount: doc.viewers.length,
       viewedByMe: doc.viewers.some((v) => v.userId.toString() === viewerId),
@@ -97,7 +98,7 @@ export function createStoryService({
   }
 
   function canViewStory(
-    doc: Pick<StoryDocument, 'authorId' | 'channelId' | 'privacy'>,
+    doc: Pick<StoryDocument, 'authorId' | 'channelId' | 'privacy' | 'excludedUserIds' | 'allowedUserIds' | 'mentionedUserIds'>,
     author: Pick<UserDocument, '_id' | 'isDemo' | 'demoPairId' | 'contactUserIds' | 'closeFriendIds' | 'blockedUserIds'>,
     viewerDoc: ViewerLean,
     viewerDirectPeerIds: Set<string>,
@@ -120,23 +121,34 @@ export function createStoryService({
     if (author.blockedUserIds?.some((b) => b.toString() === viewerId)) return false;
     if (viewerDoc.isDemo && author.isDemo) return true;
 
+    if (doc.mentionedUserIds?.some((id) => id.toString() === viewerId)) {
+      return true;
+    }
     if (doc.privacy === 'close_friends') {
       return Boolean(author.closeFriendIds?.some((id) => id.toString() === viewerId));
     }
+    if (doc.privacy === 'only_share_with') {
+      return Boolean(doc.allowedUserIds?.some((id) => id.toString() === viewerId));
+    }
 
-    // Personal statuses (including legacy privacy === 'everyone') require WhatsApp-style mutual contacts or direct chat.
+    // Personal statuses (including legacy privacy === 'everyone' and 'contacts_except') require mutual contacts or direct chat.
     const viewerHasAuthor =
       Boolean(viewerDoc.contactUserIds?.some((id) => id.toString() === authorId)) ||
       viewerDirectPeerIds.has(authorId);
     const authorHasViewer =
       Boolean(author.contactUserIds?.some((id) => id.toString() === viewerId)) ||
       viewerDirectPeerIds.has(authorId);
-    return viewerHasAuthor && authorHasViewer;
+    if (!(viewerHasAuthor && authorHasViewer)) return false;
+
+    if (doc.privacy === 'contacts_except') {
+      if (doc.excludedUserIds?.some((id) => id.toString() === viewerId)) return false;
+    }
+    return true;
   }
 
   async function assertCanInteractWithStory(
     actorId: string,
-    doc: Pick<StoryDocument, 'authorId' | 'channelId' | 'privacy'>,
+    doc: Pick<StoryDocument, 'authorId' | 'channelId' | 'privacy' | 'excludedUserIds' | 'allowedUserIds' | 'mentionedUserIds'>,
   ): Promise<void> {
     if (doc.authorId.toString() === actorId) return;
     const actorOid = parseObjectId(actorId, 'user ID');
@@ -171,10 +183,16 @@ export function createStoryService({
     const viewerDoc = await User.findById(viewerOid, {
       contactUserIds: 1,
       blockedUserIds: 1,
+      mutedStatusUserIds: 1,
       isDemo: 1,
       demoPairId: 1,
     }).lean();
     if (!viewerDoc) return [];
+    const mutedSet = new Set(
+      ((viewerDoc as { mutedStatusUserIds?: Types.ObjectId[] }).mutedStatusUserIds ?? []).map((id) =>
+        id.toString(),
+      ),
+    );
 
     const now = new Date();
     const filter: Record<string, unknown> = {
@@ -196,12 +214,14 @@ export function createStoryService({
       if (!channelDoc) return [];
     } else {
       filter.channelId = null;
-      const [directPeers, closeFriendOwners, demoPeers] = await Promise.all([
+      const [directPeers, closeFriendOwners, demoPeers, allowedAuthors, mentionedAuthors] = await Promise.all([
         getDirectPeerIds(viewerOid),
         User.find({ closeFriendIds: viewerOid }, { _id: 1 }).lean(),
         viewerDoc.isDemo && viewerDoc.demoPairId
           ? User.find({ isDemo: true, demoPairId: viewerDoc.demoPairId }, { _id: 1 }).lean()
           : Promise.resolve([]),
+        Story.distinct('authorId', { allowedUserIds: viewerOid, expiresAt: { $gt: now } }),
+        Story.distinct('authorId', { mentionedUserIds: viewerOid, expiresAt: { $gt: now } }),
       ]);
       viewerDirectPeerIds = directPeers;
       const candidateSet = new Set<string>([viewerId]);
@@ -209,6 +229,8 @@ export function createStoryService({
       for (const id of viewerDirectPeerIds) candidateSet.add(id);
       for (const u of closeFriendOwners) candidateSet.add(u._id.toString());
       for (const u of demoPeers) candidateSet.add(u._id.toString());
+      for (const id of allowedAuthors) candidateSet.add(String(id));
+      for (const id of mentionedAuthors) candidateSet.add(String(id));
       filter.authorId = { $in: Array.from(candidateSet).map((id) => new Types.ObjectId(id)) };
     }
     if (opts?.album) {
@@ -259,6 +281,7 @@ export function createStoryService({
           author: dto.author,
           stories: [dto],
           hasUnviewed: !dto.viewedByMe && aid !== viewerId,
+          muted: aid !== viewerId && mutedSet.has(aid),
         });
       }
     }
@@ -266,6 +289,7 @@ export function createStoryService({
     return Array.from(grouped.values()).sort((a, b) => {
       if (a.author.id === viewerId) return -1;
       if (b.author.id === viewerId) return 1;
+      if (Boolean(a.muted) !== Boolean(b.muted)) return a.muted ? 1 : -1;
       if (a.hasUnviewed !== b.hasUnviewed) return a.hasUnviewed ? -1 : 1;
       return 0;
     });
@@ -277,7 +301,7 @@ export function createStoryService({
     if (!author) throw new HttpError(404, 'NOT_FOUND', 'User not found');
 
     if (input.mediaKey) {
-      assertKeyOwnedBy(input.mediaKey, actorId, 'attachment');
+      assertKeyOwnedBy(input.mediaKey, actorId, input.kind === 'audio' ? 'voice' : 'attachment');
     }
 
     let channelOid = null;
@@ -306,12 +330,39 @@ export function createStoryService({
       stickerOverlay: input.stickerOverlay ?? null,
       musicLabel: input.musicLabel ?? null,
       privacy: input.privacy,
+      excludedUserIds: (input.excludedUserIds ?? []).map((id) => parseObjectId(id, 'excluded user ID')),
+      allowedUserIds: (input.allowedUserIds ?? []).map((id) => parseObjectId(id, 'allowed user ID')),
+      mentionedUserIds: Array.from(new Set(input.mentionedUserIds ?? []))
+        .filter((id) => id !== actorId)
+        .map((id) => parseObjectId(id, 'mentioned user ID')),
       albumName: input.albumName ?? null,
       publishAt,
       expiresAt,
       viewers: [],
       reactions: [],
     });
+
+    // Notify privately mentioned users via DM.
+    if (doc.mentionedUserIds.length > 0 && !channelOid) {
+      for (const targetOid of doc.mentionedUserIds) {
+        const targetId = targetOid.toString();
+        try {
+          const { conversation } = await conversationService.createDirect(actorId, targetId);
+          const { message, created } = await messageService.create({
+            conversationId: conversation.id,
+            senderId: actorId,
+            clientId: crypto.randomUUID(),
+            type: 'text',
+            text: `Mentioned you in their status${input.text ? `: "${input.text.slice(0, 80)}"` : ''}`,
+          });
+          if (created) {
+            emitter.toConversation(conversation.id, 'message:new', message);
+          }
+        } catch {
+          // Ignore blocked or unavailable mentioned users.
+        }
+      }
+    }
 
     const [mediaUrls, avatarUrls] = await Promise.all([
       storage && doc.mediaKey ? storage.getDownloadUrls([doc.mediaKey]) : Promise.resolve(new Map<string, string>()),
@@ -437,6 +488,27 @@ export function createStoryService({
     await Story.deleteOne({ _id: doc._id }).exec();
   }
 
+  async function muteAuthor(actorId: string, targetUserId: string): Promise<void> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const targetOid = parseObjectId(targetUserId, 'target user ID');
+    if (actorOid.toString() === targetOid.toString()) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot mute your own status');
+    }
+    await User.updateOne(
+      { _id: actorOid },
+      { $addToSet: { mutedStatusUserIds: targetOid } },
+    ).exec();
+  }
+
+  async function unmuteAuthor(actorId: string, targetUserId: string): Promise<void> {
+    const actorOid = parseObjectId(actorId, 'user ID');
+    const targetOid = parseObjectId(targetUserId, 'target user ID');
+    await User.updateOne(
+      { _id: actorOid },
+      { $pull: { mutedStatusUserIds: targetOid } },
+    ).exec();
+  }
+
   return {
     listFeed,
     create,
@@ -445,6 +517,8 @@ export function createStoryService({
     toggleReaction,
     replyToStory,
     remove,
+    muteAuthor,
+    unmuteAuthor,
   };
 }
 

@@ -23,11 +23,16 @@ export function ChannelsSidebar({
 }) {
   const pathname = usePathname();
   const [localFilter, setLocalFilter] = useState<ChannelFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('');
   const activeFilter = filterMode ?? localFilter;
   const q = search.trim();
+  const qs = new URLSearchParams();
+  if (q) qs.set('q', q);
+  if (categoryFilter) qs.set('category', categoryFilter);
+  const queryString = qs.toString();
   const { data: channels = [], isLoading } = useQuery<ChannelDTO[]>({
-    queryKey: ['channels', q],
-    queryFn: () => apiFetch<ChannelDTO[]>(`/api/channels${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    queryKey: ['channels', q, categoryFilter],
+    queryFn: () => apiFetch<ChannelDTO[]>(`/api/channels${queryString ? `?${queryString}` : ''}`),
     staleTime: 15_000,
   });
 
@@ -62,6 +67,24 @@ export function ChannelsSidebar({
           ))}
         </div>
       ) : null}
+
+      <div className="relay-scroll flex items-center gap-1 overflow-x-auto px-3 pb-2">
+        {(['', 'news', 'tech', 'sports', 'entertainment', 'education', 'lifestyle'] as const).map((cat) => (
+          <button
+            key={cat || 'all-cat'}
+            type="button"
+            onClick={() => setCategoryFilter(cat)}
+            className={cn(
+              'shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium capitalize transition-colors',
+              categoryFilter === cat
+                ? 'border-primary bg-primary/15 text-primary'
+                : 'border-border text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {cat || 'All topics'}
+          </button>
+        ))}
+      </div>
 
       {isLoading ? (
         <p className="px-4 py-8 text-center text-xs text-muted-foreground">Loading channels…</p>
