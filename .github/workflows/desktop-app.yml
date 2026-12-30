@@ -1,0 +1,95 @@
+name: Build Desktop App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            script: dist:win
+            artifact: Relay-Windows-Desktop
+          - os: macos-latest
+            platform: macos
+            script: dist:mac
+            artifact: Relay-macOS-Desktop
+          - os: ubuntu-latest
+            platform: linux
+            script: dist:linux
+            artifact: Relay-Linux-Desktop
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+
+      - name: Syntax check Electron scripts
+        working-directory: desktop
+        run: npm run check
+
+      - name: Build ${{ matrix.artifact }}
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run ${{ matrix.script }}
+
+      - name: Stage canonical release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf desktop/release-assets
+          mkdir -p desktop/release-assets
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            setup_file=$(ls desktop/dist/*Setup*.exe | head -n 1)
+            portable_file=$(ls desktop/dist/*Portable*.exe | head -n 1)
+            cp "$setup_file" desktop/release-assets/Relay-Windows-Setup.exe
+            cp "$portable_file" desktop/release-assets/Relay-Windows-Portable.exe
+          elif [ "${{ matrix.platform }}" = "macos" ]; then
+            dmg_file=$(ls desktop/dist/*.dmg | head -n 1)
+            cp "$dmg_file" desktop/release-assets/Relay-macOS.dmg
+          else
+            appimage_file=$(ls desktop/dist/*.AppImage | head -n 1)
+            cp "$appimage_file" desktop/release-assets/Relay-Linux.AppImage
+          fi
+          ls -lh desktop/release-assets/
+
+      - name: Upload ${{ matrix.artifact }} Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: desktop/release-assets/*
+
+      - name: Publish to GitHub Release v1.0.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release create v1.0.0 \
+              --title "Relay v1.0.0" \
+              --notes "Official Relay desktop (Windows, macOS, Linux) and Android APK releases." \
+              --latest || true
+          fi
+          gh release upload v1.0.0 desktop/release-assets/* --clobber

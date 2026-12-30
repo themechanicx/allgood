@@ -1,0 +1,33 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('RelayNative', {
+  isNativeApp: () => true,
+  getFcmToken: () => '',
+  consumePendingShare: () => '',
+  startBackgroundConnection: (streamToken) => {
+    ipcRenderer.send('relay:start-bg', String(streamToken || ''));
+  },
+  stopBackgroundConnection: () => {
+    ipcRenderer.send('relay:stop-bg');
+  },
+  isBackgroundConnected: () => Boolean(ipcRenderer.sendSync('relay:is-bg-connected')),
+  getNativeDiagnostics: () => String(ipcRenderer.sendSync('relay:get-diagnostics') || '{}'),
+  openCallPermissionSettings: () => {
+    ipcRenderer.send('relay:open-notification-settings');
+  },
+  triggerTestIncomingCall: () => {
+    ipcRenderer.send('relay:test-call', 0);
+  },
+  triggerDelayedTestCall: (delayMs) => {
+    ipcRenderer.send('relay:test-call', Number(delayMs) || 0);
+  },
+  dismissIncomingCall: (callId) => {
+    ipcRenderer.send('relay:dismiss-call', String(callId || ''));
+  },
+  startGoogleSignIn: (mode) => {
+    ipcRenderer.send('relay:start-google-signin', mode === 'merge' ? 'merge' : 'login');
+  },
+  consumePendingGoogleAuth: () => String(ipcRenderer.sendSync('relay:consume-google-auth') || ''),
+});

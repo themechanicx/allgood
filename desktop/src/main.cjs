@@ -1,0 +1,920 @@
+'use strict';
+
+const fs = require('node:fs');
+const https = require('node:https');
+const path = require('node:path');
+const {
+  app,
+  BrowserWindow,
+  Notification,
+  Tray,
+  Menu,
+  ipcMain,
+  shell,
+  session,
+  desktopCapturer,
+  nativeImage,
+  safeStorage,
+  screen,
+} = require('electron');
+
+const WEB_ORIGIN = 'https://relay-two-woad.vercel.app';
+const START_URL = `${WEB_ORIGIN}/chat`;
+const API_BASE = 'https://relay-server-dq37.onrender.com';
+const STREAM_URL = `${API_BASE}/api/push/stream`;
+
+const BACKOFFS_MS = [2000, 4000, 8000, 15000];
+const MAX_HANDLED_CALLS = 64;
+const CALL_POPUP_AUTO_CLOSE_MS = 45000;
+const SSE_SOCKET_TIMEOUT_MS = 65000;
+
+let mainWindow = null;
+let callWindow = null;
+let tray = null;
+let isQuitting = false;
+let shownTrayHint = false;
+
+let activeRequest = null;
+let activeToken = '';
+let reconnectTimer = null;
+let reconnectAttempt = 0;
+let sseRunning = false;
+let sseConnected = false;
+let lastError = '';
+let lastConnectedAt = 0;
+
+let currentPopupCallId = '';
+let callAutoCloseTimer = null;
+let pendingGoogleAuth = null;
+
+const handledCallIds = new Set();
+
+function assetPath(fileName) {
+  return path.join(__dirname, '..', 'assets', fileName);
+}
+
+function getConfigPath() {
+  return path.join(app.getPath('userData'), 'relay-config.json');
+}
+
+function readConfig() {
+  try {
+    const raw = fs.readFileSync(getConfigPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    let streamToken = '';
+    if (typeof parsed.streamTokenEnc === 'string' && parsed.streamTokenEnc) {
+      if (safeStorage.isEncryptionAvailable()) {
+        try {
+          streamToken = safeStorage.decryptString(Buffer.from(parsed.streamTokenEnc, 'base64'));
+        } catch {
+          streamToken = '';
+        }
+      }
+    } else if (typeof parsed.streamToken === 'string') {
+      streamToken = parsed.streamToken;
+    }
+    return {
+      streamToken,
+      openAtLogin: typeof parsed.openAtLogin === 'boolean' ? parsed.openAtLogin : true,
+      hasInitializedLoginItem: Boolean(parsed.hasInitializedLoginItem),
+    };
+  } catch {
+    return {
+      streamToken: '',
+      openAtLogin: true,
+      hasInitializedLoginItem: false,
+    };
+  }
+}
+
+function writeConfig(next) {
+  try {
+    const dir = path.dirname(getConfigPath());
+    fs.mkdirSync(dir, { recursive: true });
+    const payload = {
+      openAtLogin: Boolean(next.openAtLogin),
+      hasInitializedLoginItem: true,
+    };
+    const token = typeof next.streamToken === 'string' ? next.streamToken.trim() : '';
+    if (token) {
+      if (safeStorage.isEncryptionAvailable()) {
+        payload.streamTokenEnc = safeStorage.encryptString(token).toString('base64');
+      } else {
+        payload.streamToken = token;
+      }
+    }
+    fs.writeFileSync(getConfigPath(), JSON.stringify(payload, null, 2), 'utf8');
+  } catch {
+    // Ignore write failures in read-only environments.
+  }
+}
+
+let appConfig = {
+  streamToken: '',
+  openAtLogin: true,
+  hasInitializedLoginItem: false,
+};
+
+function extractJwtSub(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length < 2) return '';
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const json = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+    return typeof json.sub === 'string' ? json.sub : '';
+  } catch {
+    return '';
+  }
+}
+
+function markCallHandled(callId) {
+  const clean = String(callId || '').trim();
+  if (!clean) return;
+  if (handledCallIds.has(clean)) return;
+  if (handledCallIds.size >= MAX_HANDLED_CALLS) {
+    const oldest = handledCallIds.values().next().value;
+    handledCallIds.delete(oldest);
+  }
+  handledCallIds.add(clean);
+}
+
+function wasCallHandled(callId) {
+  const clean = String(callId || '').trim();
+  return clean ? handledCallIds.has(clean) : false;
+}
+
+function isMainWindowActive() {
+  return Boolean(
+    mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isMinimized() &&
+      mainWindow.isFocused(),
+  );
+}
+
+function showAndFocusMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function closeCallPopup() {
+  if (callAutoCloseTimer) {
+    clearTimeout(callAutoCloseTimer);
+    callAutoCloseTimer = null;
+  }
+  currentPopupCallId = '';
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.flashFrame(false);
+  }
+  if (callWindow && !callWindow.isDestroyed()) {
+    try {
+      callWindow.destroy();
+    } catch {
+      // Ignore destroy race.
+    }
+  }
+  callWindow = null;
+}
+
+function openIncomingCallPopup(payload) {
+  const callId = String(payload.callId || `call-${Date.now()}`).trim();
+  const isTest = callId.startsWith('test-');
+  if (!isTest && wasCallHandled(callId)) return;
+  if (callWindow && !callWindow.isDestroyed() && currentPopupCallId === callId) return;
+  if (!isTest && isMainWindowActive()) return;
+
+  closeCallPopup();
+  currentPopupCallId = callId;
+
+  const display = screen.getPrimaryDisplay();
+  const area = display.workArea;
+  const popupWidth = 360;
+  const popupHeight = 192;
+  const x = area.x + area.width - popupWidth - 18;
+  const y = area.y + area.height - popupHeight - 18;
+
+  callWindow = new BrowserWindow({
+    width: popupWidth,
+    height: popupHeight,
+    x,
+    y,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: false,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: '#00000000',
+    icon: assetPath('icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'call-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  callWindow.setAlwaysOnTop(true, 'screen-saver');
+  callWindow.loadFile(path.join(__dirname, 'incoming-call.html'));
+  callWindow.webContents.once('did-finish-load', () => {
+    if (!callWindow || callWindow.isDestroyed()) return;
+    callWindow.webContents.send('call:data', {
+      callId,
+      callerName: String(payload.callerName || 'Relay Caller'),
+      kind: payload.kind === 'video' ? 'video' : 'audio',
+      convId: String(payload.convId || ''),
+      userId: String(payload.userId || ''),
+      rejectToken: String(payload.rejectToken || ''),
+    });
+    callWindow.showInactive();
+    callWindow.moveTop();
+  });
+
+  callWindow.on('closed', () => {
+    callWindow = null;
+    if (callAutoCloseTimer) {
+      clearTimeout(callAutoCloseTimer);
+      callAutoCloseTimer = null;
+    }
+    currentPopupCallId = '';
+  });
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.flashFrame(true);
+  }
+
+  callAutoCloseTimer = setTimeout(() => {
+    closeCallPopup();
+  }, CALL_POPUP_AUTO_CLOSE_MS);
+}
+
+function showOsNotification({ title, body, urlPath }) {
+  if (!Notification.isSupported()) return;
+  const safePath =
+    typeof urlPath === 'string' && urlPath.startsWith('/') && !urlPath.startsWith('//')
+      ? urlPath
+      : '/chat';
+  const notif = new Notification({
+    title: String(title || 'Relay'),
+    body: String(body || 'New message'),
+    icon: assetPath('icon.png'),
+    silent: false,
+  });
+  notif.on('click', () => {
+    showAndFocusMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed() && safePath) {
+      mainWindow.loadURL(`${WEB_ORIGIN}${safePath}`);
+    }
+  });
+  notif.show();
+}
+
+function handleSseEvent(data) {
+  const type = String(data.type || '');
+  if (type === 'call_invite') {
+    openIncomingCallPopup({
+      callId: data.callId || `call-${Date.now()}`,
+      callerName: data.callerName || 'Relay Caller',
+      kind: data.kind || 'audio',
+      convId: data.conversationId || '',
+      userId: data.userId || '',
+      rejectToken: data.rejectToken || '',
+    });
+    return;
+  }
+
+  if (type === 'call_dismiss') {
+    const dismissId = String(data.callId || '').trim();
+    markCallHandled(dismissId);
+    if (!dismissId || currentPopupCallId === dismissId) {
+      closeCallPopup();
+    }
+    return;
+  }
+
+  if (type === 'call_ended') {
+    const endedId = String(data.callId || '').trim();
+    const alreadyHandled = wasCallHandled(endedId);
+    markCallHandled(endedId);
+    if (!endedId || currentPopupCallId === endedId) {
+      closeCallPopup();
+    }
+    if (!alreadyHandled) {
+      showOsNotification({
+        title: data.title || 'Missed call',
+        body: data.body || 'Missed call on Relay',
+        urlPath: data.url || '/chat',
+      });
+    }
+    return;
+  }
+
+  if (type !== 'test' && isMainWindowActive()) return;
+  showOsNotification({
+    title: data.title || 'Relay',
+    body: data.body || 'New message',
+    urlPath: data.url || '/chat',
+  });
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function destroyActiveRequest() {
+  if (activeRequest) {
+    try {
+      activeRequest.destroy();
+    } catch {
+      // Ignore socket close race.
+    }
+    activeRequest = null;
+  }
+}
+
+function scheduleReconnect() {
+  if (!sseRunning || !appConfig.streamToken) return;
+  clearReconnectTimer();
+  const delay = BACKOFFS_MS[Math.min(reconnectAttempt, BACKOFFS_MS.length - 1)];
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectSseLoop();
+  }, delay);
+}
+
+function connectSseLoop() {
+  if (!sseRunning) return;
+  const token = String(appConfig.streamToken || '').trim();
+  if (!token) {
+    sseRunning = false;
+    sseConnected = false;
+    updateTrayMenu();
+    return;
+  }
+
+  destroyActiveRequest();
+  activeToken = token;
+
+  let settled = false;
+  let lineBuffer = '';
+
+  const finishAttempt = (errText, shouldRetry) => {
+    if (settled) return;
+    settled = true;
+    activeRequest = null;
+    sseConnected = false;
+    if (errText) lastError = errText;
+    updateTrayMenu();
+    if (shouldRetry && sseRunning) {
+      scheduleReconnect();
+    }
+  };
+
+  const parsedUrl = new URL(STREAM_URL);
+  const req = https.request(
+    {
+      protocol: parsedUrl.protocol,
+      hostname: parsedUrl.hostname,
+      port: parsedUrl.port || 443,
+      path: `${parsedUrl.pathname}${parsedUrl.search}`,
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'text/event-stream',
+        'Accept-Encoding': 'identity',
+        'Cache-Control': 'no-cache',
+      },
+    },
+    (res) => {
+      const status = res.statusCode || 0;
+      if (status === 401 || status === 403) {
+        res.resume();
+        appConfig.streamToken = '';
+        writeConfig(appConfig);
+        sseRunning = false;
+        finishAttempt(`HTTP ${status} (sign in again)`, false);
+        return;
+      }
+
+      if (status !== 200) {
+        res.resume();
+        finishAttempt(`HTTP ${status}`, true);
+        return;
+      }
+
+      reconnectAttempt = 0;
+      sseConnected = true;
+      lastError = '';
+      lastConnectedAt = Date.now();
+      updateTrayMenu();
+
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        lineBuffer += chunk;
+        const lines = lineBuffer.split(/\r?\n/);
+        lineBuffer = lines.pop() || '';
+        for (const rawLine of lines) {
+          if (rawLine.startsWith('data:')) {
+            const jsonStr = rawLine.slice(5).trim();
+            if (jsonStr.startsWith('{')) {
+              try {
+                const payload = JSON.parse(jsonStr);
+                handleSseEvent(payload);
+              } catch {
+                // Ignore malformed SSE event payloads.
+              }
+            }
+          }
+        }
+      });
+
+      res.on('end', () => finishAttempt('Stream closed', true));
+      res.on('error', (err) => finishAttempt(err.message || 'Stream error', true));
+    },
+  );
+
+  req.setTimeout(SSE_SOCKET_TIMEOUT_MS, () => {
+    req.destroy(new Error('Stream heartbeat timeout'));
+  });
+
+  req.on('error', (err) => {
+    finishAttempt(err.message || 'Connection error', true);
+  });
+
+  activeRequest = req;
+  req.end();
+}
+
+function startSseStream(streamToken) {
+  const clean = String(streamToken || '').trim();
+  if (clean.length < 16) return;
+
+  const currentSub = extractJwtSub(activeToken);
+  const nextSub = extractJwtSub(clean);
+  const userChanged =
+    Boolean(activeToken) &&
+    activeToken !== clean &&
+    (currentSub !== nextSub || !currentSub);
+
+  appConfig.streamToken = clean;
+  writeConfig(appConfig);
+
+  if (sseRunning && sseConnected && !userChanged) {
+    activeToken = clean;
+    updateTrayMenu();
+    return;
+  }
+
+  sseRunning = true;
+  reconnectAttempt = 0;
+  clearReconnectTimer();
+  destroyActiveRequest();
+  connectSseLoop();
+  updateTrayMenu();
+}
+
+function stopSseStream() {
+  appConfig.streamToken = '';
+  writeConfig(appConfig);
+  activeToken = '';
+  sseRunning = false;
+  sseConnected = false;
+  lastError = '';
+  clearReconnectTimer();
+  destroyActiveRequest();
+  closeCallPopup();
+  updateTrayMenu();
+}
+
+function postRejectPush(callId, userId, rejectToken) {
+  if (!callId || !userId || !rejectToken || callId.startsWith('test-')) return;
+  try {
+    const encodedId = encodeURIComponent(callId);
+    const body = JSON.stringify({ userId, rejectToken });
+    const parsedUrl = new URL(`${API_BASE}/api/calls/${encodedId}/reject-push`);
+    const req = https.request({
+      protocol: parsedUrl.protocol,
+      hostname: parsedUrl.hostname,
+      port: parsedUrl.port || 443,
+      path: parsedUrl.pathname,
+      method: 'POST',
+      timeout: 8000,
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+    });
+    req.on('error', () => {});
+    req.write(body);
+    req.end();
+  } catch {
+    // Ignore reject-push network errors.
+  }
+}
+
+function deliverGoogleAuthCode(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'relay:' || parsed.hostname !== 'google-callback') return false;
+    const code = (parsed.searchParams.get('code') || '').trim();
+    const mode = parsed.searchParams.get('mode') === 'merge' ? 'merge' : 'login';
+    if (!code) return false;
+
+    pendingGoogleAuth = { code, mode };
+    showAndFocusMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+      const script = `(function(){ if (typeof window.__relayCompleteNativeGoogleAuth === 'function') { window.__relayCompleteNativeGoogleAuth(${JSON.stringify(code)}, ${JSON.stringify(mode)}); return true; } return false; })()`;
+      mainWindow.webContents
+        .executeJavaScript(script)
+        .then((delivered) => {
+          if (delivered && pendingGoogleAuth?.code === code) {
+            pendingGoogleAuth = null;
+          }
+        })
+        .catch(() => {});
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractRelayUrlFromArgv(argv) {
+  if (!Array.isArray(argv)) return '';
+  return argv.find((arg) => typeof arg === 'string' && arg.startsWith('relay://')) || '';
+}
+
+function applyLoginItemSetting(openAtLogin) {
+  appConfig.openAtLogin = Boolean(openAtLogin);
+  writeConfig(appConfig);
+  if (app.isPackaged) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: appConfig.openAtLogin });
+    } catch {
+      // Ignore platform login item errors.
+    }
+  }
+  updateTrayMenu();
+}
+
+function getBackgroundStatusLabel() {
+  if (sseConnected) return 'Background Calls: Connected';
+  if (!appConfig.streamToken) return 'Background Calls: Waiting for sign-in';
+  return 'Background Calls: Reconnecting...';
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: 'Open Relay',
+      click: () => showAndFocusMainWindow(),
+    },
+    {
+      label: getBackgroundStatusLabel(),
+      enabled: false,
+    },
+    { type: 'separator' },
+    {
+      label: 'Start Relay at Login',
+      type: 'checkbox',
+      checked: appConfig.openAtLogin,
+      click: (item) => applyLoginItemSetting(item.checked),
+    },
+    {
+      label: 'Test Incoming Call',
+      click: () =>
+        openIncomingCallPopup({
+          callId: `test-${Date.now()}`,
+          callerName: 'Relay Test Call',
+          kind: 'video',
+          convId: '',
+          userId: '',
+          rejectToken: '',
+        }),
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit Relay',
+      click: () => {
+        isQuitting = true;
+        stopSseStreamWithoutClearingToken();
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function stopSseStreamWithoutClearingToken() {
+  sseRunning = false;
+  sseConnected = false;
+  clearReconnectTimer();
+  destroyActiveRequest();
+  closeCallPopup();
+}
+
+function createTray() {
+  let iconImg = nativeImage.createFromPath(assetPath('icon.png'));
+  if (!iconImg.isEmpty()) {
+    iconImg = iconImg.resize({ width: 16, height: 16 });
+  }
+  tray = new Tray(iconImg);
+  tray.setToolTip('Relay');
+  tray.on('click', () => showAndFocusMainWindow());
+  tray.on('double-click', () => showAndFocusMainWindow());
+  updateTrayMenu();
+}
+
+function configurePermissions() {
+  const defaultSession = session.defaultSession;
+  const allowedPermissions = new Set([
+    'media',
+    'notifications',
+    'display-capture',
+    'mediaKeySystem',
+    'clipboard-read',
+    'clipboard-sanitized-write',
+    'geolocation',
+  ]);
+
+  defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    const reqUrl = details?.requestingUrl || '';
+    const isRelayOrigin = !reqUrl || reqUrl.startsWith(WEB_ORIGIN);
+    callback(isRelayOrigin && allowedPermissions.has(permission));
+  });
+
+  defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+      if (!sources.length) {
+        callback({});
+        return;
+      }
+      try {
+        callback({ video: sources[0], audio: 'loopback' });
+      } catch {
+        callback({ video: sources[0] });
+      }
+    } catch {
+      callback({});
+    }
+  });
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 420,
+    minHeight: 600,
+    backgroundColor: '#0B1018',
+    icon: assetPath('icon.png'),
+    autoHideMenuBar: true,
+    title: 'Relay',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+
+  const currentUa = mainWindow.webContents.getUserAgent();
+  if (!currentUa.includes('RelayDesktop/')) {
+    mainWindow.webContents.setUserAgent(`${currentUa} RelayDesktop/1.0`);
+  }
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(url).catch(() => {});
+      }
+    } catch {
+      // Ignore invalid popup URLs.
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.on('close', (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    mainWindow.hide();
+    if (!shownTrayHint) {
+      shownTrayHint = true;
+      showOsNotification({
+        title: 'Relay is still running',
+        body: 'Minimized to system tray so incoming calls and messages still arrive.',
+        urlPath: '/chat',
+      });
+    }
+  });
+
+  mainWindow.on('focus', () => {
+    mainWindow.flashFrame(false);
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (pendingGoogleAuth) {
+      const { code, mode } = pendingGoogleAuth;
+      const script = `(function(){ if (typeof window.__relayCompleteNativeGoogleAuth === 'function') { window.__relayCompleteNativeGoogleAuth(${JSON.stringify(code)}, ${JSON.stringify(mode)}); return true; } return false; })()`;
+      mainWindow.webContents
+        .executeJavaScript(script)
+        .then((delivered) => {
+          if (delivered && pendingGoogleAuth?.code === code) {
+            pendingGoogleAuth = null;
+          }
+        })
+        .catch(() => {});
+    }
+  });
+
+  mainWindow.loadURL(START_URL);
+}
+
+function registerIpcHandlers() {
+  ipcMain.on('relay:start-bg', (_event, streamToken) => {
+    startSseStream(streamToken);
+  });
+
+  ipcMain.on('relay:stop-bg', () => {
+    stopSseStream();
+  });
+
+  ipcMain.on('relay:is-bg-connected', (event) => {
+    event.returnValue = sseConnected;
+  });
+
+  ipcMain.on('relay:get-diagnostics', (event) => {
+    event.returnValue = JSON.stringify({
+      isNative: true,
+      connected: sseConnected,
+      hasToken: Boolean(appConfig.streamToken),
+      notificationsGranted: true,
+      canFullScreen: true,
+      canOverlay: true,
+      ignoringBatteryOpt: true,
+      lastError,
+      lastConnectedAt,
+    });
+  });
+
+  ipcMain.on('relay:open-notification-settings', () => {
+    if (process.platform === 'win32') {
+      shell.openExternal('ms-settings:notifications').catch(() => {});
+    } else if (process.platform === 'darwin') {
+      shell
+        .openExternal('x-apple.systempreferences:com.apple.preference.notifications')
+        .catch(() => {});
+    } else {
+      showAndFocusMainWindow();
+    }
+  });
+
+  ipcMain.on('relay:test-call', (_event, delayMs) => {
+    const safeDelay = Math.max(0, Math.min(15000, Number(delayMs) || 0));
+    setTimeout(() => {
+      openIncomingCallPopup({
+        callId: `test-${Date.now()}`,
+        callerName: safeDelay > 0 ? 'Relay Delayed Test' : 'Relay Test Call',
+        kind: 'video',
+        convId: '',
+        userId: '',
+        rejectToken: '',
+      });
+    }, safeDelay);
+  });
+
+  ipcMain.on('relay:dismiss-call', (_event, callId) => {
+    const clean = String(callId || '').trim();
+    markCallHandled(clean);
+    if (!clean || currentPopupCallId === clean) {
+      closeCallPopup();
+    }
+  });
+
+  ipcMain.on('relay:start-google-signin', (_event, mode) => {
+    const safeMode = mode === 'merge' ? 'merge' : 'login';
+    const url = `${WEB_ORIGIN}/auth/native-google?mode=${safeMode}`;
+    shell.openExternal(url).catch(() => {});
+  });
+
+  ipcMain.on('relay:consume-google-auth', (event) => {
+    if (!pendingGoogleAuth) {
+      event.returnValue = '';
+      return;
+    }
+    const raw = JSON.stringify(pendingGoogleAuth);
+    pendingGoogleAuth = null;
+    event.returnValue = raw;
+  });
+
+  ipcMain.on('call:answer', (_event, payload) => {
+    const callId = String(payload?.callId || '').trim();
+    const convId = String(payload?.convId || '').trim();
+    markCallHandled(callId);
+    closeCallPopup();
+    showAndFocusMainWindow();
+    if (!callId || callId.startsWith('test-')) return;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const targetPath = convId ? `/chat/${encodeURIComponent(convId)}` : '/chat';
+      const targetUrl = `${WEB_ORIGIN}${targetPath}?incomingCall=${encodeURIComponent(callId)}&autoAnswer=1`;
+      mainWindow.loadURL(targetUrl);
+    }
+  });
+
+  ipcMain.on('call:decline', (_event, payload) => {
+    const callId = String(payload?.callId || '').trim();
+    const userId = String(payload?.userId || '').trim();
+    const rejectToken = String(payload?.rejectToken || '').trim();
+    markCallHandled(callId);
+    closeCallPopup();
+    postRejectPush(callId, userId, rejectToken);
+  });
+}
+
+function registerProtocolClient() {
+  if (process.defaultApp && process.argv.length >= 2) {
+    app.setAsDefaultProtocolClient('relay', process.execPath, [path.resolve(process.argv[1])]);
+  } else {
+    app.setAsDefaultProtocolClient('relay');
+  }
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.relay.messenger');
+  }
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
+  app.on('second-instance', (_event, argv) => {
+    const deepLink = extractRelayUrlFromArgv(argv);
+    if (deepLink) {
+      deliverGoogleAuthCode(deepLink);
+    } else {
+      showAndFocusMainWindow();
+    }
+  });
+
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    deliverGoogleAuthCode(url);
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    stopSseStreamWithoutClearingToken();
+  });
+
+  app.on('activate', () => {
+    showAndFocusMainWindow();
+  });
+
+  app.on('window-all-closed', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+    }
+  });
+
+  app.whenReady().then(() => {
+    registerProtocolClient();
+    appConfig = readConfig();
+    if (!appConfig.hasInitializedLoginItem && app.isPackaged) {
+      applyLoginItemSetting(true);
+    }
+    configurePermissions();
+    registerIpcHandlers();
+    createTray();
+    createMainWindow();
+
+    const initialDeepLink = extractRelayUrlFromArgv(process.argv);
+    if (initialDeepLink) {
+      deliverGoogleAuthCode(initialDeepLink);
+    }
+
+    if (appConfig.streamToken) {
+      sseRunning = true;
+      connectSseLoop();
+    }
+  });
+}

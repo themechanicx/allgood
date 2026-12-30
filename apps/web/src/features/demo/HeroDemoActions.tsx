@@ -40,7 +40,7 @@ export function HeroDemoActions() {
           size="lg"
           disabled={starting}
           onClick={() => void handleStartDemo()}
-          className="min-h-12 rounded-full bg-white px-7 text-base font-semibold text-[#075E54] shadow-lg transition hover:bg-[#E8F5EC]"
+          className="min-h-11 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
         >
           {starting ? (
             <>
@@ -59,7 +59,7 @@ export function HeroDemoActions() {
           asChild
           variant="outline"
           size="lg"
-          className="min-h-12 rounded-full border-white/35 bg-white/10 px-7 text-base font-medium text-white backdrop-blur-xs hover:bg-white/20 hover:text-white"
+          className="min-h-11 rounded-full border-border bg-card px-6 text-sm font-medium text-foreground hover:bg-accent hover:text-foreground"
         >
           <Link href="/signup">
             Get Started
@@ -68,23 +68,23 @@ export function HeroDemoActions() {
         </Button>
       </div>
 
-      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-sm text-[#d3f6e0]">
+      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
         <button
           type="button"
           onClick={() => setRoomOpen(true)}
-          className="inline-flex items-center gap-1.5 font-medium text-[#25D366] underline-offset-4 transition-colors hover:text-white hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          className="inline-flex items-center gap-1.5 font-medium text-foreground underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <Sparkles className="size-3.5" aria-hidden="true" />
           Create Instant Room
         </button>
-        <span aria-hidden="true" className="text-white/40">
+        <span aria-hidden="true" className="text-border">
           ·
         </span>
         <span>
           Have an account?{' '}
           <Link
             href="/login"
-            className="font-semibold text-white underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            className="font-semibold text-foreground underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             Sign in
           </Link>

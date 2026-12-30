@@ -8,6 +8,9 @@ on:
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -36,8 +39,26 @@ jobs:
         working-directory: apps/android
         run: gradle assembleDebug --no-daemon
 
+      - name: Stage canonical APK
+        run: |
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk Relay-Android.apk
+          ls -lh Relay-Android.apk
+
       - name: Upload Relay APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Relay-Android-APK
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          path: Relay-Android.apk
+
+      - name: Publish APK to GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release create v1.0.0 \
+              --title "Relay v1.0.0" \
+              --notes "Official Relay desktop (Windows, macOS, Linux) and Android APK releases." \
+              --latest || true
+          fi
+          gh release upload v1.0.0 Relay-Android.apk --clobber
