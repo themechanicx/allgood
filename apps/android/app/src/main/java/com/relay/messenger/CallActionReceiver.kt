@@ -33,22 +33,12 @@ class CallActionReceiver : BroadcastReceiver() {
         private const val API_BASE = "https://relay-server-dq37.onrender.com"
 
         fun answerCall(context: Context, callId: String, convId: String) {
-            IncomingCallManager.stop(context)
-            val encodedCall = URLEncoder.encode(callId, "UTF-8")
-            val targetUrl = if (convId.isNotBlank()) {
-                "https://relay-two-woad.vercel.app/chat/$convId?incomingCall=$encodedCall&autoAnswer=1"
-            } else {
-                "https://relay-two-woad.vercel.app/chat?incomingCall=$encodedCall&autoAnswer=1"
-            }
-            val open = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(MainActivity.EXTRA_NAV_URL, targetUrl)
-            }
-            context.startActivity(open)
+            IncomingCallManager.markHandledAndStop(context, callId)
+            context.startActivity(MainActivity.createAnswerIntent(context, callId, convId))
         }
 
         fun declineCall(context: Context, callId: String, userId: String, rejectToken: String) {
-            IncomingCallManager.stop(context)
+            IncomingCallManager.markHandledAndStop(context, callId)
             if (callId.isBlank() || userId.isBlank() || rejectToken.isBlank()) return
             thread {
                 try {

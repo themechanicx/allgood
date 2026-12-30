@@ -38,6 +38,23 @@ class RelayBackgroundService : Service() {
         registerNetworkWatcher()
     }
 
+    private fun extractJwtSub(token: String): String {
+        return try {
+            val parts = token.split(".")
+            if (parts.size < 2) return ""
+            val payload = String(
+                android.util.Base64.decode(
+                    parts[1],
+                    android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+                ),
+                Charsets.UTF_8
+            )
+            JSONObject(payload).optString("sub", "")
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopWorker()
@@ -53,7 +70,11 @@ class RelayBackgroundService : Service() {
             return START_NOT_STICKY
         }
 
-        if (activeToken.isNotBlank() && activeToken != token) {
+        // Only reconnect if the stream isn't already healthy for this same user!
+        val currentSub = extractJwtSub(activeToken)
+        val nextSub = extractJwtSub(token)
+        val userChanged = activeToken.isNotBlank() && activeToken != token && (currentSub != nextSub || currentSub.isBlank())
+        if (userChanged || (!isConnected && activeToken != token)) {
             try {
                 activeConnection?.disconnect()
             } catch (_: Throwable) {

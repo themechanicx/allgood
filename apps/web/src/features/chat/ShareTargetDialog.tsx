@@ -49,8 +49,12 @@ declare global {
       getNativeDiagnostics?: () => string;
       openCallPermissionSettings?: () => void;
       triggerDelayedTestCall?: (delayMs: number) => void;
+      dismissIncomingCall?: (callId: string) => void;
+      startGoogleSignIn?: (mode: string) => void;
+      consumePendingGoogleAuth?: () => string;
     };
     __relayReceiveShare?: (rawJson: string) => void;
+    __relayCompleteNativeGoogleAuth?: (code: string, mode: string) => void;
   }
 }
 

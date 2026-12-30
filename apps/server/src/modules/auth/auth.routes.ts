@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   googleAuthSchema,
   loginSchema,
@@ -16,6 +17,7 @@ import {
 } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
+import { z } from 'zod';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
 import { requireFeatureEnabled } from '../../lib/resilience.js';
@@ -48,6 +50,42 @@ export function createAuthRouter({ redis, authService, requireAuth }: AuthRouter
       const { idToken } = req.body as GoogleAuthInput;
       const result = await authService.googleAuth(res, idToken, req);
       res.status(200).json(result);
+    }),
+  );
+
+  // Single-use 60s Redis handoff for Android Chrome Custom Tabs 1-tap Google account picker.
+  router.post(
+    '/google-handoff',
+    loginLimit,
+    validate(googleAuthSchema),
+    asyncHandler(async (req, res) => {
+      const { idToken } = req.body as GoogleAuthInput;
+      const code = crypto.randomBytes(24).toString('base64url');
+      await redis.set(`auth:ghandoff:${code}`, idToken, 'EX', 60);
+      res.status(200).json({ code });
+    }),
+  );
+
+  const googleHandoffConsumeSchema = z.object({
+    code: z.string().min(16).max(128),
+  });
+
+  router.post(
+    '/google-handoff/consume',
+    loginLimit,
+    validate(googleHandoffConsumeSchema),
+    asyncHandler(async (req, res) => {
+      const { code } = req.body as { code: string };
+      const key = `auth:ghandoff:${code}`;
+      const raw = await redis.get(key);
+      if (!raw) {
+        throw new HttpError(410, 'HANDOFF_EXPIRED', 'Google sign-in code expired or already used.');
+      }
+      const deleted = await redis.del(key);
+      if (deleted === 0) {
+        throw new HttpError(410, 'HANDOFF_EXPIRED', 'Google sign-in code expired or already used.');
+      }
+      res.status(200).json({ idToken: raw });
     }),
   );
 

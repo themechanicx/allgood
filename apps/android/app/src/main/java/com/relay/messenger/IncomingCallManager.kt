@@ -24,6 +24,7 @@ import androidx.core.app.Person
  */
 object IncomingCallManager {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val handledCallIds = LinkedHashSet<String>()
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var partialWakeLock: PowerManager.WakeLock? = null
@@ -31,6 +32,31 @@ object IncomingCallManager {
     @Volatile
     private var activeCallId: String? = null
     private var appContextRef: Context? = null
+
+    private const val MAX_HANDLED_CALL_IDS = 64
+
+    @Synchronized
+    fun wasHandled(callId: String): Boolean =
+        callId.isNotBlank() && handledCallIds.contains(callId)
+
+    @Synchronized
+    private fun recordHandled(callId: String) {
+        if (callId.isBlank()) return
+        handledCallIds.remove(callId)
+        handledCallIds.add(callId)
+        while (handledCallIds.size > MAX_HANDLED_CALL_IDS) {
+            val oldest = handledCallIds.iterator().next()
+            handledCallIds.remove(oldest)
+        }
+    }
+
+    @Synchronized
+    fun markHandledAndStop(context: Context, callId: String) {
+        recordHandled(callId)
+        if (callId.isBlank() || activeCallId == callId || activeCallId == null) {
+            stop(context)
+        }
+    }
 
     private val autoStopRunnable = Runnable {
         appContextRef?.let { stop(it) }
@@ -67,12 +93,9 @@ object IncomingCallManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val answerIntent = Intent(context, CallActionReceiver::class.java).apply {
-            action = CallActionReceiver.ACTION_ANSWER
-            putExtra(IncomingCallService.EXTRA_CALL_ID, callId)
-            putExtra(IncomingCallService.EXTRA_CONVERSATION_ID, convId)
-        }
-        val answerPending = PendingIntent.getBroadcast(
+        // Direct Activity PendingIntent avoids Android 12-15 notification trampoline blocks!
+        val answerIntent = MainActivity.createAnswerIntent(context, callId, convId)
+        val answerPending = PendingIntent.getActivity(
             context,
             callId.hashCode() + 1,
             answerIntent,
@@ -105,6 +128,7 @@ object IncomingCallManager {
             .setOngoing(true)
             .setAutoCancel(false)
             .setSound(null) // MediaPlayer handles seamless looping ringtone on ringtone stream
+            .setContentIntent(fullScreenPending)
             .setFullScreenIntent(fullScreenPending, true)
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
@@ -134,6 +158,10 @@ object IncomingCallManager {
         NotificationChannels.ensureAll(appCtx)
 
         val built = buildNotification(appCtx, callId, callerName, kind, convId, userId, rejectToken)
+        // Never re-ring a call that was already answered, declined, or ended.
+        if (callId.isNotBlank() && handledCallIds.contains(callId)) {
+            return built
+        }
         if (callId.isNotBlank() && activeCallId == callId && mediaPlayer != null) {
             return built
         }

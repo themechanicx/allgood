@@ -465,5 +465,37 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
     const payload = await receivedEvent;
     expect(payload.type).toBe('test');
     expect(payload.title).toBe('Relay Test Alert');
+
+    // Verify clearPendingCall suppresses replay on reconnect and emits call_dismiss to active streams.
+    const pushService = app.locals.pushService as {
+      notifyUser: (userId: string, p: Record<string, unknown>) => Promise<void>;
+      clearPendingCall: (callId: string, userIds: string[]) => void;
+      subscribeNativeStream: (
+        userId: string,
+        cb: (data: Record<string, string>) => void,
+      ) => () => void;
+    };
+    const aliceId = alice.user.id;
+    await pushService.notifyUser(aliceId, {
+      type: 'call_invite',
+      title: 'Incoming voice call',
+      body: 'Calling...',
+      url: '/chat/c1',
+      callId: 'call-loop-test-1',
+      callerName: 'Bob',
+      conversationId: 'c1',
+      kind: 'audio',
+    });
+    const events1: Array<Record<string, string>> = [];
+    const unsub1 = pushService.subscribeNativeStream(aliceId, (d) => events1.push(d));
+    expect(events1.some((e) => e.type === 'call_invite' && e.callId === 'call-loop-test-1')).toBe(true);
+    pushService.clearPendingCall('call-loop-test-1', [aliceId]);
+    expect(events1.some((e) => e.type === 'call_dismiss' && e.callId === 'call-loop-test-1')).toBe(true);
+    unsub1();
+
+    const events2: Array<Record<string, string>> = [];
+    const unsub2 = pushService.subscribeNativeStream(aliceId, (d) => events2.push(d));
+    expect(events2).toHaveLength(0);
+    unsub2();
   });
 });

@@ -119,6 +119,7 @@ class IncomingCallActivity : AppCompatActivity() {
         }
 
         val declineBtn = buildCallButton("✕", "Decline", "#EF233C", "#FFFFFF") {
+            IncomingCallManager.markHandledAndStop(applicationContext, callId)
             CallActionReceiver.declineCall(applicationContext, callId, userId, rejectToken)
             finish()
         }
@@ -126,18 +127,21 @@ class IncomingCallActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(160, 1)
         }
         val answerBtn = buildCallButton("✓", "Answer", "#25D366", "#04241A") {
+            val openMain = {
+                IncomingCallManager.markHandledAndStop(applicationContext, callId)
+                startActivity(MainActivity.createAnswerIntent(applicationContext, callId, convId))
+                finish()
+            }
             val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km.isKeyguardLocked) {
                 km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                     override fun onDismissSucceeded() {
-                        CallActionReceiver.answerCall(applicationContext, callId, convId)
-                        finish()
+                        openMain()
                     }
                     override fun onDismissCancelled() {}
                 })
             } else {
-                CallActionReceiver.answerCall(applicationContext, callId, convId)
-                finish()
+                openMain()
             }
         }
 

@@ -628,6 +628,9 @@ class RelayCallManager {
 
   async acceptCall(call: ActiveCallDTO): Promise<void> {
     stopAllRingtones();
+    if (typeof window !== 'undefined') {
+      window.RelayNative?.dismissIncomingCall?.(call.callId);
+    }
     primeCallAudio();
     const store = useCallStore.getState();
     store.setIncomingCall(null);
@@ -700,6 +703,9 @@ class RelayCallManager {
 
   rejectCall(callId: string): void {
     stopAllRingtones();
+    if (typeof window !== 'undefined') {
+      window.RelayNative?.dismissIncomingCall?.(callId);
+    }
     getSocket().emit('call:reject', { callId, reason: 'declined' });
     useCallStore.getState().setIncomingCall(null);
   }

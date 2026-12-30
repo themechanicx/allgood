@@ -47,6 +47,7 @@ function createFakePush() {
     getSubscriptionCount: async () => 1,
     getFcmTokenCount: async () => 0,
     subscribeNativeStream: () => () => undefined,
+    clearPendingCall: () => undefined,
     hasNativeListeners: () => false,
     getNativeStreamCount: () => 0,
     sendTestPush: async () => ({

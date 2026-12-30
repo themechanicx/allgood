@@ -89,11 +89,103 @@ export function GoogleSignInButton({
   const [loading, setLoading] = useState(false);
   const [gsiReady, setGsiReady] = useState(false);
   const [scriptFailed, setScriptFailed] = useState(false);
+  const [isNativeGoogle, setIsNativeGoogle] = useState(false);
   const buttonHostRef = useRef<HTMLDivElement>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const onCredentialRef = useRef(onCredential);
   onCredentialRef.current = onCredential;
+
+  useEffect(() => {
+    setIsNativeGoogle(
+      typeof window !== 'undefined' && typeof window.RelayNative?.startGoogleSignIn === 'function',
+    );
+  }, []);
+
+  const handleCredential = useCallback(
+    (credential: string) => {
+      setLoading(true);
+      const customHandler = onCredentialRef.current;
+      if (customHandler) {
+        Promise.resolve(customHandler(credential))
+          .catch((err) => {
+            onErrorRef.current(
+              err instanceof ApiError ? err.message : 'Google verification failed.',
+            );
+          })
+          .finally(() => setLoading(false));
+        return;
+      }
+      apiFetch<{ user: PublicUser; accessToken: string }>('/api/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ idToken: credential }),
+      })
+        .then((authRes) => {
+          resetClientSessionState(queryClient);
+          setSession({ user: authRes.user, accessToken: authRes.accessToken });
+          router.replace('/chat');
+        })
+        .catch((err) => {
+          onErrorRef.current(err instanceof ApiError ? err.message : 'Google sign-in failed.');
+          setLoading(false);
+        });
+    },
+    [queryClient, router, setSession],
+  );
+
+  // Consume single-use code returned from Android Chrome Custom Tabs 1-tap account picker.
+  useEffect(() => {
+    if (!isNativeGoogle || typeof window === 'undefined') return;
+    let cancelled = false;
+    const consumeCode = (code: string) => {
+      if (!code || cancelled) return;
+      setLoading(true);
+      apiFetch<{ idToken: string }>('/api/auth/google-handoff/consume', {
+        method: 'POST',
+        skipAuthRefresh: true,
+        body: JSON.stringify({ code }),
+      })
+        .then((res) => {
+          if (!cancelled) handleCredential(res.idToken);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setLoading(false);
+            onErrorRef.current(
+              err instanceof ApiError ? err.message : 'Google sign-in expired. Please try again.',
+            );
+          }
+        });
+    };
+
+    window.__relayCompleteNativeGoogleAuth = (code: string) => {
+      consumeCode(code);
+    };
+
+    try {
+      const pendingRaw = window.RelayNative?.consumePendingGoogleAuth?.();
+      if (pendingRaw) {
+        const parsed = JSON.parse(pendingRaw) as { code?: string };
+        if (parsed.code) consumeCode(parsed.code);
+      }
+    } catch {
+      // Ignore malformed native handoff payloads.
+    }
+
+    const onReturn = () => {
+      window.setTimeout(() => {
+        if (!cancelled) setLoading(false);
+      }, 1800);
+    };
+    window.addEventListener('focus', onReturn);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onReturn);
+      if (window.__relayCompleteNativeGoogleAuth) {
+        delete window.__relayCompleteNativeGoogleAuth;
+      }
+    };
+  }, [isNativeGoogle, handleCredential]);
 
   useEffect(() => {
     let active = true;
@@ -126,29 +218,7 @@ export function GoogleSignInButton({
             onErrorRef.current('Google sign-in was cancelled.');
             return;
           }
-          setLoading(true);
-          const customHandler = onCredentialRef.current;
-          if (customHandler) {
-            Promise.resolve(customHandler(res.credential))
-              .catch((err) => {
-                onErrorRef.current(err instanceof ApiError ? err.message : 'Google verification failed.');
-              })
-              .finally(() => setLoading(false));
-            return;
-          }
-          apiFetch<{ user: PublicUser; accessToken: string }>('/api/auth/google', {
-            method: 'POST',
-            body: JSON.stringify({ idToken: res.credential }),
-          })
-            .then((authRes) => {
-              resetClientSessionState(queryClient);
-              setSession({ user: authRes.user, accessToken: authRes.accessToken });
-              router.replace('/chat');
-            })
-            .catch((err) => {
-              onErrorRef.current(err instanceof ApiError ? err.message : 'Google sign-in failed.');
-              setLoading(false);
-            });
+          handleCredential(res.credential);
         },
       });
       host.innerHTML = '';
@@ -164,11 +234,11 @@ export function GoogleSignInButton({
       setScriptFailed(false);
       setGsiReady(true);
     },
-    [queryClient, resolvedTheme, router, setSession],
+    [handleCredential, resolvedTheme],
   );
 
   useEffect(() => {
-    if (!provider?.enabled || !provider.clientId) return;
+    if (isNativeGoogle || !provider?.enabled || !provider.clientId) return;
     let active = true;
     mountOfficialButton(provider.clientId).catch(() => {
       if (active) {
@@ -179,7 +249,7 @@ export function GoogleSignInButton({
     return () => {
       active = false;
     };
-  }, [provider?.enabled, provider?.clientId, mountOfficialButton]);
+  }, [isNativeGoogle, provider?.enabled, provider?.clientId, mountOfficialButton]);
 
   const handleFallbackClick = async () => {
     if (loading) return;
@@ -187,6 +257,12 @@ export function GoogleSignInButton({
       onError(
         'Google Sign-In is not configured on the server yet (missing GOOGLE_CLIENT_ID). Please continue with your phone number or email.',
       );
+      return;
+    }
+
+    if (isNativeGoogle && window.RelayNative?.startGoogleSignIn) {
+      setLoading(true);
+      window.RelayNative.startGoogleSignIn(onCredentialRef.current ? 'merge' : 'login');
       return;
     }
 
@@ -203,11 +279,15 @@ export function GoogleSignInButton({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div
-        ref={buttonHostRef}
-        className={gsiReady && !loading ? 'flex w-full justify-center overflow-hidden rounded-xl' : 'hidden'}
-      />
-      {!gsiReady || loading ? (
+      {!isNativeGoogle ? (
+        <div
+          ref={buttonHostRef}
+          className={
+            gsiReady && !loading ? 'flex w-full justify-center overflow-hidden rounded-xl' : 'hidden'
+          }
+        />
+      ) : null}
+      {isNativeGoogle || !gsiReady || loading ? (
         <button
           type="button"
           disabled={loading}

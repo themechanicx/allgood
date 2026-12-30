@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,7 @@ import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -24,21 +26,29 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.net.URLEncoder
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingShareJson: String = ""
+    private var pendingGoogleCode: String = ""
+    private var pendingGoogleMode: String = "login"
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -105,6 +115,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     deliverPendingShareToJs()
+                    deliverPendingGoogleAuthToJs()
                 }
             }
 
@@ -142,7 +153,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        setContentView(webView)
+        // Automatically adapt WebView bounds to every Android device's status bar,
+        // display cutout / punch-hole, bottom gesture / nav bar, and soft keyboard (Android 15+).
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1018"))
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(rootContainer)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -168,6 +204,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIncomingIntent(intent: Intent?): String? {
         intent ?: return null
+        val answerCallId = intent.getStringExtra(EXTRA_ANSWER_CALL_ID)
+        if (!answerCallId.isNullOrBlank()) {
+            IncomingCallManager.markHandledAndStop(this, answerCallId)
+        }
+
+        val dataUri = intent.data
+        if (dataUri != null && dataUri.scheme == "relay" && dataUri.host == "google-callback") {
+            val code = dataUri.getQueryParameter("code").orEmpty()
+            val mode = dataUri.getQueryParameter("mode").orEmpty().ifBlank { "login" }
+            if (code.isNotBlank()) {
+                pendingGoogleCode = code
+                pendingGoogleMode = mode
+                deliverPendingGoogleAuthToJs()
+            }
+            return null
+        }
+
         val navUrl = intent.getStringExtra(EXTRA_NAV_URL)
         if (!navUrl.isNullOrBlank() && navUrl.startsWith("https://relay-two-woad.vercel.app/")) {
             return navUrl
@@ -275,6 +328,23 @@ class MainActivity : AppCompatActivity() {
             ) { result ->
                 if (result == "\"ok\"" && pendingShareJson == raw) {
                     pendingShareJson = ""
+                }
+            }
+        }
+    }
+
+    private fun deliverPendingGoogleAuthToJs() {
+        val code = pendingGoogleCode
+        if (code.isBlank()) return
+        val mode = pendingGoogleMode
+        val quotedCode = JSONObject.quote(code)
+        val quotedMode = JSONObject.quote(mode)
+        webView.post {
+            webView.evaluateJavascript(
+                "if (window.__relayCompleteNativeGoogleAuth) { window.__relayCompleteNativeGoogleAuth($quotedCode, $quotedMode); 'ok'; } else { 'pending'; }"
+            ) { result ->
+                if (result == "\"ok\"" && pendingGoogleCode == code) {
+                    pendingGoogleCode = ""
                 }
             }
         }
@@ -490,6 +560,42 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun dismissIncomingCall(callId: String) {
+            IncomingCallManager.markHandledAndStop(applicationContext, callId.trim())
+        }
+
+        @JavascriptInterface
+        fun startGoogleSignIn(mode: String) {
+            val safeMode = if (mode == "merge") "merge" else "login"
+            val url = Uri.parse("https://relay-two-woad.vercel.app/auth/native-google?mode=$safeMode")
+            runOnUiThread {
+                try {
+                    CustomTabsIntent.Builder()
+                        .setShowTitle(true)
+                        .build()
+                        .launchUrl(this@MainActivity, url)
+                } catch (_: Throwable) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun consumePendingGoogleAuth(): String {
+            val code = pendingGoogleCode
+            val mode = pendingGoogleMode
+            if (code.isBlank()) return ""
+            pendingGoogleCode = ""
+            return JSONObject().apply {
+                put("code", code)
+                put("mode", mode)
+            }.toString()
+        }
+
+        @JavascriptInterface
         fun triggerDelayedTestCall(delayMs: Int) {
             val safeDelay = delayMs.coerceIn(0, 15_000).toLong()
             Handler(Looper.getMainLooper()).postDelayed({
@@ -510,8 +616,25 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val RELAY_START_URL = "https://relay-two-woad.vercel.app/chat"
         const val EXTRA_NAV_URL = "extra_nav_url"
+        const val EXTRA_ANSWER_CALL_ID = "extra_answer_call_id"
 
         @Volatile
         var isInForeground: Boolean = false
+
+        fun createAnswerIntent(context: Context, callId: String, convId: String): Intent {
+            val encodedCall = URLEncoder.encode(callId, "UTF-8")
+            val targetUrl = if (convId.isNotBlank()) {
+                "https://relay-two-woad.vercel.app/chat/$convId?incomingCall=$encodedCall&autoAnswer=1"
+            } else {
+                "https://relay-two-woad.vercel.app/chat?incomingCall=$encodedCall&autoAnswer=1"
+            }
+            return Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NAV_URL, targetUrl)
+                putExtra(EXTRA_ANSWER_CALL_ID, callId)
+            }
+        }
     }
 }

@@ -42,6 +42,7 @@ export interface CallServiceDeps {
   presence?: PresenceService;
   storage?: StorageService;
   onCallInvite?: (call: ActiveCallDTO, recipientIds: string[]) => void | Promise<void>;
+  onCallResolved?: (callId: string, userIds: string[]) => void;
   onCallEnded?: (
     call: ActiveCallDTO,
     reason: 'ended' | 'declined' | 'missed' | 'canceled',
@@ -107,6 +108,7 @@ export function createCallService({
   presence,
   storage,
   onCallInvite,
+  onCallResolved,
   onCallEnded,
 }: CallServiceDeps): CallService {
   const callsById = new Map<string, InternalCall>();
@@ -219,6 +221,11 @@ export function createCallService({
         call: null,
       });
     }
+
+    onCallResolved?.(
+      call.callId,
+      Array.from(new Set([...missedRecipientIds, ...finalParticipantIds])),
+    );
 
     if (
       onCallEnded &&
@@ -471,6 +478,7 @@ export function createCallService({
     call.invitedIds.delete(actorId);
     call.ringingTargets.delete(actorId);
     trackUser(actorId, call.callId);
+    onCallResolved?.(call.callId, [actorId]);
 
     if (call.participants.size >= 2 && !call.everConnected) {
       call.everConnected = true;
@@ -500,6 +508,7 @@ export function createCallService({
 
     call.invitedIds.delete(actorId);
     call.ringingTargets.delete(actorId);
+    onCallResolved?.(call.callId, [actorId]);
     if (!call.everConnected && call.invitedIds.size === 0) {
       await finalizeCall(call, 'declined', [call.initiatorId, actorId]);
     }

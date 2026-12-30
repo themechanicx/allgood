@@ -507,6 +507,9 @@ export function useRealtime(): void {
       if (store.incomingCall?.callId === payload.callId) {
         store.setIncomingCall(null);
       }
+      if (typeof window !== 'undefined') {
+        window.RelayNative?.dismissIncomingCall?.(payload.callId);
+      }
       if (callManager.isForCurrentCall(payload.callId)) {
         callManager.cleanup();
         if (payload.reason === 'declined') toast.info('Call declined');

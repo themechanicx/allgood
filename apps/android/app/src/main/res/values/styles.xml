@@ -1,18 +1,18 @@
 <resources>
     <style name="Theme.Relay" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">#075E54</item>
-        <item name="colorPrimaryVariant">#042B26</item>
-        <item name="colorSecondary">#25D366</item>
-        <item name="android:statusBarColor">#075E54</item>
-        <item name="android:navigationBarColor">#0B141A</item>
-        <item name="android:windowBackground">#0B141A</item>
+        <item name="colorPrimary">#2B3240</item>
+        <item name="colorPrimaryVariant">#1F2530</item>
+        <item name="colorSecondary">#4E86F7</item>
+        <item name="android:statusBarColor">#0B1018</item>
+        <item name="android:navigationBarColor">#0B1018</item>
+        <item name="android:windowBackground">#0B1018</item>
     </style>
 
     <style name="Theme.Relay.Call" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">#075E54</item>
-        <item name="colorSecondary">#25D366</item>
-        <item name="android:statusBarColor">#0B141A</item>
-        <item name="android:navigationBarColor">#0B141A</item>
-        <item name="android:windowBackground">#0B141A</item>
+        <item name="colorPrimary">#2B3240</item>
+        <item name="colorSecondary">#4E86F7</item>
+        <item name="android:statusBarColor">#0B1018</item>
+        <item name="android:navigationBarColor">#0B1018</item>
+        <item name="android:windowBackground">#0B1018</item>
     </style>
 </resources>

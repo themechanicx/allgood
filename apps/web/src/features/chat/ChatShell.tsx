@@ -43,6 +43,13 @@ function CallDeepLinkWatcher({ meId, pathname }: { meId: string; pathname: strin
     const marker = `${incomingCallId}:${autoAnswer ? '1' : '0'}`;
     if (handledCallParamRef.current === marker) return;
     handledCallParamRef.current = marker;
+    if (typeof window !== 'undefined') {
+      window.RelayNative?.dismissIncomingCall?.(incomingCallId);
+    }
+    if (useCallStore.getState().activeCall?.callId === incomingCallId) {
+      router.replace(pathname || '/chat');
+      return;
+    }
 
     void apiFetch<{ calls: ActiveCallDTO[] }>('/api/calls/incoming')
       .then((res) => {

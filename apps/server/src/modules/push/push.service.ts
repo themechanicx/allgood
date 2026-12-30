@@ -53,6 +53,7 @@ export interface PushService {
   getSubscriptionCount(userId: string): Promise<number>;
   getFcmTokenCount(userId: string): Promise<number>;
   subscribeNativeStream(userId: string, onEvent: NativePushListener): () => void;
+  clearPendingCall(callId: string, userIds: string[]): void;
   hasNativeListeners(userId?: string): boolean;
   getNativeStreamCount(userId: string): number;
   sendTestPush(userId: string): Promise<PushTestResult>;
@@ -191,6 +192,30 @@ export function createPushService(config: PushConfig): PushService {
       cur.delete(onEvent);
       if (cur.size === 0) nativeListeners.delete(userId);
     };
+  }
+
+  function clearPendingCall(callId: string, userIds: string[]): void {
+    const dismissPayload: Record<string, string> = {
+      type: 'call_dismiss',
+      callId,
+    };
+    for (const userId of userIds) {
+      if (!userId) continue;
+      const pending = pendingCalls.get(userId);
+      if (pending && (!callId || pending.data.callId === callId)) {
+        pendingCalls.delete(userId);
+      }
+      const set = nativeListeners.get(userId);
+      if (!set || set.size === 0) continue;
+      for (const listener of Array.from(set)) {
+        try {
+          listener(dismissPayload);
+        } catch {
+          set.delete(listener);
+        }
+      }
+      if (set.size === 0) nativeListeners.delete(userId);
+    }
   }
 
   function hasNativeListeners(userId?: string): boolean {
@@ -399,6 +424,7 @@ export function createPushService(config: PushConfig): PushService {
     getSubscriptionCount,
     getFcmTokenCount,
     subscribeNativeStream,
+    clearPendingCall,
     hasNativeListeners,
     getNativeStreamCount,
     sendTestPush,

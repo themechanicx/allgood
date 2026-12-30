@@ -29,15 +29,23 @@ object RelayPushDispatcher {
                 )
             }
 
+            "call_dismiss" -> {
+                IncomingCallManager.markHandledAndStop(context, data["callId"].orEmpty())
+            }
+
             "call_ended" -> {
-                IncomingCallManager.stop(context)
-                showMessageNotification(
-                    context = context,
-                    title = data["title"].orEmpty().ifBlank { "Missed call" },
-                    body = data["body"].orEmpty().ifBlank { "Missed call on Relay" },
-                    path = data["url"].orEmpty().ifBlank { "/chat" },
-                    tag = data["tag"].orEmpty().ifBlank { "missed-call" }
-                )
+                val endedCallId = data["callId"].orEmpty()
+                val alreadyHandled = IncomingCallManager.wasHandled(endedCallId)
+                IncomingCallManager.markHandledAndStop(context, endedCallId)
+                if (!alreadyHandled) {
+                    showMessageNotification(
+                        context = context,
+                        title = data["title"].orEmpty().ifBlank { "Missed call" },
+                        body = data["body"].orEmpty().ifBlank { "Missed call on Relay" },
+                        path = data["url"].orEmpty().ifBlank { "/chat" },
+                        tag = data["tag"].orEmpty().ifBlank { "missed-call" }
+                    )
+                }
             }
 
             else -> {

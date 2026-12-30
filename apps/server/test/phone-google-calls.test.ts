@@ -235,4 +235,30 @@ describe('phone auth, contacts lookup/invite, google auth, and call history', ()
     expect(hist2.status).toBe(200);
     expect(hist2.body[0].direction).toBe('incoming');
   });
+
+  it('exchanges Google idToken via single-use 60s handoff code for Android Chrome Custom Tabs', async () => {
+    const { app } = makeApp();
+    const fakeIdToken = 'eyJhbGciOiJSUzI1NiJ9.google-handoff-test-token-payload.sig';
+
+    const handoffRes = await request(app)
+      .post('/api/auth/google-handoff')
+      .send({ idToken: fakeIdToken })
+      .expect(200);
+    const code = handoffRes.body.code as string;
+    expect(typeof code).toBe('string');
+    expect(code.length).toBeGreaterThanOrEqual(20);
+
+    const consumed = await request(app)
+      .post('/api/auth/google-handoff/consume')
+      .send({ code })
+      .expect(200);
+    expect(consumed.body.idToken).toBe(fakeIdToken);
+
+    // Replay must be rejected with 410 HANDOFF_EXPIRED
+    const replay = await request(app)
+      .post('/api/auth/google-handoff/consume')
+      .send({ code })
+      .expect(410);
+    expect(replay.body.error.code).toBe('HANDOFF_EXPIRED');
+  });
 });

@@ -935,7 +935,7 @@ export function ConversationList() {
           {activeSection === 'chats' ? (
             <div className="flex items-center gap-1.5 lg:mt-2.5">
               <div
-                className="relay-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5"
+                className="relay-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5"
                 role="group"
                 aria-label="Chat filters"
               >

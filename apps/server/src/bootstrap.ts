@@ -217,6 +217,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       messageService,
       presence,
       storage,
+      onCallResolved: (callId, userIds) => pushService.clearPendingCall(callId, userIds),
       onCallInvite: async (call, recipientIds) => {
         const initiator = call.participants.find((p) => p.userId === call.initiatorId);
         const expSec = Math.floor(Date.now() / 1000) + 120;
