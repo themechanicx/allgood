@@ -906,6 +906,11 @@ export interface ServerToClientEvents {
     conversationId: string;
     reason: 'ended' | 'declined' | 'missed' | 'canceled';
   }) => void;
+  'call:dismiss': (payload: {
+    callId: string;
+    conversationId: string;
+    reason: 'answered' | 'declined';
+  }) => void;
   'conversation:call-active': (payload: {
     conversationId: string;
     call: ActiveCallDTO | null;

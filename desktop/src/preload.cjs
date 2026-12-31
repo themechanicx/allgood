@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('RelayNative', {
   dismissIncomingCall: (callId) => {
     ipcRenderer.send('relay:dismiss-call', String(callId || ''));
   },
+  showIncomingCall: (payload) => {
+    ipcRenderer.send('relay:show-incoming-call', payload || {});
+  },
   startGoogleSignIn: (mode) => {
     ipcRenderer.send('relay:start-google-signin', mode === 'merge' ? 'merge' : 'login');
   },

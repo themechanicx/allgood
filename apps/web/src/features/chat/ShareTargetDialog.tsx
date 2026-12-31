@@ -50,6 +50,15 @@ declare global {
       openCallPermissionSettings?: () => void;
       triggerDelayedTestCall?: (delayMs: number) => void;
       dismissIncomingCall?: (callId: string) => void;
+      showIncomingCall?: (payload: {
+        callId: string;
+        callerName: string;
+        kind: string;
+        conversationId: string;
+      }) => void;
+      isSpeechRecognitionAvailable?: () => boolean;
+      startSpeechRecognition?: (bcp47Lang: string) => void;
+      stopSpeechRecognition?: () => void;
       startGoogleSignIn?: (mode: string) => void;
       consumePendingGoogleAuth?: () => string;
       getAppVersion?: () => string;
@@ -60,6 +69,9 @@ declare global {
     __relayReceiveShare?: (rawJson: string) => void;
     __relayCompleteNativeGoogleAuth?: (code: string, mode: string) => void;
     __relayNativeUpdateState?: (rawJson: string) => void;
+    __relayCallDismissed?: (callId: string) => void;
+    __relayNativeSpeechResult?: (text: string, isFinal: boolean) => void;
+    __relayNativeSpeechError?: (errorCode: string) => void;
   }
 }
 

@@ -18,7 +18,7 @@ import type {
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useCallStore } from '@/features/calls/useCallStore';
-import { playMessageNotificationTone } from '@/features/calls/ringtone';
+import { playMessageNotificationTone, stopAllRingtones } from '@/features/calls/ringtone';
 import { callManager } from '@/features/calls/webrtc';
 import { apiFetch } from '@/lib/api';
 import {
@@ -410,11 +410,50 @@ export function useRealtime(): void {
       }
     };
 
+    const dismissLocalIncoming = (callId: string) => {
+      const store = useCallStore.getState();
+      if (!callId || store.incomingCall?.callId === callId) {
+        store.setIncomingCall(null);
+        stopAllRingtones();
+      }
+      if (typeof window !== 'undefined') {
+        window.RelayNative?.dismissIncomingCall?.(callId);
+      }
+    };
+
+    const prevCallDismissed =
+      typeof window !== 'undefined' ? window.__relayCallDismissed : undefined;
+    if (typeof window !== 'undefined') {
+      window.__relayCallDismissed = dismissLocalIncoming;
+    }
+
     const onCallIncoming = (call: ActiveCallDTO) => {
       const store = useCallStore.getState();
       store.setConversationActiveCall(call.conversationId, call);
       if (store.activeCall) return;
       store.setIncomingCall(call);
+      if (
+        typeof window !== 'undefined' &&
+        (document.hidden || !document.hasFocus()) &&
+        window.RelayNative?.showIncomingCall
+      ) {
+        const caller =
+          call.participants.find((p) => p.userId === call.initiatorId) ?? call.participants[0];
+        window.RelayNative.showIncomingCall({
+          callId: call.callId,
+          callerName: caller?.name ?? 'allgood? Caller',
+          kind: call.kind,
+          conversationId: call.conversationId,
+        });
+      }
+    };
+
+    const onCallDismiss = (payload: {
+      callId: string;
+      conversationId: string;
+      reason: 'answered' | 'declined';
+    }) => {
+      dismissLocalIncoming(payload.callId);
     };
 
     const onCallParticipantJoined = (payload: {
@@ -506,6 +545,7 @@ export function useRealtime(): void {
       }
       if (store.incomingCall?.callId === payload.callId) {
         store.setIncomingCall(null);
+        stopAllRingtones();
       }
       if (typeof window !== 'undefined') {
         window.RelayNative?.dismissIncomingCall?.(payload.callId);
@@ -582,6 +622,7 @@ export function useRealtime(): void {
     socket.on('call:collab', onCallCollab);
     socket.on('call:full', onCallFull);
     socket.on('call:ended', onCallEnded);
+    socket.on('call:dismiss', onCallDismiss);
     socket.on('conversation:call-active', onConversationCallActive);
     socket.on('reminder:due', onReminderDue);
     socket.on('safety:scam-alert', onScamAlert);
@@ -619,6 +660,11 @@ export function useRealtime(): void {
       socket.off('call:collab', onCallCollab);
       socket.off('call:full', onCallFull);
       socket.off('call:ended', onCallEnded);
+      socket.off('call:dismiss', onCallDismiss);
+      if (typeof window !== 'undefined') {
+        if (prevCallDismissed) window.__relayCallDismissed = prevCallDismissed;
+        else delete window.__relayCallDismissed;
+      }
       socket.off('conversation:call-active', onConversationCallActive);
       socket.off('reminder:due', onReminderDue);
       socket.off('safety:scam-alert', onScamAlert);

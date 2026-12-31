@@ -287,16 +287,40 @@ export function createAiRouter({
       if (!translated) {
         try {
           const candidate = await myMemoryBreaker.exec(async () => {
-            const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(`${source}|${target}`)}`;
+            const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(`${source}|${target}`)}&mt=1`;
             const resp = await fetchFn(url, { signal: AbortSignal.timeout(5000) });
             if (!resp.ok) {
               throw new Error(`mymemory_http_${resp.status}`);
             }
             const json = (await resp.json()) as {
-              responseData?: { translatedText?: string };
+              responseData?: { translatedText?: string; match?: number };
               responseStatus?: number;
+              matches?: Array<{
+                translation?: string;
+                'created-by'?: string;
+                quality?: string | number;
+                match?: number;
+              }>;
             };
-            const textOut = json.responseData?.translatedText?.trim() ?? '';
+            let textOut = json.responseData?.translatedText?.trim() ?? '';
+            if (Array.isArray(json.matches) && json.matches.length > 0) {
+              const preferredSources = new Set(['MT!', 'MateCat', 'Public_Corpora']);
+              const cleanMatches = json.matches.filter(
+                (m) => typeof m.translation === 'string' && m.translation.trim().length > 0,
+              );
+              const mtMatch = cleanMatches.find(
+                (m) => m['created-by'] && preferredSources.has(m['created-by']),
+              );
+              const topMatch = cleanMatches[0];
+              const topIsNoisyPublic =
+                topMatch?.['created-by'] === 'Public Web' &&
+                (typeof topMatch.match !== 'number' || topMatch.match < 0.99);
+              if (mtMatch?.translation && (!textOut || topIsNoisyPublic || (topMatch?.translation?.trim() === textOut && topMatch?.['created-by'] === 'Public Web'))) {
+                textOut = mtMatch.translation.trim();
+              } else if (!textOut && topMatch?.translation) {
+                textOut = topMatch.translation.trim();
+              }
+            }
             if (!textOut || json.responseStatus === 403 || json.responseStatus === 429) {
               throw new Error('mymemory_unavailable');
             }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Lock, Phone, PhoneOff, Video } from 'lucide-react';
 import { ChatAvatar } from '@/features/chat/ChatAvatar';
 import { playIncomingRingtone } from './ringtone';
@@ -18,11 +18,38 @@ export function IncomingCallModal() {
   const activeCall = useCallStore((s) => s.activeCall);
   const showing = Boolean(incomingCall && (!activeCall || incomingCall.callId !== activeCall.callId));
   const isWaiting = Boolean(incomingCall && activeCall && incomingCall.callId !== activeCall.callId);
+  const [pageHidden, setPageHidden] = useState(
+    () => typeof document !== 'undefined' && (document.hidden || !document.hasFocus()),
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const syncVisibility = () => {
+      setPageHidden(document.hidden || !document.hasFocus());
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('focus', syncVisibility);
+    window.addEventListener('blur', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('focus', syncVisibility);
+      window.removeEventListener('blur', syncVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     if (!showing || isWaiting) return;
+    const hasNativePopup =
+      typeof window !== 'undefined' &&
+      Boolean(
+        window.RelayNative?.isNativeApp?.() &&
+          (window.RelayNative?.isBackgroundConnected?.() ||
+            typeof window.RelayNative?.showIncomingCall === 'function'),
+      );
+    if (pageHidden && hasNativePopup) return;
     return playIncomingRingtone();
-  }, [showing, isWaiting, incomingCall?.callId]);
+  }, [showing, isWaiting, pageHidden, incomingCall?.callId]);
 
   if (!incomingCall || !showing) return null;
 

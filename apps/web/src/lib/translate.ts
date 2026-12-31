@@ -71,25 +71,57 @@ export async function translateText(
   }
 }
 
+let pendingSpeakTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function primeSpeechSynthesis(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const synth = window.speechSynthesis;
+    synth.getVoices?.();
+    synth.resume?.();
+  } catch {
+    // Ignore speech synthesis errors on restricted browsers.
+  }
+}
+
 export function speakTranslated(text: string, bcp47Lang: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   const trimmed = text.trim();
   if (!trimmed) return;
   try {
     const synth = window.speechSynthesis;
-    if (synth.speaking || synth.pending) {
-      synth.cancel();
+    if (pendingSpeakTimer) {
+      clearTimeout(pendingSpeakTimer);
+      pendingSpeakTimer = null;
     }
-    const utt = new SpeechSynthesisUtterance(trimmed);
-    utt.lang = bcp47Lang;
-    utt.rate = 1.05;
-    const prefix = bcp47Lang.toLowerCase().split('-')[0] ?? 'en';
-    const voices = synth.getVoices?.() ?? [];
-    const matched =
-      voices.find((v) => v.lang.toLowerCase() === bcp47Lang.toLowerCase()) ??
-      voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-    if (matched) utt.voice = matched;
-    synth.speak(utt);
+    const doSpeak = () => {
+      try {
+        synth.resume?.();
+        const utt = new SpeechSynthesisUtterance(trimmed);
+        utt.lang = bcp47Lang;
+        utt.rate = 1.05;
+        const prefix = bcp47Lang.toLowerCase().split('-')[0] ?? 'en';
+        const voices = synth.getVoices?.() ?? [];
+        const matched =
+          voices.find((v) => v.lang.toLowerCase() === bcp47Lang.toLowerCase()) ??
+          voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+        if (matched) utt.voice = matched;
+        synth.speak(utt);
+      } catch {
+        // Ignore speech synthesis errors on restricted browsers.
+      }
+    };
+    const wasBusy = synth.speaking || synth.pending;
+    if (wasBusy) {
+      synth.cancel();
+      // Chromium/Electron drops audio when speak() runs synchronously after cancel().
+      pendingSpeakTimer = setTimeout(() => {
+        pendingSpeakTimer = null;
+        doSpeak();
+      }, 40);
+    } else {
+      doSpeak();
+    }
   } catch {
     // Ignore speech synthesis errors on restricted browsers.
   }

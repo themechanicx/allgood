@@ -15,6 +15,9 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
@@ -49,6 +52,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingShareJson: String = ""
     private var pendingGoogleCode: String = ""
     private var pendingGoogleMode: String = "login"
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var speechActive: Boolean = false
+    private var speechLang: String = "en-US"
     @Volatile
     private var currentPageOrigin: String = ""
 
@@ -218,6 +224,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopNativeSpeech()
         AppUpdater.setListener(null)
         super.onDestroy()
     }
@@ -471,6 +478,137 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun emitSpeechResult(text: String, isFinal: Boolean) {
+        if (!isTrustedRelayOrigin()) return
+        val quoted = JSONObject.quote(text)
+        webView.post {
+            if (!isTrustedRelayOrigin()) return@post
+            webView.evaluateJavascript(
+                "if (window.__relayNativeSpeechResult) { window.__relayNativeSpeechResult($quoted, $isFinal); }",
+                null
+            )
+        }
+    }
+
+    private fun emitSpeechError(errorCode: String) {
+        if (!isTrustedRelayOrigin()) return
+        val quoted = JSONObject.quote(errorCode)
+        webView.post {
+            if (!isTrustedRelayOrigin()) return@post
+            webView.evaluateJavascript(
+                "if (window.__relayNativeSpeechError) { window.__relayNativeSpeechError($quoted); }",
+                null
+            )
+        }
+    }
+
+    private fun createSpeechIntent(bcp47: String): Intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, bcp47)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+    private fun startNativeSpeech(bcp47: String) {
+        runOnUiThread {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                emitSpeechError("permission_denied")
+                return@runOnUiThread
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                emitSpeechError("unavailable")
+                return@runOnUiThread
+            }
+            stopNativeSpeech()
+            speechLang = bcp47.ifBlank { "en-US" }
+            speechActive = true
+            try {
+                val sr = SpeechRecognizer.createSpeechRecognizer(this)
+                speechRecognizer = sr
+                sr.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val text = list?.firstOrNull()?.trim().orEmpty()
+                        if (text.isNotBlank()) emitSpeechResult(text, false)
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val text = list?.firstOrNull()?.trim().orEmpty()
+                        if (text.isNotBlank()) emitSpeechResult(text, true)
+                        if (speechActive) {
+                            Handler(Looper.getMainLooper()).postDelayed({
+                                if (speechActive) {
+                                    try {
+                                        speechRecognizer?.startListening(createSpeechIntent(speechLang))
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            }, 250L)
+                        }
+                    }
+
+                    override fun onError(error: Int) {
+                        if (!speechActive) return
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                                Handler(Looper.getMainLooper()).postDelayed({
+                                    if (speechActive) {
+                                        try {
+                                            speechRecognizer?.startListening(createSpeechIntent(speechLang))
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
+                                }, 350L)
+                            }
+                            else -> {
+                                val code = when (error) {
+                                    SpeechRecognizer.ERROR_AUDIO -> "audio"
+                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "permission_denied"
+                                    SpeechRecognizer.ERROR_CLIENT -> "client"
+                                    SpeechRecognizer.ERROR_NETWORK,
+                                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network"
+                                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "busy"
+                                    SpeechRecognizer.ERROR_SERVER -> "server"
+                                    else -> "error_$error"
+                                }
+                                stopNativeSpeech()
+                                emitSpeechError(code)
+                            }
+                        }
+                    }
+                })
+                sr.startListening(createSpeechIntent(speechLang))
+            } catch (_: Throwable) {
+                stopNativeSpeech()
+                emitSpeechError("init_failed")
+            }
+        }
+    }
+
+    private fun stopNativeSpeech() {
+        speechActive = false
+        val sr = speechRecognizer ?: return
+        speechRecognizer = null
+        runOnUiThread {
+            try {
+                sr.stopListening()
+                sr.cancel()
+                sr.destroy()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun startBackgroundServiceIfSignedIn() {
         val token = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
             .getString(RelayMessagingService.KEY_STREAM_TOKEN, "")
@@ -703,6 +841,24 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 AppUpdater.downloadOrInstall(this@MainActivity)
             }
+        }
+
+        @JavascriptInterface
+        fun isSpeechRecognitionAvailable(): Boolean {
+            if (!isTrustedRelayOrigin()) return false
+            return SpeechRecognizer.isRecognitionAvailable(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun startSpeechRecognition(bcp47Lang: String) {
+            if (!isTrustedRelayOrigin()) return
+            startNativeSpeech(bcp47Lang)
+        }
+
+        @JavascriptInterface
+        fun stopSpeechRecognition() {
+            if (!isTrustedRelayOrigin()) return
+            stopNativeSpeech()
         }
     }
 

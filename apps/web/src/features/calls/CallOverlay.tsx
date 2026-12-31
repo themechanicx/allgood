@@ -21,6 +21,7 @@ import {
   PenTool,
   Phone,
   PhoneOff,
+  Send,
   Settings2,
   ShieldAlert,
   Signal,
@@ -33,7 +34,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
-import { speakTranslated, translateText } from '@/lib/translate';
+import { primeSpeechSynthesis, speakTranslated, translateText } from '@/lib/translate';
 import {
   Dialog,
   DialogContent,
@@ -283,6 +284,9 @@ export function CallOverlay() {
   const [speakLang, setSpeakLang] = useState('hi');
   const [targetLang, setTargetLang] = useState('en');
   const [dubAudioEnabled, setDubAudioEnabled] = useState(true);
+  const [dubStatus, setDubStatus] = useState<'idle' | 'listening' | 'native' | 'manual' | 'error'>('idle');
+  const [dubError, setDubError] = useState('');
+  const [dubDraft, setDubDraft] = useState('');
   const [contactIds, setContactIds] = useState<Set<string> | null>(null);
   const [scamAlert, setScamAlert] = useState<ScamAnalysisResult | null>(null);
   const [scamAlertExcerpt, setScamAlertExcerpt] = useState('');
@@ -321,6 +325,9 @@ export function CallOverlay() {
       setSpeakerOn(true);
       setLiveDubOpen(false);
       setLiveDubActive(false);
+      setDubStatus('idle');
+      setDubError('');
+      setDubDraft('');
       setScamAlert(null);
       setScamAlertExcerpt('');
       setGuardianSent(false);
@@ -382,7 +389,7 @@ export function CallOverlay() {
     };
   }, [activeCall?.callId, me?.isDemo, me?.isGuest]);
 
-  // Run SpeechRecognition when Live Dub is turned on during a connected call.
+  // Run Web SpeechRecognition, Android native SpeechRecognizer, or graceful manual Type-to-Dub.
   useEffect(() => {
     if (!activeCall?.connectedAt || !liveDubActive) {
       try {
@@ -391,13 +398,74 @@ export function CallOverlay() {
         // Ignore stop errors.
       }
       dubRecogRef.current = null;
+      if (typeof window !== 'undefined') {
+        window.RelayNative?.stopSpeechRecognition?.();
+      }
+      setDubStatus('idle');
+      setDubError('');
       return;
     }
+
+    const langMeta = LIVE_DUB_LANGUAGES.find((l) => l.code === speakLang);
+    const bcp47 = langMeta?.bcp47 ?? 'en-US';
+    let stopped = false;
+
+    const startAndroidFallback = (): boolean => {
+      if (typeof window === 'undefined' || !window.RelayNative?.startSpeechRecognition) {
+        return false;
+      }
+      try {
+        const available =
+          typeof window.RelayNative.isSpeechRecognitionAvailable === 'function'
+            ? window.RelayNative.isSpeechRecognitionAvailable()
+            : true;
+        if (!available) return false;
+      } catch {
+        return false;
+      }
+      const prevRes = window.__relayNativeSpeechResult;
+      const prevErr = window.__relayNativeSpeechError;
+      let nativeUtteranceId = `cap-n-${Date.now()}`;
+      window.__relayNativeSpeechResult = (text: string, isFinal: boolean) => {
+        if (stopped) return;
+        const clean = String(text || '').trim();
+        if (!clean) return;
+        callManager.sendCollab('caption', {
+          id: nativeUtteranceId,
+          text: clean,
+          lang: speakLang,
+          isFinal: Boolean(isFinal),
+        });
+        if (isFinal) {
+          nativeUtteranceId = `cap-n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        }
+      };
+      window.__relayNativeSpeechError = (errorCode: string) => {
+        if (stopped) return;
+        setDubStatus('manual');
+        setDubError(`Mic speech (${errorCode}) unavailable — type below to dub live`);
+      };
+      setDubStatus('native');
+      setDubError('');
+      window.RelayNative.startSpeechRecognition(bcp47);
+      dubRecogRef.current = {
+        stop: () => {
+          window.RelayNative?.stopSpeechRecognition?.();
+          if (prevRes) window.__relayNativeSpeechResult = prevRes;
+          else delete window.__relayNativeSpeechResult;
+          if (prevErr) window.__relayNativeSpeechError = prevErr;
+          else delete window.__relayNativeSpeechError;
+        },
+      };
+      return true;
+    };
+
     interface SrLike {
       lang: string;
       continuous: boolean;
       interimResults: boolean;
       onresult: ((ev: { resultIndex?: number; results: ArrayLike<ArrayLike<{ transcript?: string }> & { isFinal?: boolean }> }) => void) | null;
+      onerror: ((ev: { error?: string }) => void) | null;
       onend: (() => void) | null;
       start: () => void;
       stop: () => void;
@@ -407,44 +475,115 @@ export function CallOverlay() {
       webkitSpeechRecognition?: new () => SrLike;
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+
     if (!SR) {
-      toast.info('Live speech capture is unavailable in this browser — remote captions still translate.');
-      return;
+      if (!startAndroidFallback()) {
+        setDubStatus('manual');
+        setDubError('Mic speech capture unavailable here — type below to dub live');
+      }
+      return () => {
+        stopped = true;
+        try {
+          dubRecogRef.current?.stop();
+        } catch {
+          // Ignore stop errors.
+        }
+        dubRecogRef.current = null;
+      };
     }
-    let stopped = false;
-    const langMeta = LIVE_DUB_LANGUAGES.find((l) => l.code === speakLang);
+
+    let fatalError = false;
+    let restartCount = 0;
+    let lastInterimAt = 0;
+    let restartTimer: ReturnType<typeof setTimeout> | null = null;
+    const utteranceIds = new Map<number, string>();
     const sr = new SR();
-    sr.lang = langMeta?.bcp47 ?? 'en-US';
+    sr.lang = bcp47;
     sr.continuous = true;
-    sr.interimResults = false;
+    sr.interimResults = true;
+
+    const fallBackToManual = (msg: string) => {
+      fatalError = true;
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+      try {
+        sr.stop();
+      } catch {
+        // Ignore stop errors.
+      }
+      if (!startAndroidFallback()) {
+        setDubStatus('manual');
+        setDubError(msg);
+      }
+    };
+
     sr.onresult = (ev) => {
-      for (let i = ev.resultIndex ?? 0; i < ev.results.length; i += 1) {
+      restartCount = 0;
+      const startIdx = ev.resultIndex ?? 0;
+      for (let i = startIdx; i < ev.results.length; i += 1) {
         const res = ev.results[i];
         const text = res?.[0]?.transcript?.trim();
         if (!text) continue;
-        const id = `cap-${Date.now()}-${i}`;
-        callManager.sendCollab('caption', { id, text, lang: speakLang, isFinal: true });
+        const isFinal = Boolean(res?.isFinal);
+        let id = utteranceIds.get(i);
+        if (!id) {
+          id = `cap-${Date.now()}-${i}`;
+          utteranceIds.set(i, id);
+        }
+        const now = Date.now();
+        if (!isFinal && now - lastInterimAt < 450) continue;
+        if (!isFinal) lastInterimAt = now;
+        callManager.sendCollab('caption', { id, text, lang: speakLang, isFinal });
+        if (isFinal) utteranceIds.delete(i);
+      }
+    };
+    sr.onerror = (ev) => {
+      const code = String(ev?.error || '');
+      if (
+        code === 'network' ||
+        code === 'service-not-allowed' ||
+        code === 'not-allowed' ||
+        code === 'audio-capture'
+      ) {
+        fallBackToManual('Mic speech service unavailable here — type below to dub live');
+        return;
+      }
+      restartCount += 1;
+      if (restartCount >= 5) {
+        fallBackToManual('Mic capture paused — type below to dub live');
       }
     };
     sr.onend = () => {
-      if (!stopped) {
+      if (stopped || fatalError) return;
+      restartTimer = setTimeout(() => {
+        restartTimer = null;
+        if (stopped || fatalError) return;
         try {
           sr.start();
         } catch {
           // Ignore restart race errors.
         }
-      }
+      }, 400);
     };
     try {
       sr.start();
       dubRecogRef.current = sr;
+      setDubStatus('listening');
+      setDubError('');
     } catch {
-      toast.error('Could not start Live Dub speech recognition');
+      fallBackToManual('Mic speech unavailable here — type below to dub live');
     }
     return () => {
       stopped = true;
+      fatalError = true;
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
       try {
-        sr.stop();
+        dubRecogRef.current?.stop();
       } catch {
         // Ignore stop errors.
       }
@@ -452,13 +591,14 @@ export function CallOverlay() {
     };
   }, [activeCall?.connectedAt, liveDubActive, speakLang]);
 
-  // Translate incoming remote captions + run Family Scam Shield analysis on final captions.
+  // Translate captions automatically + run Family Scam Shield analysis on remote final captions.
   useEffect(() => {
     if (!activeCall || captions.length === 0) return;
     const latest = captions[captions.length - 1];
-    if (!latest || latest.fromUserId === me?.id) return;
+    if (!latest) return;
+    const isMine = latest.fromUserId === me?.id;
 
-    if (scamShieldEnabled && latest.isFinal) {
+    if (!isMine && scamShieldEnabled && latest.isFinal) {
       const check = analyzeScamText(latest.text);
       if (check.level === 'danger') {
         setScamAlert(check);
@@ -482,13 +622,24 @@ export function CallOverlay() {
       }
     }
 
-    if (!liveDubActive || translatedIdsRef.current.has(latest.id)) return;
+    if (!latest.isFinal || translatedIdsRef.current.has(latest.id)) return;
+    const shouldTranslateSelf = isMine && liveDubActive && speakLang !== targetLang;
+    const shouldTranslateRemote = !isMine && (liveDubActive || latest.lang !== targetLang);
+    if (!shouldTranslateSelf && !shouldTranslateRemote) return;
+
     translatedIdsRef.current.add(latest.id);
     const tgtMeta = LIVE_DUB_LANGUAGES.find((l) => l.code === targetLang);
-    void translateText(latest.text, targetLang, latest.lang).then((res) => {
+    const srcLang = isMine ? speakLang : latest.lang;
+    void translateText(latest.text, targetLang, srcLang).then((res) => {
       if (res.result) {
         updateCaptionTranslation(latest.id, res.result, targetLang);
-        if (dubAudioEnabled && latest.isFinal && !res.unavailable && res.result !== latest.text) {
+        if (
+          !isMine &&
+          liveDubActive &&
+          dubAudioEnabled &&
+          !res.unavailable &&
+          res.result !== latest.text
+        ) {
           speakTranslated(res.result, tgtMeta?.bcp47 ?? 'en-US');
         }
       }
@@ -502,6 +653,7 @@ export function CallOverlay() {
     me?.guardianUserId,
     me?.id,
     scamShieldEnabled,
+    speakLang,
     targetLang,
     updateCaptionTranslation,
   ]);
@@ -1140,76 +1292,157 @@ export function CallOverlay() {
 
           {/* Sleek Floating WhatsApp-Style Bottom Dock */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-            {liveDubActive && captions.length > 0 ? (
+            {captions.length > 0 ? (
               <div
                 aria-live="polite"
                 className="pointer-events-none max-w-lg rounded-2xl border border-white/15 bg-black/75 px-3.5 py-2 text-center text-white shadow-xl backdrop-blur-md"
               >
-                {captions.slice(-2).map((c) => (
-                  <div key={c.id} className="py-0.5">
-                    {c.translatedText ? (
-                      <>
-                        <p className="text-sm font-semibold text-emerald-300">{c.translatedText}</p>
-                        <p className="text-[11px] text-white/65">{c.text}</p>
-                      </>
-                    ) : (
-                      <p className="text-xs text-white/90">{c.text}</p>
-                    )}
-                  </div>
-                ))}
+                {captions.slice(-2).map((c) => {
+                  const senderLabel =
+                    c.fromUserId === me?.id
+                      ? 'You'
+                      : (peers.find((p) => p.userId === c.fromUserId)?.name ?? 'Caller');
+                  return (
+                    <div key={c.id} className="py-0.5">
+                      <p className="text-[10px] font-medium uppercase tracking-wider text-white/50">
+                        {senderLabel}
+                      </p>
+                      {c.translatedText && c.translatedText !== c.text ? (
+                        <>
+                          <p className="text-sm font-semibold text-emerald-300">{c.translatedText}</p>
+                          <p className="text-[11px] text-white/65">{c.text}</p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-white/90">{c.text}</p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : null}
 
             {liveDubOpen ? (
-              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#182229]/95 px-3 py-2 text-xs text-white shadow-2xl backdrop-blur-md">
-                <label className="flex items-center gap-1">
-                  <span className="text-white/65">Speak</span>
-                  <select
-                    value={speakLang}
-                    onChange={(e) => setSpeakLang(e.target.value)}
-                    className="rounded bg-black/40 px-1.5 py-1 text-xs text-white"
+              <div className="pointer-events-auto flex w-[min(92vw,460px)] flex-col gap-2 rounded-2xl border border-white/10 bg-[#182229]/95 px-3 py-2.5 text-xs text-white shadow-2xl backdrop-blur-md">
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <label className="flex items-center gap-1">
+                    <span className="text-white/65">Speak</span>
+                    <select
+                      value={speakLang}
+                      onChange={(e) => setSpeakLang(e.target.value)}
+                      className="rounded bg-black/40 px-1.5 py-1 text-xs text-white"
+                    >
+                      {LIVE_DUB_LANGUAGES.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-1">
+                    <span className="text-white/65">Hear</span>
+                    <select
+                      value={targetLang}
+                      onChange={(e) => setTargetLang(e.target.value)}
+                      className="rounded bg-black/40 px-1.5 py-1 text-xs text-white"
+                    >
+                      {LIVE_DUB_LANGUAGES.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setDubAudioEnabled((v) => !v)}
+                    className={cn(
+                      'rounded-lg px-2 py-1 text-[11px] font-medium',
+                      dubAudioEnabled ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/10 text-white/75',
+                    )}
                   >
-                    {LIVE_DUB_LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex items-center gap-1">
-                  <span className="text-white/65">Hear</span>
-                  <select
-                    value={targetLang}
-                    onChange={(e) => setTargetLang(e.target.value)}
-                    className="rounded bg-black/40 px-1.5 py-1 text-xs text-white"
+                    {dubAudioEnabled ? 'Dub Audio ON' : 'Captions only'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!liveDubActive) primeSpeechSynthesis();
+                      setLiveDubActive((v) => !v);
+                    }}
+                    className={cn(
+                      'rounded-lg px-2.5 py-1 text-[11px] font-semibold',
+                      liveDubActive ? 'bg-emerald-500 text-black' : 'bg-white/15 text-white hover:bg-white/25',
+                    )}
                   >
-                    {LIVE_DUB_LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setDubAudioEnabled((v) => !v)}
-                  className={cn(
-                    'rounded-lg px-2 py-1 text-[11px] font-medium',
-                    dubAudioEnabled ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/10 text-white/75',
-                  )}
+                    {liveDubActive ? 'Stop Dub' : 'Start Live Dub'}
+                  </button>
+                </div>
+
+                {liveDubActive || dubError ? (
+                  <div className="flex items-center justify-center gap-2 text-[11px]">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium',
+                        dubStatus === 'listening' || dubStatus === 'native'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : dubStatus === 'manual'
+                            ? 'bg-amber-500/20 text-amber-200'
+                            : 'bg-white/10 text-white/70',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'size-1.5 rounded-full',
+                          dubStatus === 'listening' || dubStatus === 'native'
+                            ? 'animate-pulse bg-emerald-400'
+                            : dubStatus === 'manual'
+                              ? 'bg-amber-400'
+                              : 'bg-white/50',
+                        )}
+                        aria-hidden="true"
+                      />
+                      {dubStatus === 'listening'
+                        ? 'Listening'
+                        : dubStatus === 'native'
+                          ? 'Android Mic'
+                          : dubStatus === 'manual'
+                            ? 'Type to Dub'
+                            : 'Ready'}
+                    </span>
+                    {dubError ? <span className="text-white/70">{dubError}</span> : null}
+                  </div>
+                ) : null}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const text = dubDraft.trim();
+                    if (!text) return;
+                    callManager.sendCollab('caption', {
+                      id: `cap-m-${Date.now()}`,
+                      text,
+                      lang: speakLang,
+                      isFinal: true,
+                    });
+                    setDubDraft('');
+                  }}
+                  className="flex items-center gap-1.5"
                 >
-                  {dubAudioEnabled ? 'Dub Audio ON' : 'Captions only'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLiveDubActive((v) => !v)}
-                  className={cn(
-                    'rounded-lg px-2.5 py-1 text-[11px] font-semibold',
-                    liveDubActive ? 'bg-emerald-500 text-black' : 'bg-white/15 text-white hover:bg-white/25',
-                  )}
-                >
-                  {liveDubActive ? 'Stop Dub' : 'Start Live Dub'}
-                </button>
+                  <input
+                    type="text"
+                    value={dubDraft}
+                    onChange={(e) => setDubDraft(e.target.value)}
+                    placeholder="Type to speak & translate live…"
+                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-emerald-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Send live caption"
+                    className="inline-flex shrink-0 items-center justify-center rounded-lg bg-emerald-500 px-2.5 py-1.5 text-black hover:bg-emerald-400 disabled:opacity-40"
+                    disabled={!dubDraft.trim()}
+                  >
+                    <Send className="size-3.5" aria-hidden="true" />
+                  </button>
+                </form>
               </div>
             ) : null}
 

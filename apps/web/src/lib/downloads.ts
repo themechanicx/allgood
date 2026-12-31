@@ -1,4 +1,4 @@
-export const RELEASE_TAG = 'v1.2.0';
+export const RELEASE_TAG = 'v1.2.1';
 export const RELEASE_PAGE_URL = 'https://github.com/themechanicx/allgood/releases/latest';
 
 export const DOWNLOAD_LINKS = {

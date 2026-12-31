@@ -166,16 +166,27 @@ describe('WebRTC calls, allgood? Rooms, and Web Push routes', () => {
     expect(invAck.call.ringingTargets?.every((t: { online: boolean }) => t.online)).toBe(true);
     await incomingP;
 
-    // U2, U3, U4 join (reaching cap of 4)
+    // U2, U3, U4 join (reaching cap of 4) — each emits call:dismiss(answered) to actor's other devices
     for (const idx of [1, 2, 3]) {
+      const dismissP = waitForEvent<{ callId: string; reason: string }>(socks[idx], 'call:dismiss');
       const ack = await socks[idx].timeout(3000).emitWithAck('call:accept', { callId });
       expect(ack?.ok).toBe(true);
+      const dismissed = await dismissP;
+      expect(dismissed.callId).toBe(callId);
+      expect(dismissed.reason).toBe('answered');
     }
 
     // U5 is rejected with CALL_FULL
     const fullAck = await socks[4].timeout(3000).emitWithAck('call:accept', { callId });
     expect(fullAck?.ok).toBe(false);
     if (fullAck && !fullAck.ok) expect(fullAck.error).toBe('CALL_FULL');
+
+    // Declining from U5 emits call:dismiss(declined) to U5's other devices
+    const declineDismissP = waitForEvent<{ callId: string; reason: string }>(socks[4], 'call:dismiss');
+    socks[4].emit('call:reject', { callId });
+    const declineDismiss = await declineDismissP;
+    expect(declineDismiss.callId).toBe(callId);
+    expect(declineDismiss.reason).toBe('declined');
 
     // Verify call collab relay
     const collabP = waitForEvent<{ kind: string; payload: { text: string } }>(

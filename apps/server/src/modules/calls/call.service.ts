@@ -479,6 +479,11 @@ export function createCallService({
     call.ringingTargets.delete(actorId);
     trackUser(actorId, call.callId);
     onCallResolved?.(call.callId, [actorId]);
+    emitter.toUser(actorId, 'call:dismiss', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      reason: 'answered',
+    });
 
     if (call.participants.size >= 2 && !call.everConnected) {
       call.everConnected = true;
@@ -509,6 +514,11 @@ export function createCallService({
     call.invitedIds.delete(actorId);
     call.ringingTargets.delete(actorId);
     onCallResolved?.(call.callId, [actorId]);
+    emitter.toUser(actorId, 'call:dismiss', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      reason: 'declined',
+    });
     if (!call.everConnected && call.invitedIds.size === 0) {
       await finalizeCall(call, 'declined', [call.initiatorId, actorId]);
     }

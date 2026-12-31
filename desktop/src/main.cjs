@@ -233,10 +233,10 @@ function openIncomingCallPopup(payload) {
 
   const display = screen.getPrimaryDisplay();
   const area = display.workArea;
-  const popupWidth = 360;
-  const popupHeight = 192;
-  const x = area.x + area.width - popupWidth - 18;
-  const y = area.y + area.height - popupHeight - 18;
+  const popupWidth = 420;
+  const popupHeight = 236;
+  const x = Math.round(area.x + (area.width - popupWidth) / 2);
+  const y = Math.round(area.y + Math.max(48, (area.height - popupHeight) / 3));
 
   callWindow = new BrowserWindow({
     width: popupWidth,
@@ -244,14 +244,15 @@ function openIncomingCallPopup(payload) {
     x,
     y,
     frame: false,
-    transparent: true,
+    transparent: false,
     resizable: false,
     minimizable: false,
     maximizable: false,
+    focusable: true,
     skipTaskbar: false,
     alwaysOnTop: true,
     show: false,
-    backgroundColor: '#00000000',
+    backgroundColor: '#0b1018',
     icon: assetPath('icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'call-preload.cjs'),
@@ -266,7 +267,25 @@ function openIncomingCallPopup(payload) {
     callWindow.webContents.on('devtools-opened', () => callWindow?.webContents.closeDevTools());
   }
 
+  let shown = false;
+  const reveal = () => {
+    if (shown || !callWindow || callWindow.isDestroyed()) return;
+    shown = true;
+    try {
+      callWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    } catch {
+      // Unsupported on some platforms.
+    }
+    callWindow.setAlwaysOnTop(true, 'screen-saver');
+    callWindow.show();
+    callWindow.moveTop();
+    callWindow.focus();
+  };
+
   callWindow.setAlwaysOnTop(true, 'screen-saver');
+  callWindow.once('ready-to-show', () => {
+    reveal();
+  });
   callWindow.loadFile(path.join(__dirname, 'incoming-call.html'));
   callWindow.webContents.once('did-finish-load', () => {
     if (!callWindow || callWindow.isDestroyed()) return;
@@ -278,8 +297,7 @@ function openIncomingCallPopup(payload) {
       userId: String(payload.userId || ''),
       rejectToken: String(payload.rejectToken || ''),
     });
-    callWindow.showInactive();
-    callWindow.moveTop();
+    reveal();
   });
 
   callWindow.on('closed', () => {
@@ -321,6 +339,19 @@ function showOsNotification({ title, body, urlPath }) {
   notif.show();
 }
 
+function notifyMainWindowCallDismissed(callId) {
+  if (
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    !mainWindow.webContents.isLoading() &&
+    isExactRelayOrigin(mainWindow.webContents.getURL())
+  ) {
+    mainWindow.webContents
+      .executeJavaScript(`window.__relayCallDismissed?.(${JSON.stringify(String(callId || ''))})`)
+      .catch(() => {});
+  }
+}
+
 function handleSseEvent(data) {
   const type = String(data.type || '');
   if (type === 'call_invite') {
@@ -341,6 +372,7 @@ function handleSseEvent(data) {
     if (!dismissId || currentPopupCallId === dismissId) {
       closeCallPopup();
     }
+    notifyMainWindowCallDismissed(dismissId);
     return;
   }
 
@@ -351,6 +383,7 @@ function handleSseEvent(data) {
     if (!endedId || currentPopupCallId === endedId) {
       closeCallPopup();
     }
+    notifyMainWindowCallDismissed(endedId);
     if (!alreadyHandled) {
       showOsNotification({
         title: data.title || 'Missed call',
@@ -1133,6 +1166,18 @@ function registerIpcHandlers() {
     if (!clean || currentPopupCallId === clean) {
       closeCallPopup();
     }
+  });
+
+  ipcMain.on('relay:show-incoming-call', (event, payload) => {
+    if (!isFromMainRelayFrame(event) || !payload || typeof payload !== 'object') return;
+    openIncomingCallPopup({
+      callId: payload.callId || `call-${Date.now()}`,
+      callerName: payload.callerName || 'allgood? Caller',
+      kind: payload.kind === 'video' ? 'video' : 'audio',
+      convId: payload.conversationId || '',
+      userId: '',
+      rejectToken: '',
+    });
   });
 
   ipcMain.on('relay:start-google-signin', (event, mode) => {
