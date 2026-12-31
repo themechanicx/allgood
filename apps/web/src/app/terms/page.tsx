@@ -31,7 +31,18 @@ export default function TermsPage() {
         </section>
 
         <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
-          <h2 className="text-base font-semibold text-foreground">2. Account Security</h2>
+          <h2 className="text-base font-semibold text-foreground">
+            2. Age Eligibility (India DPDP Rule 10)
+          </h2>
+          <p>
+            Relay accounts are intended for users aged 18 years or older. Under-18 accounts require
+            verifiable parental consent under India&apos;s DPDP Rules 2025 and are not yet enabled
+            for self-signup.
+          </p>
+        </section>
+
+        <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
+          <h2 className="text-base font-semibold text-foreground">3. Account Security</h2>
           <p>
             You are responsible for maintaining the confidentiality of your password, two-step PIN,
             passkeys, and linked devices. Do not share verification codes or access tokens with
@@ -40,7 +51,7 @@ export default function TermsPage() {
         </section>
 
         <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
-          <h2 className="text-base font-semibold text-foreground">3. Acceptable Use</h2>
+          <h2 className="text-base font-semibold text-foreground">4. Acceptable Use</h2>
           <p>
             You must not use Relay for spam, automated abuse, harassment, phishing, impersonation,
             or illegal distribution of content. We enforce rate limits and abuse reporting tools to
@@ -49,7 +60,7 @@ export default function TermsPage() {
         </section>
 
         <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
-          <h2 className="text-base font-semibold text-foreground">4. Service Availability</h2>
+          <h2 className="text-base font-semibold text-foreground">5. Service Availability</h2>
           <p>
             Relay is provided on an &ldquo;as is&rdquo; basis. Maintenance windows or upstream
             provider outages may temporarily pause specific features such as AI helpers, media
@@ -62,7 +73,7 @@ export default function TermsPage() {
         </section>
 
         <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
-          <h2 className="text-base font-semibold text-foreground">5. Termination</h2>
+          <h2 className="text-base font-semibold text-foreground">6. Termination</h2>
           <p>
             You may delete your account at any time from Settings → Security. We may suspend
             accounts that violate these terms or threaten platform security.

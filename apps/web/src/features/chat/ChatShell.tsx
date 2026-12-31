@@ -3,7 +3,8 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ActiveCallDTO, CallLinkDTO, ConversationDTO } from '@chat/shared';
-import { Bell, WifiOff, X } from 'lucide-react';
+import Link from 'next/link';
+import { Bell, ShieldAlert, WifiOff, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
 import {
@@ -129,6 +130,19 @@ export function ChatShell({ children }: ChatShellProps) {
   const [offline, setOffline] = useState(false);
   const [showPushPrompt, setShowPushPrompt] = useState(false);
   const [enablingPush, setEnablingPush] = useState(false);
+  const [breachNotice, setBreachNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    void apiFetch<{ breachNotice?: string | null }>('/api/dpdp/policy', {
+      skipAuthRefresh: true,
+    })
+      .then((res) => {
+        if (typeof res?.breachNotice === 'string' && res.breachNotice.trim()) {
+          setBreachNotice(res.breachNotice.trim());
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   const lastBackPressRef = useRef(0);
   const pushedRootSentinelRef = useRef(false);
@@ -287,6 +301,22 @@ export function ChatShell({ children }: ChatShellProps) {
         <ShareTargetDialog />
       </Suspense>
       <DemoBanner />
+      {breachNotice ? (
+        <div
+          role="alert"
+          aria-label="Security incident notice"
+          className="flex shrink-0 items-center justify-center gap-2 border-b border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-950 dark:text-rose-100"
+        >
+          <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{breachNotice}</span>
+          <Link href="/privacy" className="shrink-0 underline hover:opacity-80">
+            Details
+          </Link>
+          <Link href="/status" className="shrink-0 underline hover:opacity-80">
+            Status
+          </Link>
+        </div>
+      ) : null}
       <NativeUpdateBanner />
       {showPushPrompt && !offline ? (
         <div

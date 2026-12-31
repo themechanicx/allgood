@@ -39,6 +39,7 @@ import {
 import { createDemoRouter } from './modules/demo/demo.routes.js';
 import { createDemoService } from './modules/demo/demo.service.js';
 import { openApiSpec } from './modules/docs/openapi.js';
+import { createDpdpRouter } from './modules/dpdp/dpdp.routes.js';
 import { createKeyRouter } from './modules/keys/key.routes.js';
 import { createLinkPreviewRouter } from './modules/links/linkPreview.routes.js';
 import { createMiniAppRouter } from './modules/miniapps/miniApp.routes.js';
@@ -310,6 +311,7 @@ export function createApp(deps: AppDeps): express.Express {
           redis: { ok: redisOk, latencyMs: redisLatencyMs },
         },
         flags,
+        breachNotice: (process.env.DPDP_BREACH_NOTICE || '').trim() || null,
         uptimeSec: Math.floor(process.uptime()),
         timestamp: new Date().toISOString(),
       });
@@ -532,6 +534,15 @@ export function createApp(deps: AppDeps): express.Express {
     createAiRouter({ requireAuth, redis: deps.redis, fetchFn: deps.fetchFn }),
   );
   app.use('/api/link-preview', createLinkPreviewRouter({ requireAuth, redis: deps.redis }));
+
+  app.use(
+    '/api/dpdp',
+    createDpdpRouter({
+      redis: deps.redis,
+      requireAuth,
+      pushService,
+    }),
+  );
 
   app.use(
     '/api/users',

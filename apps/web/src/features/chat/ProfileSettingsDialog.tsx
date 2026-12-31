@@ -47,6 +47,7 @@ import {
   parseNativeUpdateState,
   type NativeUpdateState,
 } from '@/components/NativeUpdateBanner';
+import { DpdpRightsSection } from '@/components/DpdpRightsSection';
 
 type SettingsTab = 'profile' | 'privacy' | 'devices' | 'security';
 
@@ -1459,6 +1460,8 @@ export function ProfileSettingsDialog({
                 </ul>
               )}
             </div>
+
+            <DpdpRightsSection />
           </div>
         ) : null}
 

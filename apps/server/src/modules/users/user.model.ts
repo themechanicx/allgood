@@ -24,6 +24,19 @@ export interface IPasskey {
   createdAt: Date;
 }
 
+export interface IDpdpConsent {
+  noticeVersion: string;
+  consentedAt?: Date | null;
+  ageConfirmed18Plus: boolean;
+  optionalConsents: {
+    aiAndTranslation: boolean;
+    pushNotifications: boolean;
+    scamShieldGuardian: boolean;
+  };
+  nomineeName?: string | null;
+  nomineeContact?: string | null;
+}
+
 export interface IUser {
   email: string;
   phone?: string;
@@ -44,6 +57,8 @@ export interface IUser {
   guardianUserId?: Types.ObjectId | null;
   chatFolders: string[];
   lastSeen?: Date;
+  lastActiveAt?: Date;
+  dpdpConsent?: IDpdpConsent;
   isDemo: boolean;
   isBot: boolean;
   isGuest: boolean;
@@ -271,6 +286,23 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
     nativePushEpoch: {
       type: Number,
       default: 1,
+    },
+    lastActiveAt: {
+      type: Date,
+      default: () => new Date(),
+      index: true,
+    },
+    dpdpConsent: {
+      noticeVersion: { type: String, default: 'dpdp-2025-v1', maxlength: 32 },
+      consentedAt: { type: Date, default: null },
+      ageConfirmed18Plus: { type: Boolean, default: false },
+      optionalConsents: {
+        aiAndTranslation: { type: Boolean, default: true },
+        pushNotifications: { type: Boolean, default: true },
+        scamShieldGuardian: { type: Boolean, default: true },
+      },
+      nomineeName: { type: String, default: null, maxlength: 80 },
+      nomineeContact: { type: String, default: null, maxlength: 160 },
     },
   },
   {

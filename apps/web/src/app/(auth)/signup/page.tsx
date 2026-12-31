@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { combineCountryAndPhone, normalizePhone, registerSchema, type PublicUser } from '@chat/shared';
+import { combineCountryAndPhone, DPDP_NOTICE_VERSION, normalizePhone, registerSchema, type PublicUser } from '@chat/shared';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Mail, Phone } from 'lucide-react';
 import { ApiError, apiFetch } from '@/lib/api';
 import { resetClientSessionState } from '@/lib/resetSession';
@@ -32,6 +32,8 @@ function SignupFormInner() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [dpdpConsentAccepted, setDpdpConsentAccepted] = useState(false);
+  const [ageConfirmed18Plus, setAgeConfirmed18Plus] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -60,7 +62,15 @@ function SignupFormInner() {
       return;
     }
 
-    let payload: { name: string; phone?: string; email?: string; password: string };
+    let payload: {
+      name: string;
+      phone?: string;
+      email?: string;
+      password: string;
+      dpdpConsentAccepted: boolean;
+      dpdpNoticeVersion: string;
+      ageConfirmed18Plus: boolean;
+    };
     if (mode === 'phone') {
       const combined = combineCountryAndPhone(countryCode, phone);
       const norm = normalizePhone(combined);
@@ -69,9 +79,34 @@ function SignupFormInner() {
         phoneRef.current?.focus();
         return;
       }
-      payload = { name: name.trim(), phone: norm, password };
+      payload = {
+        name: name.trim(),
+        phone: norm,
+        password,
+        dpdpConsentAccepted,
+        dpdpNoticeVersion: DPDP_NOTICE_VERSION,
+        ageConfirmed18Plus,
+      };
     } else {
-      payload = { name: name.trim(), email: email.trim(), password };
+      payload = {
+        name: name.trim(),
+        email: email.trim(),
+        password,
+        dpdpConsentAccepted,
+        dpdpNoticeVersion: DPDP_NOTICE_VERSION,
+        ageConfirmed18Plus,
+      };
+    }
+
+    if (!dpdpConsentAccepted) {
+      setFormError('Please accept the Data Notice to create your account.');
+      return;
+    }
+    if (!ageConfirmed18Plus) {
+      setFormError(
+        'Please confirm you are 18 or older. Under-18 accounts require verifiable parental consent under India DPDP Rule 10.',
+      );
+      return;
     }
 
     const parsed = registerSchema.safeParse(payload);
@@ -242,6 +277,58 @@ function SignupFormInner() {
               {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
             </button>
           </div>
+        </div>
+
+        <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3 text-[11px] leading-relaxed text-muted-foreground">
+          <p className="font-semibold text-foreground">Data Notice (India DPDP Rule 3)</p>
+          <ul className="list-disc space-y-0.5 pl-4">
+            <li>
+              <strong className="text-foreground">Name:</strong> shown on your profile and chats.
+            </li>
+            <li>
+              <strong className="text-foreground">Phone / Email:</strong> account login and contact discovery.
+            </li>
+            <li>
+              <strong className="text-foreground">Password:</strong> stored only as a bcrypt hash.
+            </li>
+          </ul>
+          <p>
+            Withdraw optional consents, export data, delete your account, or submit a grievance anytime in{' '}
+            <Link href="/privacy" className="font-medium text-primary hover:underline">
+              Privacy &amp; Settings
+            </Link>
+            .
+          </p>
+          <label className="flex cursor-pointer items-start gap-2 pt-1 text-foreground">
+            <input
+              id="signup-dpdp-consent"
+              type="checkbox"
+              checked={dpdpConsentAccepted}
+              onChange={(e) => {
+                setDpdpConsentAccepted(e.target.checked);
+                setFormError(null);
+              }}
+              className="mt-0.5 size-3.5 shrink-0 accent-primary"
+            />
+            <span>
+              I consent to Relay processing my account details for messaging and calling as described above.
+            </span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2 text-foreground">
+            <input
+              id="signup-age-confirm"
+              type="checkbox"
+              checked={ageConfirmed18Plus}
+              onChange={(e) => {
+                setAgeConfirmed18Plus(e.target.checked);
+                setFormError(null);
+              }}
+              className="mt-0.5 size-3.5 shrink-0 accent-primary"
+            />
+            <span>
+              I confirm I am 18 years or older (verifiable parental consent is required under DPDP Rule 10 for minors).
+            </span>
+          </label>
         </div>
 
         <Button

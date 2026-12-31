@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Redis } from 'ioredis';
 import {
+  DPDP_NOTICE_VERSION,
   normalizePhone,
   type AuthProvidersDTO,
   type DeviceSessionDTO,
@@ -162,6 +163,19 @@ export function createAuthService(
         ...(resolvedPhone ? { phone: resolvedPhone } : {}),
         passwordHash,
         name: input.name,
+        lastActiveAt: new Date(),
+        dpdpConsent: {
+          noticeVersion: input.dpdpNoticeVersion || DPDP_NOTICE_VERSION,
+          consentedAt: input.dpdpConsentAccepted === false ? null : new Date(),
+          ageConfirmed18Plus: Boolean(input.ageConfirmed18Plus),
+          optionalConsents: {
+            aiAndTranslation: true,
+            pushNotifications: true,
+            scamShieldGuardian: true,
+          },
+          nomineeName: null,
+          nomineeContact: null,
+        },
         isDemo: false,
         isBot: false,
       });
@@ -181,6 +195,19 @@ export function createAuthService(
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
     recordSecurityAudit({ actorId: userId, action: 'register', ip: req?.ip, outcome: 'success', log: req?.log });
+    if (input.dpdpConsentAccepted) {
+      recordSecurityAudit({
+        actorId: userId,
+        action: 'dpdp_consent_granted',
+        ip: req?.ip,
+        outcome: 'success',
+        meta: {
+          noticeVersion: input.dpdpNoticeVersion || DPDP_NOTICE_VERSION,
+          ageConfirmed18Plus: Boolean(input.ageConfirmed18Plus),
+        },
+        log: req?.log,
+      });
+    }
 
     return {
       user: user.toPublic(),
@@ -235,6 +262,7 @@ export function createAuthService(
 
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
+    void User.updateOne({ _id: user._id }, { $set: { lastActiveAt: new Date() } }).catch(() => undefined);
     recordSecurityAudit({ actorId: userId, action: 'login', ip: req?.ip, outcome: 'success', log: req?.log });
 
     return {
@@ -422,6 +450,7 @@ export function createAuthService(
       tokens.clearRefreshCookie(res);
       throw new HttpError(401, 'UNAUTHORIZED', 'User not found');
     }
+    void User.updateOne({ _id: userId }, { $set: { lastActiveAt: new Date() } }).catch(() => undefined);
     return {
       accessToken: tokens.signAccess(userId),
     };

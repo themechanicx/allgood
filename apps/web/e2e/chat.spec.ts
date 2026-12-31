@@ -402,6 +402,8 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await expect(pA.getByPlaceholder('Enter your phone number')).toHaveValue(phoneA);
       await pA.getByPlaceholder('Your full name').fill('Phone User A');
       await pA.getByPlaceholder('Create a password (8+ chars)').fill('password-1234');
+      await pA.locator('#signup-dpdp-consent').check();
+      await pA.locator('#signup-age-confirm').check();
       await pA.getByRole('button', { name: 'Continue', exact: true }).click();
       await expect(pA).toHaveURL(/\/chat/);
 
@@ -431,6 +433,8 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await pB.goto(`/signup?phone=${encodeURIComponent(`+91${phoneB}`)}`);
       await pB.getByPlaceholder('Your full name').fill('Phone User B');
       await pB.getByPlaceholder('Create a password (8+ chars)').fill('password-1234');
+      await pB.locator('#signup-dpdp-consent').check();
+      await pB.locator('#signup-age-confirm').check();
       await pB.getByRole('button', { name: 'Continue', exact: true }).click();
       await expect(pB).toHaveURL(/\/chat/);
       await expect(

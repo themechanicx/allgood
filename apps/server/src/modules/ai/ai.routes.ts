@@ -2,10 +2,12 @@ import crypto from 'node:crypto';
 import { aiTextSchema, LIVE_DUB_LANGUAGES } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
+import mongoose from 'mongoose';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
 import { CircuitBreaker } from '../../lib/resilience.js';
 import { validate } from '../../lib/validate.js';
+import { User } from '../users/user.model.js';
 
 export interface AiRouterDeps {
   requireAuth: RequestHandler;
@@ -104,6 +106,19 @@ export function createAiRouter({
     }
   }
 
+  async function assertAiConsent(userId: string | undefined): Promise<void> {
+    if (!userId || !/^[a-fA-F0-9]{24}$/.test(userId) || !mongoose.isValidObjectId(userId)) return;
+    if (mongoose.connection.readyState !== 1) return;
+    const user = await User.findById(userId, { 'dpdpConsent.optionalConsents.aiAndTranslation': 1 }).lean();
+    if (user?.dpdpConsent?.optionalConsents?.aiAndTranslation === false) {
+      throw new HttpError(
+        403,
+        'CONSENT_WITHDRAWN',
+        'You withdrew consent for optional AI & translation processing. Re-enable it in Settings → Privacy → India DPDP Data Rights.',
+      );
+    }
+  }
+
   async function runGemini(systemInstruction: string, userContent: string): Promise<string> {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
@@ -169,6 +184,7 @@ export function createAiRouter({
     aiGenLimit,
     validate(aiTextSchema),
     asyncHandler(async (req, res) => {
+      await assertAiConsent(req.userId);
       const { text } = req.body as { text: string };
       await consumeBudget(req.userId, text.length, 'gen', res);
       const result = await runGemini(
@@ -184,6 +200,7 @@ export function createAiRouter({
     translateLimit,
     validate(aiTextSchema),
     asyncHandler(async (req, res) => {
+      await assertAiConsent(req.userId);
       const { text, sourceLang, targetLang = 'en' } = req.body as {
         text: string;
         sourceLang?: string;
@@ -312,6 +329,7 @@ export function createAiRouter({
     aiGenLimit,
     validate(aiTextSchema),
     asyncHandler(async (req, res) => {
+      await assertAiConsent(req.userId);
       const { text, instruction = 'Polish grammar and tone concisely' } = req.body as {
         text: string;
         instruction?: string;

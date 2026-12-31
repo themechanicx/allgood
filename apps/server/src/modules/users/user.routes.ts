@@ -1142,6 +1142,13 @@ export function createUserRouter({
         await storage.deleteKeys([avatarKey]).catch(() => undefined);
       }
 
+      // India DPDP Rules 6(1)(e) & 8(3): preserve security/processing logs for 1 year with TTL auto-purge.
+      const oneYearFromNow = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+      await AuditLog.updateMany(
+        { userId: actorOid, expiresAt: { $exists: false } },
+        { $set: { expiresAt: oneYearFromNow, retentionClass: 'security_1y' } },
+      ).catch(() => undefined);
+
       await User.deleteOne({ _id: actorOid });
       pushService?.disconnectNativeStreams(req.userId);
       recordSecurityAudit({ actorId: req.userId, action: 'account_deleted', ip: req.ip, outcome: 'success', log: req.log });
@@ -1150,7 +1157,12 @@ export function createUserRouter({
       } else {
         res.clearCookie('rt', { path: '/api/auth' });
       }
-      res.status(200).json({ ok: true, deleted: true });
+      res.status(200).json({
+        ok: true,
+        deleted: true,
+        retentionNotice:
+          'Personal account data erased. Security and processing audit logs are retained for 1 year per India DPDP Rules 6(1)(e) & 8(3) and auto-purged thereafter.',
+      });
     }),
   );
 

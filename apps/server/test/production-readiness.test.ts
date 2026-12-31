@@ -188,7 +188,7 @@ describe('Production readiness controls (103-checklist)', () => {
       .set('Authorization', `Bearer ${alice.token}`)
       .send({ currentPassword: 'strong-password-123', confirmText: 'DELETE' });
     expect(delRes.status).toBe(200);
-    expect(delRes.body).toEqual({ ok: true, deleted: true });
+    expect(delRes.body).toMatchObject({ ok: true, deleted: true });
 
     const aliceAfter = await User.findById(alice.id).lean();
     expect(aliceAfter).toBeNull();

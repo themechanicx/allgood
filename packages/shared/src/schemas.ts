@@ -62,12 +62,17 @@ const optionalPhone = z.preprocess(
   phoneSchema.optional(),
 );
 
+export const DPDP_NOTICE_VERSION = 'dpdp-2025-v1';
+
 export const registerSchema = z
   .object({
     email: optionalEmail,
     phone: optionalPhone,
     password: z.string().min(8).max(128),
     name: z.string().trim().min(1).max(50),
+    dpdpConsentAccepted: z.boolean().optional(),
+    dpdpNoticeVersion: z.string().trim().min(1).max(32).optional(),
+    ageConfirmed18Plus: z.boolean().optional(),
   })
   .superRefine((v, ctx) => {
     if (!v.email && !v.phone) {
@@ -1272,6 +1277,84 @@ export const deleteAccountSchema = z.object({
   googleIdToken: z.string().min(10).max(4096).optional(),
   confirmText: z.literal('DELETE'),
 });
+
+export const dpdpConsentUpdateSchema = z.object({
+  aiAndTranslation: z.boolean().optional(),
+  pushNotifications: z.boolean().optional(),
+  scamShieldGuardian: z.boolean().optional(),
+});
+
+export const dpdpNomineeSchema = z.object({
+  nomineeName: z.string().trim().max(80).nullable(),
+  nomineeContact: z.string().trim().max(160).nullable(),
+});
+
+export const dpdpRequestTypeSchema = z.enum([
+  'access',
+  'correction',
+  'erasure',
+  'withdraw_consent',
+  'nomination',
+  'grievance',
+]);
+
+export const dpdpRequestSchema = z.object({
+  type: dpdpRequestTypeSchema,
+  details: z.string().trim().min(5).max(1500),
+  contactEmail: optionalEmail,
+});
+
+export interface DpdpOptionalConsentsDTO {
+  aiAndTranslation: boolean;
+  pushNotifications: boolean;
+  scamShieldGuardian: boolean;
+}
+
+export interface DpdpConsentDTO {
+  noticeVersion: string;
+  consentedAt: string | null;
+  ageConfirmed18Plus: boolean;
+  optionalConsents: DpdpOptionalConsentsDTO;
+  nomineeName: string | null;
+  nomineeContact: string | null;
+}
+
+export type DpdpRequestType = z.infer<typeof dpdpRequestTypeSchema>;
+
+export interface DpdpRequestDTO {
+  id: string;
+  ticketId: string;
+  type: DpdpRequestType;
+  details: string;
+  contactEmail: string | null;
+  status: 'submitted' | 'in_review' | 'resolved';
+  createdAt: string;
+}
+
+export interface DpdpPolicyDTO {
+  noticeVersion: string;
+  privacyContact: {
+    name: string;
+    email: string;
+    grievanceSlaDays: number;
+  };
+  retention: {
+    securityLogsDays: number;
+    inactiveAccountNoticeHours: number;
+    inactiveAccountYears: number;
+  };
+  subprocessors: Array<{
+    name: string;
+    purpose: string;
+    region: string;
+    optional: boolean;
+  }>;
+  breachNotice: string | null;
+}
+
+export type DpdpConsentUpdateInput = z.infer<typeof dpdpConsentUpdateSchema>;
+export type DpdpNomineeInput = z.infer<typeof dpdpNomineeSchema>;
+export type DpdpRequestInput = z.infer<typeof dpdpRequestSchema>;
 
 export type VaultInput = z.infer<typeof vaultInputSchema>;
 export type VaultCaptureAlertInput = z.infer<typeof vaultCaptureAlertSchema>;
