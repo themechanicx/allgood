@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import type { StoryGroupDTO, StoryViewerDTO } from '@chat/shared';
 import {
@@ -8,6 +9,8 @@ import {
   ChevronRight,
   Eye,
   Flag,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Send,
@@ -52,6 +55,7 @@ export function StoryViewerModal({
   const [viewers, setViewers] = useState<StoryViewerDTO[] | null>(null);
   const [floatingEmoji, setFloatingEmoji] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const story = group?.stories[idx] ?? null;
   const isOwn = story?.author.id === meId;
@@ -178,7 +182,33 @@ export function StoryViewerModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [group, onClose, goNext, goPrev]);
 
-  if (!group || !story) return null;
+  // Lock background scroll while full-screen status viewer is open
+  useEffect(() => {
+    if (!group || typeof document === 'undefined') return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [group]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (typeof document === 'undefined') return;
+    if (!document.fullscreenElement) {
+      void document.documentElement.requestFullscreen?.().catch(() => undefined);
+    } else {
+      void document.exitFullscreen?.().catch(() => undefined);
+    }
+  };
+
+  if (!group || !story || typeof document === 'undefined') return null;
 
   const handleReact = async (emoji: string) => {
     setFloatingEmoji(emoji);
@@ -272,114 +302,135 @@ export function StoryViewerModal({
     }
   };
 
-  return (
+  const isMediaStory =
+    (story.kind === 'image' || story.kind === 'video') && Boolean(story.mediaUrl);
+  const canGoPrev = idx > 0 || allGroups.findIndex((g) => g.author.id === group.author.id) > 0;
+  const canGoNext =
+    idx < group.stories.length - 1 ||
+    allGroups.findIndex((g) => g.author.id === group.author.id) < allGroups.length - 1;
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`${group.author.name}'s story`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-[70] flex h-dvh w-screen flex-col overflow-hidden bg-black text-white"
     >
-      <div className="relative flex h-[min(680px,94dvh)] w-full max-w-sm flex-col overflow-hidden rounded-3xl bg-neutral-950 text-white shadow-2xl">
-        {/* Animated progress bars */}
-        <div className="z-20 flex gap-1 px-3 pt-3">
-          {group.stories.map((s, i) => (
-            <div key={s.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
-              <div
-                className="h-full rounded-full bg-white transition-[width] duration-100 ease-linear"
-                style={{
-                  width: i < idx ? '100%' : i === idx ? `${Math.min(100, progress)}%` : '0%',
-                }}
-              />
-            </div>
-          ))}
-        </div>
+      {/* Full-bleed edge-to-edge stage with hold-to-pause + tap left/right navigation */}
+      <div
+        onPointerDown={() => setPaused(true)}
+        onPointerUp={() => setPaused(false)}
+        onPointerLeave={() => setPaused(false)}
+        onPointerCancel={() => setPaused(false)}
+        className={cn(
+          'relative flex h-full w-full flex-1 flex-col items-center justify-center text-center select-none',
+          isMediaStory ? 'bg-black' : cn('bg-gradient-to-br px-6', story.backgroundGradient),
+        )}
+      >
+        {/* Invisible left/right 1/3 tap zones */}
+        <button
+          type="button"
+          aria-label="Previous story"
+          onClick={(e) => {
+            e.stopPropagation();
+            goPrev();
+          }}
+          className="absolute top-20 bottom-36 left-0 z-20 w-1/3 cursor-pointer"
+        />
+        <button
+          type="button"
+          aria-label="Next story"
+          onClick={(e) => {
+            e.stopPropagation();
+            goNext();
+          }}
+          className="absolute top-20 right-0 bottom-36 z-20 w-1/3 cursor-pointer"
+        />
 
-        <header className="z-20 flex items-center justify-between px-3 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <ChatAvatar
-              name={group.author.name}
-              seed={group.author.id}
-              avatarUrl={group.author.avatarUrl}
-              size="sm"
+        {story.kind === 'image' && story.mediaUrl ? (
+          <img
+            src={story.mediaUrl}
+            alt={story.text || 'Story media'}
+            className="h-full w-full object-contain"
+          />
+        ) : story.kind === 'video' && story.mediaUrl ? (
+          <video
+            src={story.mediaUrl}
+            controls
+            autoPlay
+            playsInline
+            onEnded={goNext}
+            className="relative z-20 h-full w-full object-contain"
+          />
+        ) : story.kind === 'audio' && story.mediaUrl ? (
+          <div className="relative z-20 flex w-full max-w-sm flex-col items-center gap-4 rounded-3xl bg-black/35 p-6 backdrop-blur-md">
+            <span className="text-xs font-semibold tracking-wider text-white/85 uppercase">
+              Voice Status
+            </span>
+            <audio
+              src={story.mediaUrl}
+              controls
+              autoPlay
+              onEnded={goNext}
+              className="w-full"
             />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{group.author.name}</p>
-              <p className="text-[11px] text-white/75">
-                {story.privacy === 'close_friends' ? 'Close Friends · ' : ''}
-                {story.albumName ? `${story.albumName} · ` : ''}
-                {new Date(story.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </p>
-            </div>
           </div>
-          <div className="flex items-center gap-0.5">
-            {story.kind !== 'video' && story.kind !== 'audio' ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setPaused((p) => !p)}
-                aria-label={paused ? 'Resume story' : 'Pause story'}
-                className="size-8 text-white hover:bg-white/15"
-              >
-                {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
-              </Button>
-            ) : null}
-            {isOwn ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => void handleDelete()}
-                aria-label="Delete story"
-                className="size-8 text-white hover:bg-white/15"
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => void handleToggleMuteAuthor()}
-                  aria-label={group.muted ? 'Unmute status' : 'Mute status'}
-                  title={group.muted ? 'Unmute status' : 'Mute status'}
-                  className="size-8 text-white hover:bg-white/15"
-                >
-                  {group.muted ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => void handleReport()}
-                  aria-label="Report story"
-                  className="size-8 text-white hover:bg-white/15"
-                >
-                  <Flag className="size-4" />
-                </Button>
-              </>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onClose}
-              aria-label="Close story viewer"
-              className="size-8 text-white hover:bg-white/15"
-            >
-              <X className="size-4" />
-            </Button>
-          </div>
-        </header>
+        ) : null}
 
-        {/* Main stage with hold-to-pause + tap left/right navigation */}
-        <div
-          onPointerDown={() => setPaused(true)}
-          onPointerUp={() => setPaused(false)}
-          onPointerLeave={() => setPaused(false)}
-          onPointerCancel={() => setPaused(false)}
-          className={cn(
-            'relative flex min-h-0 flex-1 flex-col items-center justify-center bg-gradient-to-br p-5 text-center select-none',
-            story.backgroundGradient,
-          )}
-        >
-          {/* Invisible tap zones */}
+        {!isMediaStory && story.stickerOverlay ? (
+          <span className="mt-3 text-6xl drop-shadow" aria-hidden="true">
+            {story.stickerOverlay}
+          </span>
+        ) : null}
+        {!isMediaStory && story.text ? (
+          <p className="mt-3 max-w-2xl whitespace-pre-wrap text-2xl font-semibold leading-snug drop-shadow sm:text-3xl">
+            {story.text}
+          </p>
+        ) : null}
+        {!isMediaStory && story.musicLabel ? (
+          <span className="mt-4 rounded-full bg-black/40 px-3.5 py-1.5 text-xs backdrop-blur-sm">
+            ♪ {story.musicLabel}
+          </span>
+        ) : null}
+        {!isOwn && story.mentionedUserIds?.includes(meId) ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void apiFetch('/api/stories', {
+                method: 'POST',
+                body: JSON.stringify({
+                  kind: 'text',
+                  text: `Shared ${group.author.name}'s status${story.text ? `: "${story.text.slice(0, 120)}"` : ''}`,
+                  backgroundGradient: story.backgroundGradient,
+                  privacy: 'contacts',
+                }),
+              })
+                .then(() => {
+                  toast.success('Reshared to your status');
+                  onMutated();
+                })
+                .catch(() => toast.error('Could not reshare status'));
+            }}
+            className={cn(
+              'z-30 rounded-full bg-white/20 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm hover:bg-white/30',
+              isMediaStory ? 'absolute top-24 left-1/2 -translate-x-1/2' : 'relative mt-4',
+            )}
+          >
+            Reshare to my status
+          </button>
+        ) : null}
+
+        {floatingEmoji ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-1/2 z-40 -translate-x-1/2 -translate-y-1/2 animate-bounce text-7xl drop-shadow-lg"
+          >
+            {floatingEmoji}
+          </span>
+        ) : null}
+
+        {canGoPrev ? (
           <button
             type="button"
             aria-label="Previous story"
@@ -387,8 +438,12 @@ export function StoryViewerModal({
               e.stopPropagation();
               goPrev();
             }}
-            className="absolute inset-x-auto top-0 bottom-16 left-0 z-20 w-1/3 cursor-pointer"
-          />
+            className="absolute top-1/2 left-3 z-30 hidden -translate-y-1/2 rounded-full bg-black/45 p-2.5 text-white backdrop-blur-sm transition-colors hover:bg-black/70 sm:inline-flex"
+          >
+            <ChevronLeft className="size-5" />
+          </button>
+        ) : null}
+        {canGoNext ? (
           <button
             type="button"
             aria-label="Next story"
@@ -396,111 +451,132 @@ export function StoryViewerModal({
               e.stopPropagation();
               goNext();
             }}
-            className="absolute inset-x-auto top-0 right-0 bottom-16 z-20 w-1/3 cursor-pointer"
-          />
+            className="absolute top-1/2 right-3 z-30 hidden -translate-y-1/2 rounded-full bg-black/45 p-2.5 text-white backdrop-blur-sm transition-colors hover:bg-black/70 sm:inline-flex"
+          >
+            <ChevronRight className="size-5" />
+          </button>
+        ) : null}
+      </div>
 
-          {story.kind === 'image' && story.mediaUrl ? (
-            <img
-              src={story.mediaUrl}
-              alt={story.text || 'Story media'}
-              className="relative z-10 max-h-full max-w-full rounded-xl object-contain"
-            />
-          ) : story.kind === 'video' && story.mediaUrl ? (
-            <video
-              src={story.mediaUrl}
-              controls
-              autoPlay
-              playsInline
-              onEnded={goNext}
-              className="relative z-20 max-h-full max-w-full rounded-xl"
-            />
-          ) : story.kind === 'audio' && story.mediaUrl ? (
-            <div className="relative z-20 flex w-full max-w-[260px] flex-col items-center gap-3 rounded-2xl bg-black/35 p-4 backdrop-blur-sm">
-              <span className="text-xs font-medium tracking-wide text-white/85 uppercase">
-                Voice Status
-              </span>
-              <audio
-                src={story.mediaUrl}
-                controls
-                autoPlay
-                onEnded={goNext}
-                className="w-full"
+      {/* Floating WhatsApp-style top overlay: progress bars + author + controls */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-8 sm:px-5">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
+          <div className="flex gap-1">
+            {group.stories.map((s, i) => (
+              <div key={s.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/30">
+                <div
+                  className="h-full rounded-full bg-white transition-[width] duration-100 ease-linear"
+                  style={{
+                    width: i < idx ? '100%' : i === idx ? `${Math.min(100, progress)}%` : '0%',
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+
+          <header className="pointer-events-auto flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <ChatAvatar
+                name={group.author.name}
+                seed={group.author.id}
+                avatarUrl={group.author.avatarUrl}
+                size="sm"
               />
+              <div className="min-w-0 text-left">
+                <p className="truncate text-sm font-semibold drop-shadow">{group.author.name}</p>
+                <p className="text-[11px] text-white/80 drop-shadow">
+                  {story.privacy === 'close_friends' ? 'Close Friends · ' : ''}
+                  {story.albumName ? `${story.albumName} · ` : ''}
+                  {new Date(story.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </p>
+              </div>
             </div>
-          ) : null}
+            <div className="flex items-center gap-1">
+              {story.kind !== 'video' && story.kind !== 'audio' ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setPaused((p) => !p)}
+                  aria-label={paused ? 'Resume story' : 'Pause story'}
+                  className="size-9 text-white hover:bg-white/15"
+                >
+                  {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                className="hidden size-9 text-white hover:bg-white/15 sm:inline-flex"
+              >
+                {isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+              </Button>
+              {isOwn ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => void handleDelete()}
+                  aria-label="Delete story"
+                  className="size-9 text-white hover:bg-white/15"
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => void handleToggleMuteAuthor()}
+                    aria-label={group.muted ? 'Unmute status' : 'Mute status'}
+                    title={group.muted ? 'Unmute status' : 'Mute status'}
+                    className="size-9 text-white hover:bg-white/15"
+                  >
+                    {group.muted ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => void handleReport()}
+                    aria-label="Report story"
+                    className="size-9 text-white hover:bg-white/15"
+                  >
+                    <Flag className="size-4" />
+                  </Button>
+                </>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onClose}
+                aria-label="Close story viewer"
+                className="size-9 text-white hover:bg-white/15"
+              >
+                <X className="size-5" />
+              </Button>
+            </div>
+          </header>
+        </div>
+      </div>
 
-          {story.stickerOverlay ? (
-            <span className="mt-2 text-5xl drop-shadow" aria-hidden="true">
-              {story.stickerOverlay}
-            </span>
-          ) : null}
-          {story.text ? (
-            <p className="mt-2 max-w-xs whitespace-pre-wrap text-xl font-semibold leading-snug drop-shadow">
+      {/* Floating WhatsApp-style bottom overlay: caption (for media) + reactions + reply / views */}
+      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-4 pt-10 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="pointer-events-auto mx-auto flex w-full max-w-xl flex-col gap-2.5">
+          {isMediaStory && story.text ? (
+            <p className="max-h-28 overflow-y-auto text-center text-sm font-medium leading-snug text-white drop-shadow sm:text-base">
               {story.text}
             </p>
           ) : null}
-          {story.musicLabel ? (
-            <span className="mt-3 rounded-full bg-black/40 px-3 py-1 text-xs">
-              ♪ {story.musicLabel}
-            </span>
-          ) : null}
-          {!isOwn && story.mentionedUserIds?.includes(meId) ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                void apiFetch('/api/stories', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    kind: 'text',
-                    text: `Shared ${group.author.name}'s status${story.text ? `: "${story.text.slice(0, 120)}"` : ''}`,
-                    backgroundGradient: story.backgroundGradient,
-                    privacy: 'contacts',
-                  }),
-                })
-                  .then(() => {
-                    toast.success('Reshared to your status');
-                    onMutated();
-                  })
-                  .catch(() => toast.error('Could not reshare status'));
-              }}
-              className="relative z-20 mt-3 rounded-full bg-white/20 px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/30"
-            >
-              Reshare to my status
-            </button>
+          {isMediaStory && story.musicLabel ? (
+            <div className="flex justify-center">
+              <span className="rounded-full bg-black/50 px-3 py-1 text-xs backdrop-blur-sm">
+                ♪ {story.musicLabel}
+              </span>
+            </div>
           ) : null}
 
-          {floatingEmoji ? (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 animate-bounce text-6xl drop-shadow-lg"
-            >
-              {floatingEmoji}
-            </span>
-          ) : null}
-
-          {idx > 0 || allGroups.findIndex((g) => g.author.id === group.author.id) > 0 ? (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 rounded-full bg-black/35 p-1"
-            >
-              <ChevronLeft className="size-4" />
-            </span>
-          ) : null}
-          {idx < group.stories.length - 1 ||
-          allGroups.findIndex((g) => g.author.id === group.author.id) < allGroups.length - 1 ? (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded-full bg-black/35 p-1"
-            >
-              <ChevronRight className="size-4" />
-            </span>
-          ) : null}
-        </div>
-
-        <footer className="z-20 space-y-2 border-t border-white/10 bg-black/70 px-3 py-2.5">
           {viewers ? (
-            <div className="relay-scroll max-h-32 overflow-y-auto rounded-xl bg-white/10 p-2.5 text-xs">
+            <div className="relay-scroll max-h-40 overflow-y-auto rounded-2xl bg-black/70 p-3 text-xs backdrop-blur-md">
               <p className="mb-1.5 font-semibold">Viewers ({viewers.length})</p>
               {viewers.length === 0 ? (
                 <p className="text-white/70">No viewers yet.</p>
@@ -532,20 +608,20 @@ export function StoryViewerModal({
             <button
               type="button"
               onClick={() => void handleLoadViewers()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/12 py-2 text-xs font-semibold hover:bg-white/20"
+              className="flex w-full items-center justify-center gap-1.5 rounded-full bg-white/15 py-2.5 text-xs font-semibold backdrop-blur-sm hover:bg-white/25"
             >
-              <Eye className="size-3.5" />
+              <Eye className="size-4" />
               <span>{story.viewCount} views</span>
             </button>
           ) : (
             <>
-              <div className="flex items-center justify-center gap-1.5">
+              <div className="flex items-center justify-center gap-2">
                 {QUICK_REACTIONS.map((emoji) => (
                   <button
                     key={emoji}
                     type="button"
                     onClick={() => void handleReact(emoji)}
-                    className="rounded-full bg-white/10 px-2.5 py-1 text-base transition-transform hover:scale-110 hover:bg-white/25"
+                    className="rounded-full bg-white/15 px-3 py-1.5 text-lg backdrop-blur-sm transition-transform hover:scale-110 hover:bg-white/30"
                   >
                     {emoji}
                   </button>
@@ -556,21 +632,22 @@ export function StoryViewerModal({
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                   placeholder="Reply to status..."
-                  className="h-9 rounded-full border-white/20 bg-white/10 px-3.5 text-xs text-white placeholder:text-white/60"
+                  className="h-10 rounded-full border-white/25 bg-black/50 px-4 text-sm text-white backdrop-blur-sm placeholder:text-white/65"
                 />
                 <Button
                   type="submit"
                   size="icon"
                   disabled={busy || !replyText.trim()}
-                  className="size-9 shrink-0 rounded-full bg-[#25D366] text-[#04241a] hover:bg-[#1ebc5a]"
+                  className="size-10 shrink-0 rounded-full bg-[#25D366] text-[#04241a] hover:bg-[#1ebc5a]"
                 >
-                  <Send className="size-3.5" />
+                  <Send className="size-4" />
                 </Button>
               </form>
             </>
           )}
-        </footer>
-      </div>
-    </div>
+        </div>
+      </footer>
+    </div>,
+    document.body,
   );
 }
