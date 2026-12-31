@@ -35,11 +35,8 @@ const cspDirectives = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   transpilePackages: ['@chat/shared'],
-  experimental: {
-    sri: {
-      algorithm: 'sha256',
-    },
-  },
+  // Note: Next.js 15.5.x experimental.sri causes SHA-256 mismatch on webpack chunks under Vercel edge delivery,
+  // blocking JS hydration in browsers. Rely on strict CSP + HSTS + immutable hashed chunk URLs instead.
   env: {
     NEXT_PUBLIC_BUILD_ID: buildId,
   },
