@@ -6,8 +6,35 @@ const buildId =
   process.env.GITHUB_SHA?.slice(0, 12) ||
   `local-${Date.now()}`;
 
+const isProd = process.env.NODE_ENV === 'production';
+
+const cspDirectives = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://accounts.google.com",
+  "style-src 'self' 'unsafe-inline' https://accounts.google.com",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  `connect-src 'self' https://relay-server-dq37.onrender.com wss://relay-server-dq37.onrender.com https://accounts.google.com https: data: blob:${
+    isProd ? '' : ' http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*'
+  }`,
+  "frame-src 'self' https://accounts.google.com blob: https:",
+  "frame-ancestors 'self'",
+  "worker-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  ...(isProd ? ['upgrade-insecure-requests'] : []),
+].join('; ');
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   transpilePackages: ['@chat/shared'],
+  experimental: {
+    sri: {
+      algorithm: 'sha256',
+    },
+  },
   env: {
     NEXT_PUBLIC_BUILD_ID: buildId,
   },
@@ -16,6 +43,26 @@ const nextConfig: NextConfig = {
       {
         source: '/:path*',
         headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: cspDirectives,
+          },
+          {
+            key: 'X-Frame-Options',
+            value: 'SAMEORIGIN',
+          },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(self), microphone=(self), display-capture=(self), geolocation=(self), payment=(), usb=()',
+          },
+          ...(isProd
+            ? [
+                {
+                  key: 'Strict-Transport-Security',
+                  value: 'max-age=31536000; includeSubDomains',
+                },
+              ]
+            : []),
           {
             key: 'Cross-Origin-Opener-Policy',
             value: 'same-origin-allow-popups',

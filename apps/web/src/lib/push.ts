@@ -16,6 +16,9 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 export async function getPushState(): Promise<PushStatus> {
+  if (typeof window !== 'undefined' && window.RelayNative?.isNativeApp?.()) {
+    return 'enabled';
+  }
   if (
     typeof window === 'undefined' ||
     typeof Notification === 'undefined' ||
@@ -63,6 +66,7 @@ export interface PushTestResult {
   fcmTokenCount?: number;
   sent: number;
   fcmSent?: number;
+  nativeSent?: number;
   failed: number;
   lastError: string | null;
 }
@@ -120,6 +124,9 @@ export function stopNativeBackgroundStream(): void {
 }
 
 export async function subscribeWebPush(): Promise<PushStatus> {
+  if (typeof window !== 'undefined' && window.RelayNative?.isNativeApp?.()) {
+    return 'enabled';
+  }
   if (
     typeof window === 'undefined' ||
     typeof Notification === 'undefined' ||

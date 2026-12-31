@@ -200,19 +200,19 @@ export const backupInviteSchema = z.object({
 });
 
 export const backupConversationSchema = z.object({
-  conversationId: z.string().trim().min(1),
+  conversationId: z.string().trim().min(1).max(64),
   type: z.enum(['direct', 'group']),
-  name: z.string().nullable().optional(),
-  memberIds: z.array(z.string()).max(60),
-  updatedAt: z.string(),
+  name: z.string().max(120).nullable().optional(),
+  memberIds: z.array(z.string().max(64)).max(60),
+  updatedAt: z.string().max(40),
   messages: z
     .array(
       z.object({
-        id: z.string(),
-        senderId: z.string().nullable(),
-        type: z.string(),
-        text: z.string(),
-        createdAt: z.string(),
+        id: z.string().max(64),
+        senderId: z.string().max(64).nullable(),
+        type: z.string().max(32),
+        text: z.string().max(4000),
+        createdAt: z.string().max(40),
       }),
     )
     .max(500),
@@ -220,7 +220,7 @@ export const backupConversationSchema = z.object({
 
 export const restoreBackupSchema = z.object({
   version: z.literal(1),
-  exportedAt: z.string(),
+  exportedAt: z.string().max(40),
   profile: z
     .object({
       name: z.string().trim().min(1).max(50).optional(),
@@ -355,6 +355,10 @@ export const mergeAccountSchema = z
   .object({
     identifier: z.string().trim().min(1).max(254).optional(),
     password: z.string().min(1).max(128).optional(),
+    twoStepPin: z
+      .string()
+      .regex(/^\d{6}$/, 'PIN must be exactly 6 digits')
+      .optional(),
     googleIdToken: z.string().min(10).max(4096).optional(),
   })
   .superRefine((v, ctx) => {
@@ -896,7 +900,7 @@ export const callCollabSchema = z.discriminatedUnion('kind', [
   z.object({
     callId: nonEmptyId,
     kind: z.literal('clear'),
-    payload: z.record(z.unknown()).default({}),
+    payload: z.object({}).strict().default({}),
   }),
   z.object({
     callId: nonEmptyId,
@@ -1173,10 +1177,21 @@ export const createMiniAppSchema = z.object({
     .min(1)
     .max(512)
     .refine(
-      (u) => u.startsWith('/mini-apps/') || /^https:\/\//i.test(u),
-      'Mini App URL must be https:// or a local /mini-apps/ path',
+      (u) =>
+        (u.startsWith('/mini-apps/') && !u.includes('..') && !u.includes('\\')) ||
+        /^https:\/\//i.test(u),
+      'Mini App URL must be https:// or a safe local /mini-apps/ path',
     ),
   permissions: z.array(z.enum(['profile', 'theme'])).default(['theme']),
+});
+
+export const miniAppLaunchSchema = z.object({
+  theme: z.enum(['light', 'dark']).default('light'),
+});
+
+export const callRejectPushSchema = z.object({
+  userId: z.string().trim().min(1).max(64),
+  rejectToken: z.string().trim().min(1).max(512),
 });
 
 export const businessProfileUpdateSchema = z.object({
@@ -1184,7 +1199,12 @@ export const businessProfileUpdateSchema = z.object({
   businessName: z.string().trim().max(80).optional(),
   category: z.string().trim().max(60).optional(),
   description: z.string().trim().max(300).optional(),
-  website: z.string().trim().max(200).optional(),
+  website: z
+    .string()
+    .trim()
+    .max(200)
+    .refine((v) => !v || /^https?:\/\//i.test(v), 'Website must use http:// or https://')
+    .optional(),
   hours: z.string().trim().max(120).optional(),
   greetingMessage: z.string().trim().max(400).optional(),
   awayMessage: z.string().trim().max(400).optional(),
@@ -1245,6 +1265,11 @@ export const aiTextSchema = z.object({
 
 export const deleteAccountSchema = z.object({
   currentPassword: z.string().min(1).max(200).optional(),
+  twoStepPin: z
+    .string()
+    .regex(/^\d{6}$/, 'PIN must be exactly 6 digits')
+    .optional(),
+  googleIdToken: z.string().min(10).max(4096).optional(),
   confirmText: z.literal('DELETE'),
 });
 

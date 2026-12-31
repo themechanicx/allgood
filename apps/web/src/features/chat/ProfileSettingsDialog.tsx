@@ -172,25 +172,30 @@ export function ProfileSettingsDialog({
           setNativeDiag(null);
           return;
         }
-        const parsed = JSON.parse(raw) as {
-          isNative?: boolean;
-          connected?: boolean;
-          hasToken?: boolean;
-          notificationsGranted?: boolean;
-          canFullScreen?: boolean;
-          canOverlay?: boolean;
-          ignoringBatteryOpt?: boolean;
-          lastError?: string;
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') {
+          setNativeDiag(null);
+          return;
+        }
+        const diag = parsed as {
+          isNative?: unknown;
+          connected?: unknown;
+          hasToken?: unknown;
+          notificationsGranted?: unknown;
+          canFullScreen?: unknown;
+          canOverlay?: unknown;
+          ignoringBatteryOpt?: unknown;
+          lastError?: unknown;
         };
         setNativeDiag({
-          isNative: Boolean(parsed.isNative),
-          connected: Boolean(parsed.connected),
-          hasToken: Boolean(parsed.hasToken),
-          notificationsGranted: Boolean(parsed.notificationsGranted),
-          canFullScreen: Boolean(parsed.canFullScreen),
-          canOverlay: Boolean(parsed.canOverlay),
-          ignoringBatteryOpt: Boolean(parsed.ignoringBatteryOpt),
-          lastError: parsed.lastError,
+          isNative: Boolean(diag.isNative),
+          connected: Boolean(diag.connected),
+          hasToken: Boolean(diag.hasToken),
+          notificationsGranted: Boolean(diag.notificationsGranted),
+          canFullScreen: Boolean(diag.canFullScreen),
+          canOverlay: Boolean(diag.canOverlay),
+          ignoringBatteryOpt: Boolean(diag.ignoringBatteryOpt),
+          lastError: typeof diag.lastError === 'string' ? diag.lastError : undefined,
         });
       } catch {
         setNativeDiag(null);
@@ -515,12 +520,15 @@ export function ProfileSettingsDialog({
     try {
       const res = await sendTestPush();
       setServerSubCount(res.subscriptionCount);
-      if (!res.enabled) {
+      const totalDelivered = res.sent + (res.fcmSent ?? 0) + (res.nativeSent ?? 0);
+      if (totalDelivered > 0) {
+        toast.success(`Test alert sent to ${totalDelivered} ${totalDelivered === 1 ? 'device' : 'devices'}`);
+      } else if (!res.enabled && !nativeDiag?.isNative) {
         toast.error('Web Push is not configured on the server');
-      } else if (res.sent > 0) {
-        toast.success(`Test alert sent to ${res.sent} ${res.sent === 1 ? 'device' : 'devices'}`);
       } else if (res.lastError) {
         toast.error(`Push failed: ${res.lastError}`);
+      } else if (nativeDiag?.isNative) {
+        toast.error('Native background stream is reconnecting — try again in a few seconds.');
       } else {
         toast.error('No registered push devices found — toggle Off then Enable.');
       }
@@ -938,45 +946,64 @@ export function ProfileSettingsDialog({
             <div className="space-y-2.5 rounded-lg border border-border bg-muted/40 p-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">Push notifications</p>
+                  <p className="text-sm font-medium text-foreground">
+                    {nativeDiag?.isNative ? 'Native background alerts' : 'Push notifications'}
+                  </p>
                   <p className="text-xs text-muted-foreground">
-                    {pushStatus === 'enabled'
-                      ? `Alerts enabled${serverSubCount !== null ? ` · ${serverSubCount} synced ${serverSubCount === 1 ? 'device' : 'devices'}` : ''}.`
-                      : pushStatus === 'unconfigured'
-                        ? 'Add VAPID keys on the server to activate push.'
-                        : pushStatus === 'denied'
-                          ? 'Blocked in browser — tap the lock icon in your address bar → Permissions → Allow Notifications, then reload.'
-                          : pushStatus === 'unsupported'
-                            ? 'Not supported in this browser.'
-                            : 'Get notified when Relay is closed or in the background.'}
+                    {nativeDiag?.isNative
+                      ? nativeDiag.connected
+                        ? 'Connected via Relay native background service (no browser push service needed).'
+                        : 'Connecting to Relay native background service for calls and messages…'
+                      : pushStatus === 'enabled'
+                        ? `Alerts enabled${serverSubCount !== null ? ` · ${serverSubCount} synced ${serverSubCount === 1 ? 'device' : 'devices'}` : ''}.`
+                        : pushStatus === 'unconfigured'
+                          ? 'Add VAPID keys on the server to activate push.'
+                          : pushStatus === 'denied'
+                            ? 'Blocked in browser — tap the lock icon in your address bar → Permissions → Allow Notifications, then reload.'
+                            : pushStatus === 'unsupported'
+                              ? 'Not supported in this browser.'
+                              : 'Get notified when Relay is closed or in the background.'}
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant={pushStatus === 'enabled' ? 'secondary' : 'outline'}
-                  size="sm"
-                  disabled={
-                    pushBusy ||
-                    pushStatus === 'unconfigured' ||
-                    pushStatus === 'unsupported' ||
-                    pushStatus === 'denied'
-                  }
-                  onClick={() => void handleTogglePush()}
-                >
-                  {pushStatus === 'enabled' ? (
-                    <>
-                      <BellOff className="size-4" aria-hidden="true" />
-                      Off
-                    </>
-                  ) : (
-                    <>
-                      <Bell className="size-4" aria-hidden="true" />
-                      Enable
-                    </>
-                  )}
-                </Button>
+                {nativeDiag?.isNative ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={testingPush}
+                    onClick={() => void handleTestPush()}
+                    className="shrink-0"
+                  >
+                    {testingPush ? 'Sending…' : 'Test alert'}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant={pushStatus === 'enabled' ? 'secondary' : 'outline'}
+                    size="sm"
+                    disabled={
+                      pushBusy ||
+                      pushStatus === 'unconfigured' ||
+                      pushStatus === 'unsupported' ||
+                      pushStatus === 'denied'
+                    }
+                    onClick={() => void handleTogglePush()}
+                  >
+                    {pushStatus === 'enabled' ? (
+                      <>
+                        <BellOff className="size-4" aria-hidden="true" />
+                        Off
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="size-4" aria-hidden="true" />
+                        Enable
+                      </>
+                    )}
+                  </Button>
+                )}
               </div>
-              {pushStatus === 'enabled' ? (
+              {!nativeDiag?.isNative && pushStatus === 'enabled' ? (
                 <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
                   <p className="text-[11px] text-muted-foreground">
                     On Android, set Relay/Chrome battery to &quot;Unrestricted&quot; for reliable closed-app rings.

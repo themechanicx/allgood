@@ -158,7 +158,8 @@ export function createChannelRouter({
   router.get(
     '/:id/posts/:postId/comments',
     asyncHandler(async (req, res) => {
-      res.status(200).json(await channelService.listComments(req.params.id ?? '', req.params.postId ?? ''));
+      if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
+      res.status(200).json(await channelService.listComments(req.userId, req.params.id ?? '', req.params.postId ?? ''));
     }),
   );
 

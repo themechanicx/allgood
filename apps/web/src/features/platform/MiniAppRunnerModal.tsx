@@ -10,6 +10,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
+import { safeMiniAppUrl } from '@/lib/safeUrl';
+
 export function MiniAppRunnerModal({
   launch,
   onClose,
@@ -17,6 +19,7 @@ export function MiniAppRunnerModal({
   launch: MiniAppLaunchDTO | null;
   onClose: () => void;
 }) {
+  const safeUrl = launch ? safeMiniAppUrl(launch.launchUrl) : null;
   return (
     <Dialog open={Boolean(launch)} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
@@ -30,10 +33,10 @@ export function MiniAppRunnerModal({
             signature expires in 5 min.
           </DialogDescription>
         </DialogHeader>
-        {launch ? (
+        {safeUrl ? (
           <iframe
-            title={launch.app.name}
-            src={launch.launchUrl}
+            title={launch?.app.name ?? 'Mini App'}
+            src={safeUrl}
             sandbox="allow-scripts allow-forms"
             referrerPolicy="no-referrer"
             className="h-[420px] w-full rounded-xl border border-border bg-neutral-950"

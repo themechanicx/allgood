@@ -19,6 +19,7 @@ import {
   isPlatformBiometricAvailable,
   registerBiometricUnlock,
   setupChatLockPin,
+  verifyChatLockPin,
 } from '@/lib/chatLock';
 
 interface ChatLockSettingsDialogProps {
@@ -34,6 +35,7 @@ export function ChatLockSettingsDialog({
   userId,
   userName,
 }: ChatLockSettingsDialogProps) {
+  const [currentPin, setCurrentPin] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [hasPin, setHasPin] = useState(false);
@@ -46,6 +48,7 @@ export function ChatLockSettingsDialog({
     const cfg = getChatLockConfig(userId);
     setHasPin(Boolean(cfg));
     setHasBio(Boolean(cfg?.webauthnCredentialId));
+    setCurrentPin('');
     setPin('');
     setConfirmPin('');
     void isPlatformBiometricAvailable().then(setBioSupported);
@@ -63,8 +66,16 @@ export function ChatLockSettingsDialog({
     }
     setBusy(true);
     try {
+      if (hasPin) {
+        const ok = await verifyChatLockPin(userId, currentPin);
+        if (!ok) {
+          toast.error('Incorrect current PIN');
+          return;
+        }
+      }
       await setupChatLockPin(userId, pin);
       setHasPin(true);
+      setCurrentPin('');
       setPin('');
       setConfirmPin('');
       toast.success('Chat Lock PIN saved on this device');
@@ -96,10 +107,18 @@ export function ChatLockSettingsDialog({
     }
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
+    if (hasPin) {
+      const ok = await verifyChatLockPin(userId, currentPin);
+      if (!ok) {
+        toast.error('Enter your current PIN first to clear Chat Lock');
+        return;
+      }
+    }
     clearChatLockConfig(userId);
     setHasPin(false);
     setHasBio(false);
+    setCurrentPin('');
     toast.success('Local Chat Lock PIN cleared');
   };
 
@@ -117,6 +136,17 @@ export function ChatLockSettingsDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSavePin(e)} className="space-y-3">
+          {hasPin ? (
+            <Input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              value={currentPin}
+              onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+              placeholder="Current PIN"
+              aria-label="Current chat lock PIN"
+            />
+          ) : null}
           <Input
             type="password"
             inputMode="numeric"
@@ -162,7 +192,7 @@ export function ChatLockSettingsDialog({
           <Button
             type="button"
             variant="ghost"
-            onClick={handleReset}
+            onClick={() => void handleReset()}
             className="w-full text-danger hover:text-danger"
           >
             <Trash2 className="size-4" aria-hidden="true" />

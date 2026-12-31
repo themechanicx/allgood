@@ -46,7 +46,9 @@ function readByConv(): Record<string, WallpaperId> {
   try {
     const raw = window.localStorage.getItem(PER_CONV_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as Record<string, WallpaperId>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, WallpaperId>;
   } catch {
     return {};
   }

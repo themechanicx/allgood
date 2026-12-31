@@ -16,16 +16,29 @@ function encodeSignal(desc: RTCSessionDescriptionInit): string {
 }
 
 function decodeSignal(code: string, expectedType: 'offer' | 'answer'): RTCSessionDescriptionInit {
-  const pad = '='.repeat((4 - (code.trim().length % 4)) % 4);
-  const b64 = (code.trim() + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const trimmed = code.trim();
+  if (!trimmed || trimmed.length > 64_000) {
+    throw new Error(`Invalid P2P ${expectedType} code`);
+  }
+  const pad = '='.repeat((4 - (trimmed.length % 4)) % 4);
+  const b64 = (trimmed + pad).replace(/-/g, '+').replace(/_/g, '/');
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  const parsed = JSON.parse(new TextDecoder().decode(bytes)) as RTCSessionDescriptionInit;
-  if (!parsed || parsed.type !== expectedType || !parsed.sdp) {
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    (parsed as { type?: unknown }).type !== expectedType ||
+    typeof (parsed as { sdp?: unknown }).sdp !== 'string' ||
+    !(parsed as { sdp: string }).sdp
+  ) {
     throw new Error(`Invalid P2P ${expectedType} code`);
   }
-  return parsed;
+  return {
+    type: expectedType,
+    sdp: (parsed as { sdp: string }).sdp,
+  };
 }
 
 async function waitForIceComplete(pc: RTCPeerConnection, timeoutMs = 2500): Promise<void> {

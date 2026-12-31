@@ -7,7 +7,7 @@ import type { Redis } from 'ioredis';
 import mongoose from 'mongoose';
 import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
-import { errorHandler } from './lib/errors.js';
+import { createErrorHandler } from './lib/errors.js';
 import { createLogger, httpLogSerializers } from './lib/logger.js';
 import { rateLimit } from './lib/rateLimit.js';
 import { CircuitBreaker, getFeatureFlags, requireFeatureEnabled } from './lib/resilience.js';
@@ -131,7 +131,9 @@ export function createApp(deps: AppDeps): express.Express {
     });
   const authService = createAuthService(tokens, storage, {
     googleClientId: deps.googleClientId,
+    webOrigin,
     conversationService,
+    pushService,
     emitter,
     fetchFn: deps.fetchFn,
     redis: deps.redis,
@@ -187,6 +189,14 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      frameguard: { action: 'deny' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+      hsts: isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
     }),
   );
   app.use(
@@ -309,9 +319,11 @@ export function createApp(deps: AppDeps): express.Express {
   app.get('/api/health/ready', handleReadiness);
   app.get('/api/status', handleReadiness);
 
-  app.get('/api/docs', (_req, res) => {
-    res.status(200).json(openApiSpec);
-  });
+  if (!isProd) {
+    app.get('/api/docs', (_req, res) => {
+      res.status(200).json(openApiSpec);
+    });
+  }
 
   app.use(
     '/api/auth',
@@ -531,6 +543,7 @@ export function createApp(deps: AppDeps): express.Express {
       emitter,
       conversationService,
       messageService,
+      pushService,
       clearRefreshCookie: tokens.clearRefreshCookie,
     }),
   );
@@ -557,7 +570,7 @@ export function createApp(deps: AppDeps): express.Express {
     });
   });
 
-  app.use(errorHandler);
+  app.use(createErrorHandler(isProd));
 
   return app;
 }

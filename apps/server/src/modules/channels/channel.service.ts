@@ -12,7 +12,7 @@ import { HttpError } from '../../lib/errors.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import { isDuplicateKeyError, parseObjectId } from '../messages/message.service.js';
-import { User } from '../users/user.model.js';
+import { User, sanitizePeerUser } from '../users/user.model.js';
 import { Channel, type ChannelDocument } from './channel.model.js';
 import { ChannelComment } from './channelComment.model.js';
 import { ChannelPost, type ChannelPostDocument } from './channelPost.model.js';
@@ -117,6 +117,37 @@ export function createChannelService({
     if (!ch.adminIds.some((id) => id.toString() === actorId)) {
       throw new HttpError(403, 'FORBIDDEN', 'Only channel admins can perform this action');
     }
+  }
+
+  function assertCanReadChannel(
+    ch: { isPublic: boolean; adminIds: Array<{ toString(): string }>; followerIds: Array<{ toString(): string }> },
+    actorId: string,
+  ): boolean {
+    const isAdmin = ch.adminIds.some((id) => id.toString() === actorId);
+    const isFollower = ch.followerIds.some((id) => id.toString() === actorId);
+    if (!ch.isPublic && !isAdmin && !isFollower) {
+      throw new HttpError(403, 'FORBIDDEN', 'This channel is private');
+    }
+    return isAdmin;
+  }
+
+  async function assertCanReadChannelPost(
+    channelId: string,
+    postId: string,
+    actorId: string,
+  ): Promise<{ ch: ChannelDocument; isAdmin: boolean }> {
+    const ch = await Channel.findById(parseObjectId(channelId, 'channel ID')).exec();
+    if (!ch) throw new HttpError(404, 'NOT_FOUND', 'Channel not found');
+    const isAdmin = assertCanReadChannel(ch, actorId);
+    const post = await ChannelPost.findOne(
+      { _id: parseObjectId(postId, 'post ID'), channelId: ch._id },
+      { publishAt: 1 },
+    ).lean();
+    if (!post) throw new HttpError(404, 'NOT_FOUND', 'Post not found');
+    if (post.publishAt && post.publishAt.getTime() > Date.now() && !isAdmin) {
+      throw new HttpError(404, 'NOT_FOUND', 'Post not found');
+    }
+    return { ch, isAdmin };
   }
 
   async function list(
@@ -312,6 +343,7 @@ export function createChannelService({
     postId: string,
   ): Promise<{ viewCount: number }> {
     const actorOid = parseObjectId(actorId, 'user ID');
+    await assertCanReadChannelPost(channelId, postId, actorId);
     const updated = await ChannelPost.findOneAndUpdate(
       { _id: parseObjectId(postId, 'post ID'), channelId: parseObjectId(channelId, 'channel ID') },
       { $addToSet: { viewerIds: actorOid } },
@@ -328,6 +360,7 @@ export function createChannelService({
     emoji: string,
   ): Promise<ChannelPostDTO> {
     const actorOid = parseObjectId(actorId, 'user ID');
+    await assertCanReadChannelPost(channelId, postId, actorId);
     const post = await ChannelPost.findOne({
       _id: parseObjectId(postId, 'post ID'),
       channelId: parseObjectId(channelId, 'channel ID'),
@@ -360,6 +393,7 @@ export function createChannelService({
     optionId: string,
   ): Promise<ChannelPostDTO> {
     const actorOid = parseObjectId(actorId, 'user ID');
+    await assertCanReadChannelPost(channelId, postId, actorId);
     const post = await ChannelPost.findOne({
       _id: parseObjectId(postId, 'post ID'),
       channelId: parseObjectId(channelId, 'channel ID'),
@@ -384,7 +418,8 @@ export function createChannelService({
     return dto!;
   }
 
-  async function listComments(channelId: string, postId: string): Promise<ChannelCommentDTO[]> {
+  async function listComments(actorId: string, channelId: string, postId: string): Promise<ChannelCommentDTO[]> {
+    await assertCanReadChannelPost(channelId, postId, actorId);
     const docs = await ChannelComment.find({
       channelId: parseObjectId(channelId, 'channel ID'),
       postId: parseObjectId(postId, 'post ID'),
@@ -402,10 +437,11 @@ export function createChannelService({
       .map((d) => {
         const u = userMap.get(d.authorId.toString());
         if (!u) return null;
+        const pub = u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null);
         return {
           id: d._id.toString(),
           postId: d.postId.toString(),
-          author: u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null),
+          author: u._id.toString() === actorId ? pub : sanitizePeerUser(pub),
           text: d.text,
           createdAt: d.createdAt.toISOString(),
         };
@@ -420,8 +456,7 @@ export function createChannelService({
     text: string,
   ): Promise<ChannelCommentDTO> {
     const actorOid = parseObjectId(actorId, 'user ID');
-    const ch = await Channel.findById(parseObjectId(channelId, 'channel ID')).lean();
-    if (!ch) throw new HttpError(404, 'NOT_FOUND', 'Channel not found');
+    const { ch } = await assertCanReadChannelPost(channelId, postId, actorId);
     if (!ch.allowComments) {
       throw new HttpError(403, 'COMMENTS_DISABLED', 'Comments are disabled on this channel');
     }

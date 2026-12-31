@@ -60,9 +60,23 @@ export function createBusinessRouter({
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const doc = await getOrCreate(req.userId);
       const input = req.body as BusinessProfileUpdateInput;
-      Object.assign(doc, input);
-      doc.markModified('quickReplies');
-      doc.markModified('labels');
+      if (input.enabled !== undefined) doc.enabled = input.enabled;
+      if (input.businessName !== undefined) doc.businessName = input.businessName;
+      if (input.category !== undefined) doc.category = input.category;
+      if (input.description !== undefined) doc.description = input.description;
+      if (input.website !== undefined) doc.website = input.website;
+      if (input.hours !== undefined) doc.hours = input.hours;
+      if (input.greetingMessage !== undefined) doc.greetingMessage = input.greetingMessage;
+      if (input.awayMessage !== undefined) doc.awayMessage = input.awayMessage;
+      if (input.awayMode !== undefined) doc.awayMode = input.awayMode;
+      if (input.quickReplies !== undefined) {
+        doc.quickReplies = input.quickReplies;
+        doc.markModified('quickReplies');
+      }
+      if (input.labels !== undefined) {
+        doc.labels = input.labels;
+        doc.markModified('labels');
+      }
       await doc.save();
       res.status(200).json(doc.toDTO());
     }),
@@ -246,10 +260,10 @@ export function createBusinessRouter({
         status: 'requested' as const,
         createdAt: new Date().toISOString(),
       };
+      const { conversation } = await conversationService.createDirect(req.userId, bizUid);
       doc.appointments = [appt, ...(doc.appointments ?? [])].slice(0, 100);
       doc.markModified('appointments');
       await doc.save();
-      const { conversation } = await conversationService.createDirect(req.userId, bizUid);
       const { message } = await messageService.create({
         conversationId: conversation.id,
         senderId: req.userId,

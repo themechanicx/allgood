@@ -152,6 +152,9 @@ export function BackupDialog({
         );
       }
 
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Invalid backup file format');
+      }
       const obj = parsed as Partial<BackupExportDTO> & Record<string, unknown>;
       const restoreBody = {
         ...(obj.version !== undefined ? { version: obj.version } : {}),

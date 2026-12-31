@@ -325,6 +325,8 @@ export function ZeroLeakVaultViewer({
               <iframe
                 src={`${url}#toolbar=0`}
                 title={name}
+                sandbox="allow-same-origin"
+                referrerPolicy="no-referrer"
                 className={spotlightMode && !peeking ? 'h-full w-full bg-white blur-2xl' : 'h-full w-full bg-white'}
               />
             )}

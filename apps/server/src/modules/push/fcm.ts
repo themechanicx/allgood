@@ -165,7 +165,7 @@ export function createFcmClient(rawServiceAccount?: string, logger?: Logger): Fc
           }
           failed += 1;
           const errText = await resp.text().catch(() => '');
-          lastError = `FCM HTTP ${resp.status}: ${errText.slice(0, 160)}`;
+          lastError = `FCM HTTP ${resp.status}`;
           if (resp.status === 404 || errText.includes('UNREGISTERED')) {
             deadTokens.push(token);
           } else {
@@ -173,7 +173,7 @@ export function createFcmClient(rawServiceAccount?: string, logger?: Logger): Fc
           }
         } catch (err) {
           failed += 1;
-          lastError = err instanceof Error ? err.message : String(err);
+          lastError = 'FCM delivery error';
           logger?.warn({ err }, 'FCM send request error');
         }
       }),

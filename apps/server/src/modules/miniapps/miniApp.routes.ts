@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { createMiniAppSchema, type CreateMiniAppInput } from '@chat/shared';
+import { createMiniAppSchema, miniAppLaunchSchema, type CreateMiniAppInput } from '@chat/shared';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
@@ -94,6 +94,7 @@ export function createMiniAppRouter({
 
   router.post(
     '/:id/launch',
+    validate(miniAppLaunchSchema),
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const app = await MiniApp.findByIdAndUpdate(
@@ -103,7 +104,7 @@ export function createMiniAppRouter({
       ).exec();
       if (!app) throw new HttpError(404, 'NOT_FOUND', 'Mini App not found');
 
-      const theme = typeof req.body?.theme === 'string' ? req.body.theme : 'light';
+      const { theme } = req.body as { theme: 'light' | 'dark' };
       const user = app.permissions.includes('profile')
         ? await User.findById(req.userId, { name: 1 }).lean()
         : null;

@@ -52,7 +52,8 @@ export interface PushService {
   removeFcmToken(userId: string, token: string): Promise<void>;
   getSubscriptionCount(userId: string): Promise<number>;
   getFcmTokenCount(userId: string): Promise<number>;
-  subscribeNativeStream(userId: string, onEvent: NativePushListener): () => void;
+  subscribeNativeStream(userId: string, onEvent: NativePushListener, onDisconnect?: () => void): () => void;
+  disconnectNativeStreams(userId: string): void;
   clearPendingCall(callId: string, userIds: string[]): void;
   hasNativeListeners(userId?: string): boolean;
   getNativeStreamCount(userId: string): number;
@@ -68,6 +69,7 @@ const PENDING_CALL_TTL_MS = 45_000;
 export function createPushService(config: PushConfig): PushService {
   let webEnabled = Boolean(config.publicKey && config.privateKey && config.subject);
   const nativeListeners = new Map<string, Set<NativePushListener>>();
+  const nativeDisconnects = new Map<string, Set<() => void>>();
   const pendingCalls = new Map<string, { data: Record<string, string>; expiresAt: number }>();
 
   if (webEnabled) {
@@ -162,7 +164,11 @@ export function createPushService(config: PushConfig): PushService {
     return entry;
   }
 
-  function subscribeNativeStream(userId: string, onEvent: NativePushListener): () => void {
+  function subscribeNativeStream(
+    userId: string,
+    onEvent: NativePushListener,
+    onDisconnect?: () => void,
+  ): () => void {
     let set = nativeListeners.get(userId);
     if (!set) {
       set = new Set();
@@ -173,6 +179,15 @@ export function createPushService(config: PushConfig): PushService {
       if (oldest) set.delete(oldest);
     }
     set.add(onEvent);
+
+    if (onDisconnect) {
+      let discSet = nativeDisconnects.get(userId);
+      if (!discSet) {
+        discSet = new Set();
+        nativeDisconnects.set(userId, discSet);
+      }
+      discSet.add(onDisconnect);
+    }
 
     const pending = prunePendingCall(userId);
     if (pending) {
@@ -188,10 +203,34 @@ export function createPushService(config: PushConfig): PushService {
       if (removed) return;
       removed = true;
       const cur = nativeListeners.get(userId);
-      if (!cur) return;
-      cur.delete(onEvent);
-      if (cur.size === 0) nativeListeners.delete(userId);
+      if (cur) {
+        cur.delete(onEvent);
+        if (cur.size === 0) nativeListeners.delete(userId);
+      }
+      if (onDisconnect) {
+        const disc = nativeDisconnects.get(userId);
+        if (disc) {
+          disc.delete(onDisconnect);
+          if (disc.size === 0) nativeDisconnects.delete(userId);
+        }
+      }
     };
+  }
+
+  function disconnectNativeStreams(userId: string): void {
+    pendingCalls.delete(userId);
+    const disc = nativeDisconnects.get(userId);
+    if (disc) {
+      for (const fn of Array.from(disc)) {
+        try {
+          fn();
+        } catch {
+          // Ignore close errors.
+        }
+      }
+      nativeDisconnects.delete(userId);
+    }
+    nativeListeners.delete(userId);
   }
 
   function clearPendingCall(callId: string, userIds: string[]): void {
@@ -330,12 +369,7 @@ export function createPushService(config: PushConfig): PushService {
               typeof err === 'object' && err !== null && 'statusCode' in err
                 ? Number((err as { statusCode?: number }).statusCode)
                 : 0;
-            const errBody =
-              typeof err === 'object' && err !== null && 'body' in err
-                ? String((err as { body?: unknown }).body ?? '').slice(0, 160)
-                : '';
-            const errMsg = err instanceof Error ? err.message : String(err);
-            lastError = status ? `HTTP ${status}${errBody ? `: ${errBody}` : ''}` : errMsg;
+            lastError = status ? `Web Push HTTP ${status}` : 'Web Push delivery failed';
             if (status === 404 || status === 410) {
               deadEndpoints.push(sub.endpoint);
             } else {
@@ -424,6 +458,7 @@ export function createPushService(config: PushConfig): PushService {
     getSubscriptionCount,
     getFcmTokenCount,
     subscribeNativeStream,
+    disconnectNativeStreams,
     clearPendingCall,
     hasNativeListeners,
     getNativeStreamCount,

@@ -160,7 +160,12 @@ export function ChatShell({ children }: ChatShellProps) {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onSwMessage = (ev: MessageEvent) => {
       const msg = ev.data as { type?: string; url?: string } | null;
-      if (msg?.type === 'RELAY_NAVIGATE' && typeof msg.url === 'string' && msg.url.startsWith('/')) {
+      if (
+        msg?.type === 'RELAY_NAVIGATE' &&
+        typeof msg.url === 'string' &&
+        msg.url.startsWith('/') &&
+        !/^\/[/\\]/.test(msg.url)
+      ) {
         router.push(msg.url);
       }
     };

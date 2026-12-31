@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { CreateBotInput, InlineButtonDTO, UpdateBotInput } from '@chat/shared';
 import bcrypt from 'bcryptjs';
 import { HttpError } from '../../lib/errors.js';
+import { assertSafePublicUrl, pinnedRequest } from '../../lib/ssrf.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
@@ -19,15 +20,28 @@ export function isSafeWebhookUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:') return false;
-    const h = parsed.hostname.toLowerCase();
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (
+      !h ||
       h === 'localhost' ||
+      h.endsWith('.local') ||
+      h.endsWith('.internal') ||
       h === '::1' ||
+      h === '::' ||
+      h.startsWith('::ffff:') ||
+      h.startsWith('fc') ||
+      h.startsWith('fd') ||
+      /^fe[89ab]/.test(h) ||
+      h.startsWith('ff') ||
       h === '0.0.0.0' ||
+      h.startsWith('0.') ||
       h.startsWith('127.') ||
       h.startsWith('10.') ||
       h.startsWith('192.168.') ||
       h.startsWith('169.254.') ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(h)
     ) {
       return false;
@@ -69,8 +83,11 @@ export function createBotService({
 
   async function create(ownerId: string, input: CreateBotInput) {
     const ownerOid = parseObjectId(ownerId, 'user ID');
-    if (input.webhookUrl && !isSafeWebhookUrl(input.webhookUrl)) {
-      throw new HttpError(400, 'INVALID_WEBHOOK_URL', 'Webhook must be a public HTTPS URL');
+    if (input.webhookUrl) {
+      await assertSafePublicUrl(input.webhookUrl, {
+        requireHttps: true,
+        skipDnsLookup: process.env.NODE_ENV === 'test',
+      });
     }
     const { rawToken, tokenHash } = await generateBotCredentials();
     const webhookSecret = crypto.randomBytes(20).toString('hex');
@@ -121,8 +138,11 @@ export function createBotService({
 
   async function update(ownerId: string, botId: string, input: UpdateBotInput) {
     const bot = await assertOwner(botId, ownerId);
-    if (input.webhookUrl && !isSafeWebhookUrl(input.webhookUrl)) {
-      throw new HttpError(400, 'INVALID_WEBHOOK_URL', 'Webhook must be a public HTTPS URL');
+    if (input.webhookUrl) {
+      await assertSafePublicUrl(input.webhookUrl, {
+        requireHttps: true,
+        skipDnsLookup: process.env.NODE_ENV === 'test',
+      });
     }
     if (input.name !== undefined) {
       bot.name = input.name;
@@ -158,6 +178,9 @@ export function createBotService({
     const actorOid = parseObjectId(actorId, 'user ID');
     const bot = await Bot.findById(parseObjectId(botId, 'bot ID')).exec();
     if (!bot || bot.isSuspended) throw new HttpError(404, 'NOT_FOUND', 'Bot unavailable');
+    if (!bot.isPublic && bot.ownerId.toString() !== actorId) {
+      throw new HttpError(403, 'FORBIDDEN', 'This bot is private');
+    }
     const botUserId = bot.botUserId.toString();
     const [first, second] = [actorId, botUserId].sort();
     const directKey = `${first}:${second}`;
@@ -198,21 +221,27 @@ export function createBotService({
     const nextSeq = (last?.updateSeq ?? 0) + 1;
     await BotUpdate.create({ botId: bot._id, updateSeq: nextSeq, kind, payload });
     if (bot.webhookUrl && isSafeWebhookUrl(bot.webhookUrl)) {
+      const webhookUrl = bot.webhookUrl;
       const body = JSON.stringify({ updateId: nextSeq, kind, payload });
       const sig = crypto.createHmac('sha256', bot.webhookSecret).update(body).digest('hex');
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
-      void fetch(bot.webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Relay-Signature-256': `sha256=${sig}`,
-        },
-        body,
-        signal: ctrl.signal,
+      void assertSafePublicUrl(webhookUrl, {
+        requireHttps: true,
+        skipDnsLookup: process.env.NODE_ENV === 'test',
       })
-        .catch(() => undefined)
-        .finally(() => clearTimeout(timer));
+        .then((safe) =>
+          pinnedRequest(safe.url, safe.pinnedIp, safe.family, {
+            method: 'POST',
+            timeoutMs: 5000,
+            maxBytes: 16 * 1024,
+            body,
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': String(Buffer.byteLength(body)),
+              'X-Relay-Signature-256': `sha256=${sig}`,
+            },
+          }),
+        )
+        .catch(() => undefined);
     }
   }
 

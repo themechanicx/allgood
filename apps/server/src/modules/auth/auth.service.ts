@@ -16,9 +16,11 @@ import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
+import { recordSecurityAudit } from '../../lib/audit.js';
 import type { StorageService } from '../../lib/storage.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
+import type { PushService } from '../push/push.service.js';
 import { PhoneInvite } from '../users/phoneInvite.model.js';
 import { User, type UserDocument } from '../users/user.model.js';
 import { mergeUserAccounts } from './accountMerge.service.js';
@@ -44,7 +46,9 @@ export interface AuthSessionResult {
 
 export interface AuthServiceOptions {
   googleClientId?: string;
+  webOrigin?: string;
   conversationService?: ConversationService;
+  pushService?: PushService;
   emitter?: RealtimeEmitter;
   fetchFn?: typeof fetch;
   redis?: Redis;
@@ -176,6 +180,7 @@ export function createAuthService(
 
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
+    recordSecurityAudit({ actorId: userId, action: 'register', ip: req?.ip, outcome: 'success', log: req?.log });
 
     return {
       user: user.toPublic(),
@@ -207,11 +212,13 @@ export function createAuthService(
     if (!user || user.isBot) {
       const dummyHash = await dummyPasswordHashPromise;
       await bcrypt.compare(input.password, dummyHash);
+      recordSecurityAudit({ action: 'login', ip: req?.ip, outcome: 'failure', log: req?.log });
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
 
     const valid = await bcrypt.compare(input.password, user.passwordHash);
     if (!valid) {
+      recordSecurityAudit({ actorId: user._id.toString(), action: 'login', ip: req?.ip, outcome: 'failure', log: req?.log });
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
 
@@ -221,12 +228,14 @@ export function createAuthService(
       }
       const pinOk = await bcrypt.compare(input.twoStepPin, user.twoStepPinHash);
       if (!pinOk) {
+        recordSecurityAudit({ actorId: user._id.toString(), action: 'login_two_step', ip: req?.ip, outcome: 'failure', log: req?.log });
         throw new HttpError(401, 'INVALID_TWO_STEP_PIN', 'Incorrect two-step verification PIN');
       }
     }
 
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
+    recordSecurityAudit({ actorId: userId, action: 'login', ip: req?.ip, outcome: 'success', log: req?.log });
 
     return {
       user: await toPublicWithAvatar(user),
@@ -322,6 +331,7 @@ export function createAuthService(
 
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
+    recordSecurityAudit({ actorId: userId, action: 'google_login', ip: req?.ip, outcome: 'success', log: req?.log });
 
     return {
       user: await toPublicWithAvatar(user),
@@ -378,7 +388,18 @@ export function createAuthService(
       }
       const valid = await bcrypt.compare(input.password, source.passwordHash);
       if (!valid) {
+        recordSecurityAudit({ actorId: targetUserId, targetId: source._id.toString(), action: 'account_merge_attempt', outcome: 'failure' });
         throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email/phone or password for the other account');
+      }
+      if (source.twoStepPinHash) {
+        if (!input.twoStepPin) {
+          throw new HttpError(403, 'TWO_STEP_REQUIRED', 'Enter the 6-digit two-step verification PIN for the other account');
+        }
+        const pinOk = await bcrypt.compare(input.twoStepPin, source.twoStepPinHash);
+        if (!pinOk) {
+          recordSecurityAudit({ actorId: targetUserId, targetId: source._id.toString(), action: 'account_merge_attempt', outcome: 'failure' });
+          throw new HttpError(401, 'INVALID_TWO_STEP_PIN', 'Incorrect two-step verification PIN for the other account');
+        }
       }
     } else {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Provide credentials or Google sign-in for the duplicate account');
@@ -407,7 +428,18 @@ export function createAuthService(
   }
 
   async function logout(req: Request, res: Response): Promise<void> {
+    const currentHash = getCurrentRefreshHash(req);
+    let logoutUserId: string | null = null;
+    if (currentHash) {
+      const tokenDoc = await RefreshToken.findOne({ hash: currentHash }, { userId: 1 }).lean();
+      if (tokenDoc?.userId) logoutUserId = tokenDoc.userId.toString();
+    }
     await tokens.revokeRefreshByCookie(req, res);
+    if (logoutUserId) {
+      await User.updateOne({ _id: logoutUserId }, { $inc: { nativePushEpoch: 1 } }).catch(() => undefined);
+      options.pushService?.disconnectNativeStreams(logoutUserId);
+      recordSecurityAudit({ actorId: logoutUserId, action: 'logout', ip: req.ip, outcome: 'success', log: req.log });
+    }
   }
 
   async function getMe(userId: string): Promise<{ user: PublicUser }> {
@@ -477,6 +509,9 @@ export function createAuthService(
       filter.hash = { $ne: currentHash };
     }
     const res = await RefreshToken.updateMany(filter, { $set: { revokedAt: new Date() } });
+    await User.updateOne({ _id: userId }, { $inc: { nativePushEpoch: 1 } }).catch(() => undefined);
+    options.pushService?.disconnectNativeStreams(userId);
+    recordSecurityAudit({ actorId: userId, action: 'sessions_revoked_others', ip: req.ip, outcome: 'success', log: req.log, meta: { revokedCount: res.modifiedCount } });
     return res.modifiedCount;
   }
 
@@ -597,20 +632,44 @@ export function createAuthService(
     }
 
     const clientDataBuf = fromB64Url(input.clientDataJSON);
-    let clientData: { challenge?: string; type?: string };
+    let clientData: { challenge?: string; type?: string; origin?: string };
     try {
-      clientData = JSON.parse(clientDataBuf.toString('utf8')) as { challenge?: string; type?: string };
+      clientData = JSON.parse(clientDataBuf.toString('utf8')) as {
+        challenge?: string;
+        type?: string;
+        origin?: string;
+      };
     } catch {
       throw new HttpError(400, 'INVALID_CHALLENGE', 'Malformed clientDataJSON');
     }
     if (clientData.type !== 'webauthn.get' || clientData.challenge !== stored.challenge) {
+      recordSecurityAudit({ actorId: user._id.toString(), action: 'passkey_login', ip: req?.ip, outcome: 'failure', log: req?.log });
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey challenge verification failed');
+    }
+
+    const expectedUrl = new URL(options.webOrigin ?? 'http://localhost:3000');
+    if (clientData.origin !== expectedUrl.origin) {
+      recordSecurityAudit({ actorId: user._id.toString(), action: 'passkey_login', ip: req?.ip, outcome: 'blocked', log: req?.log, meta: { reason: 'origin_mismatch' } });
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey origin verification failed');
     }
 
     const authDataBuf = fromB64Url(input.authenticatorData);
     if (authDataBuf.length < 37 || (authDataBuf[32]! & 0x01) === 0) {
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'User presence bit missing');
     }
+    const expectedRpIdHash = crypto.createHash('sha256').update(expectedUrl.hostname).digest();
+    const actualRpIdHash = authDataBuf.subarray(0, 32);
+    if (!crypto.timingSafeEqual(actualRpIdHash, expectedRpIdHash)) {
+      recordSecurityAudit({ actorId: user._id.toString(), action: 'passkey_login', ip: req?.ip, outcome: 'blocked', log: req?.log, meta: { reason: 'rp_id_mismatch' } });
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey RP ID verification failed');
+    }
+
+    const signCount = authDataBuf.readUInt32BE(33);
+    if (passkey.counter > 0 && signCount > 0 && signCount <= passkey.counter) {
+      recordSecurityAudit({ actorId: user._id.toString(), action: 'passkey_login', ip: req?.ip, outcome: 'blocked', log: req?.log, meta: { reason: 'counter_replay' } });
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey signature counter mismatch');
+    }
+
     const clientDataHash = crypto.createHash('sha256').update(clientDataBuf).digest();
     const signedData = Buffer.concat([authDataBuf, clientDataHash]);
     const sigBuf = fromB64Url(input.signature);
@@ -621,11 +680,19 @@ export function createAuthService(
     });
     const verified = crypto.verify('sha256', signedData, pubKey, sigBuf);
     if (!verified) {
+      recordSecurityAudit({ actorId: user._id.toString(), action: 'passkey_login', ip: req?.ip, outcome: 'failure', log: req?.log });
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey signature verification failed');
+    }
+
+    if (signCount > passkey.counter) {
+      passkey.counter = signCount;
+      user.markModified('passkeys');
+      await user.save();
     }
 
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
+    recordSecurityAudit({ actorId: userId, action: 'passkey_login', ip: req?.ip, outcome: 'success', log: req?.log });
     return {
       user: await toPublicWithAvatar(user),
       accessToken: tokens.signAccess(userId),

@@ -51,6 +51,7 @@ export interface IUser {
   expiresAt?: Date;
   pushSubscriptions: IPushSubscription[];
   fcmTokens: IFcmToken[];
+  nativePushEpoch: number;
   starredMessageIds: Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
@@ -266,6 +267,10 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
     starredMessageIds: {
       type: [Schema.Types.ObjectId],
       default: [],
+    },
+    nativePushEpoch: {
+      type: Number,
+      default: 1,
     },
   },
   {

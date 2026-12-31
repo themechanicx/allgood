@@ -215,7 +215,7 @@ export async function exportEncryptedKeyBackup(
   passphrase: string,
 ): Promise<EncryptedKeyBackup> {
   const subtle = getSubtle();
-  const iterations = 210_000;
+  const iterations = 600_000;
   const salt = globalThis.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)));
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)));
   const baseKey = await subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, [
@@ -247,12 +247,29 @@ export async function importEncryptedKeyBackup(
   backup: EncryptedKeyBackup,
   passphrase: string,
 ): Promise<JsonWebKey> {
+  if (!backup || typeof backup !== 'object') {
+    throw new Error('Invalid encrypted backup payload');
+  }
+  if (
+    typeof backup.saltB64 !== 'string' ||
+    !backup.saltB64 ||
+    typeof backup.ivB64 !== 'string' ||
+    !backup.ivB64 ||
+    typeof backup.ciphertextB64 !== 'string' ||
+    !backup.ciphertextB64
+  ) {
+    throw new Error('Encrypted backup is missing required fields');
+  }
+  const iterations = Number(backup.iterations);
+  if (!Number.isInteger(iterations) || iterations < 100_000 || iterations > 1_000_000) {
+    throw new Error('Encrypted backup has an unsafe PBKDF2 iteration count');
+  }
   const subtle = getSubtle();
   const baseKey = await subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, [
     'deriveKey',
   ]);
   const wrappingKey = await subtle.deriveKey(
-    { name: 'PBKDF2', salt: fromBase64(backup.saltB64), iterations: backup.iterations, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: fromBase64(backup.saltB64), iterations, hash: 'SHA-256' },
     baseKey,
     { name: 'AES-GCM', length: 256 },
     false,

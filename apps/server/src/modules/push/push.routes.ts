@@ -11,6 +11,8 @@ import type { Redis } from 'ioredis';
 import jwt from 'jsonwebtoken';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
+import { deriveSubKey } from '../../lib/secrets.js';
+import { assertSafePublicUrl } from '../../lib/ssrf.js';
 import { validate } from '../../lib/validate.js';
 import { User } from '../users/user.model.js';
 import type { PushService } from './push.service.js';
@@ -22,7 +24,7 @@ export interface PushRouterDeps {
   streamSigningSecret?: string;
 }
 
-const NATIVE_STREAM_TTL_SECONDS = 90 * 24 * 60 * 60;
+const NATIVE_STREAM_TTL_SECONDS = 14 * 24 * 60 * 60;
 
 export function createPushRouter({
   redis,
@@ -83,7 +85,12 @@ export function createPushRouter({
       if (!req.userId) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       }
-      await pushService.saveSubscription(req.userId, req.body as PushSubscriptionInput);
+      const sub = req.body as PushSubscriptionInput;
+      await assertSafePublicUrl(sub.endpoint, {
+        requireHttps: true,
+        skipDnsLookup: process.env.NODE_ENV === 'test',
+      });
+      await pushService.saveSubscription(req.userId, sub);
       res.status(200).json({ ok: true });
     }),
   );
@@ -142,9 +149,14 @@ export function createPushRouter({
       if (!streamSigningSecret) {
         throw new HttpError(503, 'UNAVAILABLE', 'Native stream signing is not configured');
       }
+      const user = await User.findById(req.userId, { nativePushEpoch: 1 }).lean();
+      if (!user) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Account not found');
+      }
+      const derivedKey = deriveSubKey(streamSigningSecret, 'relay:native-push-jwt');
       const streamToken = jwt.sign(
-        { sub: req.userId, type: 'native_push' },
-        streamSigningSecret,
+        { sub: req.userId, type: 'native_push', ep: user.nativePushEpoch ?? 1 },
+        derivedKey,
         { algorithm: 'HS256', expiresIn: NATIVE_STREAM_TTL_SECONDS },
       );
       res.status(200).json({
@@ -170,25 +182,29 @@ export function createPushRouter({
         throw new HttpError(401, 'UNAUTHORIZED', 'Missing stream token');
       }
       let userId = '';
+      let tokenEpoch = 0;
+      const derivedKey = deriveSubKey(streamSigningSecret, 'relay:native-push-jwt');
       try {
-        const decoded = jwt.verify(token, streamSigningSecret, { algorithms: ['HS256'] });
+        const decoded = jwt.verify(token, derivedKey, { algorithms: ['HS256'] });
         if (
           typeof decoded !== 'object' ||
           decoded === null ||
           decoded.type !== 'native_push' ||
           typeof decoded.sub !== 'string' ||
-          decoded.sub.length === 0
+          decoded.sub.length === 0 ||
+          typeof decoded.ep !== 'number'
         ) {
           throw new Error('Invalid stream token payload');
         }
         userId = decoded.sub;
+        tokenEpoch = decoded.ep;
       } catch {
         throw new HttpError(401, 'UNAUTHORIZED', 'Invalid or expired stream token');
       }
 
-      const exists = await User.exists({ _id: userId });
-      if (!exists) {
-        throw new HttpError(401, 'UNAUTHORIZED', 'Account no longer exists');
+      const user = await User.findById(userId, { nativePushEpoch: 1 }).lean();
+      if (!user || (user.nativePushEpoch ?? 1) !== tokenEpoch) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Stream token revoked');
       }
 
       res.status(200);
@@ -200,11 +216,19 @@ export function createPushRouter({
       res.flushHeaders?.();
       res.write(': connected\n\n');
 
-      const unsubscribe = pushService.subscribeNativeStream(userId, (data) => {
-        if (!res.writableEnded) {
-          res.write(`data: ${JSON.stringify(data)}\n\n`);
-        }
-      });
+      const unsubscribe = pushService.subscribeNativeStream(
+        userId,
+        (data) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(data)}\n\n`);
+          }
+        },
+        () => {
+          if (!res.writableEnded) {
+            res.end();
+          }
+        },
+      );
 
       const keepAlive = setInterval(() => {
         if (!res.writableEnded) {

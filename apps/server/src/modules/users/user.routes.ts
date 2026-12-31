@@ -27,11 +27,13 @@ import bcrypt from 'bcryptjs';
 import { Router, type RequestHandler, type Response } from 'express';
 import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
+import { recordSecurityAudit } from '../../lib/audit.js';
 import { rateLimit } from '../../lib/rateLimit.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
 import { RefreshToken } from '../auth/refreshToken.model.js';
+import { Bot } from '../bots/bot.model.js';
 import { BroadcastList } from '../broadcasts/broadcast.model.js';
 import { BusinessProfile } from '../business/business.model.js';
 import { CallLink } from '../calls/callLink.model.js';
@@ -43,6 +45,8 @@ import { parseObjectId, type MessageService } from '../messages/message.service.
 import { MessageReminder } from '../messages/reminder.model.js';
 import { ScheduledMessage } from '../messages/scheduledMessage.model.js';
 import { AuditLog } from '../safety/auditLog.model.js';
+import { areUsersBlocked } from '../safety/blocks.js';
+import type { PushService } from '../push/push.service.js';
 import { Story } from '../stories/story.model.js';
 import { PhoneInvite } from './phoneInvite.model.js';
 import { sanitizePeerUser, User } from './user.model.js';
@@ -56,6 +60,7 @@ export interface UserRouterDeps {
   emitter?: RealtimeEmitter;
   conversationService?: ConversationService;
   messageService?: MessageService;
+  pushService?: PushService;
   clearRefreshCookie?: (res: Response) => void;
 }
 
@@ -73,6 +78,7 @@ export function createUserRouter({
   emitter,
   conversationService,
   messageService,
+  pushService,
   clearRefreshCookie,
 }: UserRouterDeps): Router {
   const router = Router();
@@ -414,7 +420,7 @@ export function createUserRouter({
           : new Map<string, string>();
       res.status(200).json(
         blockedUsers.map((u) =>
-          u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null),
+          sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
         ),
       );
     }),
@@ -474,7 +480,9 @@ export function createUserRouter({
           ? await storage.getDownloadUrls(avatarKeys)
           : new Map<string, string>();
       res.status(200).json(
-        friends.map((u) => u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
+        friends.map((u) =>
+          sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
+        ),
       );
     }),
   );
@@ -897,6 +905,7 @@ export function createUserRouter({
       if (!ok) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
       user.twoStepPinHash = await bcrypt.hash(body.pin, 10);
       await user.save();
+      recordSecurityAudit({ actorId: req.userId, action: 'two_step_enabled', ip: req.ip, outcome: 'success', log: req.log });
       const avatarUrl =
         user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
       res.status(200).json({ user: user.toPublic(avatarUrl) });
@@ -917,6 +926,7 @@ export function createUserRouter({
       if (!ok) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
       user.twoStepPinHash = null;
       await user.save();
+      recordSecurityAudit({ actorId: req.userId, action: 'two_step_disabled', ip: req.ip, outcome: 'success', log: req.log });
       const avatarUrl =
         user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
       res.status(200).json({ user: user.toPublic(avatarUrl) });
@@ -1011,9 +1021,17 @@ export function createUserRouter({
         throw new HttpError(400, 'VALIDATION_ERROR', 'Choose someone else as your Family Guardian');
       }
       const guardianOid = parseObjectId(guardianUserId, 'guardian user ID');
-      const guardian = await User.findById(guardianOid, { name: 1, isBot: 1, isGuest: 1 }).lean();
-      if (!guardian || guardian.isBot || guardian.isGuest) {
+      const guardian = await User.findById(guardianOid, {
+        name: 1,
+        isBot: 1,
+        isGuest: 1,
+        isDemo: 1,
+      }).lean();
+      if (!guardian || guardian.isBot || guardian.isGuest || guardian.isDemo !== user.isDemo) {
         throw new HttpError(404, 'NOT_FOUND', 'Guardian user not found');
+      }
+      if (await areUsersBlocked(req.userId, guardianUserId)) {
+        throw new HttpError(403, 'BLOCKED', 'Cannot select a blocked user as your Family Guardian');
       }
       user.guardianUserId = guardianOid;
       await user.save();
@@ -1037,7 +1055,7 @@ export function createUserRouter({
         throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       }
       const actorOid = parseObjectId(req.userId, 'user ID');
-      const { currentPassword } = req.body as DeleteAccountInput;
+      const { currentPassword, twoStepPin } = req.body as DeleteAccountInput;
 
       const user = await User.findById(actorOid).exec();
       if (!user) {
@@ -1048,6 +1066,7 @@ export function createUserRouter({
         Boolean(currentPassword) || (!user.isDemo && !user.isGuest && !user.googleId);
       if (needsPassword) {
         if (!currentPassword) {
+          recordSecurityAudit({ actorId: req.userId, action: 'account_delete_failed', ip: req.ip, outcome: 'failure', log: req.log });
           throw new HttpError(
             401,
             'INVALID_CREDENTIALS',
@@ -1056,11 +1075,23 @@ export function createUserRouter({
         }
         const ok = await bcrypt.compare(currentPassword, user.passwordHash);
         if (!ok) {
+          recordSecurityAudit({ actorId: req.userId, action: 'account_delete_failed', ip: req.ip, outcome: 'failure', log: req.log });
           throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
+        }
+      }
+      if (user.twoStepPinHash) {
+        if (!twoStepPin) {
+          throw new HttpError(403, 'TWO_STEP_REQUIRED', 'Enter your 6-digit two-step verification PIN to delete your account');
+        }
+        const pinOk = await bcrypt.compare(twoStepPin, user.twoStepPinHash);
+        if (!pinOk) {
+          recordSecurityAudit({ actorId: req.userId, action: 'account_delete_failed', ip: req.ip, outcome: 'failure', log: req.log });
+          throw new HttpError(401, 'INVALID_TWO_STEP_PIN', 'Incorrect two-step verification PIN');
         }
       }
 
       const avatarKey = user.avatarKey;
+      const ownedBots = await Bot.find({ ownerId: actorOid }, { botUserId: 1 }).lean();
 
       await Promise.all([
         RefreshToken.deleteMany({ userId: actorOid }),
@@ -1073,6 +1104,10 @@ export function createUserRouter({
         CallLink.deleteMany({ createdBy: actorOid }),
         BusinessProfile.deleteMany({ userId: actorOid }),
         Story.deleteMany({ authorId: actorOid }),
+        Bot.deleteMany({ ownerId: actorOid }),
+        ...(ownedBots.length > 0
+          ? [User.deleteMany({ _id: { $in: ownedBots.map((b) => b.botUserId) } })]
+          : []),
       ]);
 
       await Promise.all([
@@ -1108,6 +1143,8 @@ export function createUserRouter({
       }
 
       await User.deleteOne({ _id: actorOid });
+      pushService?.disconnectNativeStreams(req.userId);
+      recordSecurityAudit({ actorId: req.userId, action: 'account_deleted', ip: req.ip, outcome: 'success', log: req.log });
       if (clearRefreshCookie) {
         clearRefreshCookie(res);
       } else {

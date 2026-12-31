@@ -470,10 +470,16 @@ describe('WhatsApp Parity Wave 1 + Wave 2', () => {
     expect(loginOpts.status).toBe(200);
 
     const clientDataBuf = Buffer.from(
-      JSON.stringify({ type: 'webauthn.get', challenge: loginOpts.body.challenge }),
+      JSON.stringify({
+        type: 'webauthn.get',
+        challenge: loginOpts.body.challenge,
+        origin: 'http://localhost:3000',
+      }),
     );
     const authDataBuf = Buffer.alloc(37);
+    crypto.createHash('sha256').update('localhost').digest().copy(authDataBuf, 0);
     authDataBuf[32] = 0x01; // UP flag
+    authDataBuf.writeUInt32BE(1, 33); // signCount
     const clientDataHash = crypto.createHash('sha256').update(clientDataBuf).digest();
     const signature = crypto.sign('sha256', Buffer.concat([authDataBuf, clientDataHash]), privateKey);
 

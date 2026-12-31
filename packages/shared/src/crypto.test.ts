@@ -116,5 +116,8 @@ describe('E2EE Web Crypto primitives (ECDH P-256 + HKDF-SHA256 + AES-256-GCM)', 
     const restored = await importEncryptedKeyBackup(backup, 'super-secret-passphrase');
     expect(restored.d).toBe(privateJwk.d);
     await expect(importEncryptedKeyBackup(backup, 'wrong-passphrase')).rejects.toThrow();
-  });
+    await expect(
+      importEncryptedKeyBackup({ ...backup, iterations: 9_999_999 }, 'super-secret-passphrase'),
+    ).rejects.toThrow(/unsafe PBKDF2/i);
+  }, 20_000);
 });

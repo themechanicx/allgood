@@ -72,10 +72,45 @@ export function ChatLockGate({ userId, conversationId, conversationTitle }: Chat
         unlockConversation(conversationId);
         toast.success('Chat lock PIN created');
       } else {
+        const lockKey = `relay_chat_lock_attempts:${userId}`;
+        const rawAttempt =
+          typeof window !== 'undefined' ? window.sessionStorage.getItem(lockKey) : null;
+        let fails = 0;
+        let lockUntil = 0;
+        try {
+          if (rawAttempt) {
+            const parsed = JSON.parse(rawAttempt) as { fails?: number; lockUntil?: number };
+            fails = Number(parsed.fails) || 0;
+            lockUntil = Number(parsed.lockUntil) || 0;
+          }
+        } catch {
+          fails = 0;
+          lockUntil = 0;
+        }
+        if (lockUntil > Date.now()) {
+          const secs = Math.ceil((lockUntil - Date.now()) / 1000);
+          setError(`Too many wrong PIN attempts. Wait ${secs}s and try again.`);
+          return;
+        }
         const ok = await verifyChatLockPin(userId, pin);
         if (!ok) {
-          setError('Incorrect PIN');
+          const nextFails = fails + 1;
+          const nextLockUntil = nextFails >= 5 ? Date.now() + 30_000 : 0;
+          if (typeof window !== 'undefined') {
+            window.sessionStorage.setItem(
+              lockKey,
+              JSON.stringify({ fails: nextFails >= 5 ? 0 : nextFails, lockUntil: nextLockUntil }),
+            );
+          }
+          setError(
+            nextLockUntil > 0
+              ? 'Too many wrong PIN attempts. Locked for 30 seconds.'
+              : 'Incorrect PIN',
+          );
           return;
+        }
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.removeItem(lockKey);
         }
         unlockConversation(conversationId);
       }

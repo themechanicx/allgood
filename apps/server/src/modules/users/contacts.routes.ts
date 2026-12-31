@@ -78,9 +78,16 @@ export function createContactsRouter({
       if (actorOid.toString() === targetOid.toString()) {
         throw new HttpError(400, 'VALIDATION_ERROR', 'Cannot add yourself as a contact');
       }
-      const target = await User.findById(targetOid).exec();
+      const [actor, target] = await Promise.all([
+        User.findById(actorOid, { isDemo: 1 }).lean(),
+        User.findById(targetOid).exec(),
+      ]);
+      if (!actor) throw new HttpError(401, 'UNAUTHORIZED', 'Account not found');
       if (!target || target.isDemo || target.isGuest) {
         throw new HttpError(404, 'NOT_FOUND', 'User not found');
+      }
+      if (actor.isDemo) {
+        throw new HttpError(403, 'FORBIDDEN', 'Demo accounts cannot add real users as contacts');
       }
       await User.updateOne({ _id: actorOid }, { $addToSet: { contactUserIds: targetOid } });
       const avatarUrl =

@@ -173,7 +173,7 @@ export function ProfilePanel({ onEditProfile }: { onEditProfile: () => void }) {
             <Link2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-[11px] font-semibold text-muted-foreground">Links</p>
-              {user.websiteLink ? (
+              {user.websiteLink && /^https?:\/\//i.test(user.websiteLink) ? (
                 <a
                   href={user.websiteLink}
                   target="_blank"

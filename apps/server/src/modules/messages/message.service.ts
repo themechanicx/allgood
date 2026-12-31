@@ -22,6 +22,7 @@ import type {
 } from '@chat/shared';
 import mongoose, { type Types } from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
+import { recordSecurityAudit } from '../../lib/audit.js';
 import { assertKeyOwnedBy, type StorageService } from '../../lib/storage.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
@@ -1084,7 +1085,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       updatedDoc = atomicallyMarked;
     }
 
-    const url = storage ? await storage.getDownloadUrl(updatedDoc.attachment!.key) : '';
+    const url = storage
+      ? await storage.getDownloadUrl(updatedDoc.attachment!.key, { expiresInSeconds: 120 })
+      : '';
     const dtoForActor = await hydrateMessage(updatedDoc, actorHex);
     if (!isSender && updatedDoc.senderId) {
       const dtoForSender = await hydrateMessage(updatedDoc, updatedDoc.senderId.toString());
@@ -1161,7 +1164,9 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     const ts = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
     const watermarkText = `${viewerName} • ${actorHex.slice(-6).toUpperCase()} • ${ts}`;
 
-    const url = storage ? await storage.getDownloadUrl(updatedDoc.attachment!.key) : '';
+    const url = storage
+      ? await storage.getDownloadUrl(updatedDoc.attachment!.key, { expiresInSeconds: 120 })
+      : '';
     const dto = await hydrateMessage(updatedDoc, actorHex);
     if (!isSender) {
       emitter?.toConversation(convOid.toString(), 'message:updated', dto);
@@ -1198,6 +1203,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     msg.vault.revokedReason = 'sender_revoked';
     msg.markModified('vault');
     await msg.save();
+    recordSecurityAudit({ actorId, targetId: msg._id.toString(), action: 'vault_revoked', outcome: 'success' });
     if (keyToDelete && storage) {
       await storage.deleteKeys([keyToDelete]).catch(() => undefined);
     }
@@ -1237,6 +1243,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
     }
     msg.markModified('vault');
     await msg.save();
+    recordSecurityAudit({ actorId, targetId: msg._id.toString(), action: 'vault_capture_alert', outcome: 'blocked', meta: { reason, locked: Boolean(keyToDelete) } });
     if (keyToDelete && storage) {
       await storage.deleteKeys([keyToDelete]).catch(() => undefined);
     }

@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main.cjs && node --check src/preload.cjs && node --check src/call-preload.cjs",
+    "check": "node --check src/main.cjs && node --check src/preload.cjs && node --check src/call-preload.cjs && node --check src/incoming-call.js",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux"

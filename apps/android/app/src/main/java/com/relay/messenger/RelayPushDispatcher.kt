@@ -68,7 +68,7 @@ object RelayPushDispatcher {
         path: String,
         tag: String
     ) {
-        val safePath = if (path.startsWith("/") && !path.startsWith("//")) path else "/chat"
+        val safePath = if (path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\")) path else "/chat"
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_NAV_URL, "https://relay-two-woad.vercel.app$safePath")

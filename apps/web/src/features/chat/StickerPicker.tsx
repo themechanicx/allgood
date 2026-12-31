@@ -82,7 +82,24 @@ export function StickerPickerDialog({
     if (!open || typeof window === 'undefined') return;
     try {
       const saved = window.localStorage.getItem(CUSTOM_KEY);
-      if (saved) setCustomStickers(JSON.parse(saved) as typeof customStickers);
+      if (saved) {
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setCustomStickers(
+            parsed.filter(
+              (item): item is { id: string; dataUrl: string; label: string } =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                typeof (item as { id?: unknown }).id === 'string' &&
+                typeof (item as { label?: unknown }).label === 'string' &&
+                typeof (item as { dataUrl?: unknown }).dataUrl === 'string' &&
+                /^data:image\/(png|jpeg|webp|gif);base64,/i.test(
+                  (item as { dataUrl: string }).dataUrl,
+                ),
+            ),
+          );
+        }
+      }
     } catch {
       // Ignore storage parse error.
     }

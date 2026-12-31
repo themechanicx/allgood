@@ -4,6 +4,7 @@ import type { LinkPreviewDTO } from '@chat/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { safeExternalUrl } from '@/lib/safeUrl';
 import { cn } from '@/lib/utils';
 
 const URL_RE = /https?:\/\/[^\s<>()]+/i;
@@ -47,11 +48,12 @@ export function LinkPreviewCard({ text, isOwn }: { text: string; isOwn: boolean 
     retry: false,
   });
 
-  if (!url || !data || !data.title) return null;
+  const safeHref = data?.url ? safeExternalUrl(data.url) : null;
+  if (!url || !data || !data.title || !safeHref) return null;
 
   return (
     <a
-      href={data.url}
+      href={safeHref}
       target="_blank"
       rel="noopener noreferrer"
       className={cn(

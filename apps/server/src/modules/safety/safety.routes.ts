@@ -17,6 +17,7 @@ import { parseObjectId, type MessageService } from '../messages/message.service.
 import type { PushService } from '../push/push.service.js';
 import { User } from '../users/user.model.js';
 import { AuditLog } from './auditLog.model.js';
+import { areUsersBlocked } from './blocks.js';
 import { Report } from './report.model.js';
 
 export interface SafetyRouterDeps {
@@ -116,7 +117,7 @@ export function createSafetyRouter({
       let guardianNotified = false;
       const categoryLabel = SCAM_LABELS[input.category];
 
-      if (guardianId && guardianId !== req.userId) {
+      if (guardianId && guardianId !== req.userId && !(await areUsersBlocked(req.userId, guardianId))) {
         const guardian = await User.findById(guardianId, { name: 1 }).lean();
         if (guardian) {
           guardianName = guardian.name;

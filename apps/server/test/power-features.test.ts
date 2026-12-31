@@ -50,6 +50,7 @@ function createFakePush() {
     clearPendingCall: () => undefined,
     hasNativeListeners: () => false,
     getNativeStreamCount: () => 0,
+    disconnectNativeStreams: () => undefined,
     sendTestPush: async () => ({
       enabled: true,
       fcmEnabled: false,

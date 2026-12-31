@@ -67,7 +67,7 @@ const EXT_BY_MIME: Record<string, string> = {
 };
 
 const STORAGE_KEY_RE = /^(attachment|avatar|voice)s\/([a-fA-F0-9]{24})\/[a-zA-Z0-9._-]+$/;
-const SAFE_INLINE_MIMES = new Set([...IMAGE_MIMES, ...VIDEO_MIMES, ...AUDIO_MIMES, 'application/pdf']);
+const SAFE_INLINE_MIMES = new Set([...IMAGE_MIMES, ...VIDEO_MIMES, ...AUDIO_MIMES]);
 const PRESIGN_TTL_SEC = 3600;
 const GET_URL_CACHE_MS = 30 * 60 * 1000;
 
@@ -148,7 +148,7 @@ export interface StorageService {
     mime: string;
     size: number;
   }): Promise<PresignUploadResult>;
-  getDownloadUrl(key: string): Promise<string>;
+  getDownloadUrl(key: string, opts?: { expiresInSeconds?: number }): Promise<string>;
   getDownloadUrls(keys: string[]): Promise<Map<string, string>>;
   deleteKeys(keys: string[]): Promise<void>;
   verifyLocalSignature(params: VerifyLocalSigParams): boolean;
@@ -175,7 +175,6 @@ export function createStorageService(config: StorageConfig): StorageService {
     : null;
 
   const bucket = config.r2Bucket ?? '';
-  const publicBase = config.r2PublicUrl ? config.r2PublicUrl.replace(/\/$/, '') : null;
   const hmacKey = crypto.createHash('sha256').update(`relay-storage:${config.signingSecret}`).digest();
   const signedGetCache = new Map<string, { url: string; expiresAt: number }>();
 
@@ -236,43 +235,51 @@ export function createStorageService(config: StorageConfig): StorageService {
     return crypto.timingSafeEqual(expectedBuf, actualBuf);
   }
 
-  async function getDownloadUrl(key: string): Promise<string> {
+  async function getDownloadUrl(
+    key: string,
+    opts?: { expiresInSeconds?: number },
+  ): Promise<string> {
     if (!isValidStorageKey(key)) {
       return '';
     }
-    const cached = signedGetCache.get(key);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.url;
+    const requestedTtl =
+      opts?.expiresInSeconds && Number.isFinite(opts.expiresInSeconds)
+        ? Math.max(30, Math.min(PRESIGN_TTL_SEC, Math.floor(opts.expiresInSeconds)))
+        : null;
+    const ttlSec = requestedTtl ?? PRESIGN_TTL_SEC;
+    if (!requestedTtl) {
+      const cached = signedGetCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.url;
+      }
     }
 
     let url: string;
     if (s3Client) {
-      if (publicBase) {
-        url = `${publicBase}/${key}`;
-      } else {
-        const isDoc = !/\.(jpe?g|png|webp|gif|mp4|mov|webm|ogg|m4a|aac|mp3|wav)$/i.test(key);
-        url = await getSignedUrl(
-          s3Client,
-          new GetObjectCommand({
-            Bucket: bucket,
-            Key: key,
-            ...(isDoc ? { ResponseContentDisposition: 'attachment' } : {}),
-          }),
-          { expiresIn: PRESIGN_TTL_SEC },
-        );
-      }
+      const isDoc = !/\.(jpe?g|png|webp|gif|mp4|mov|webm|ogg|m4a|aac|mp3|wav)$/i.test(key);
+      url = await getSignedUrl(
+        s3Client,
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ...(isDoc ? { ResponseContentDisposition: 'attachment' } : {}),
+        }),
+        { expiresIn: ttlSec },
+      );
     } else {
-      const exp = Math.floor(Date.now() / 1000) + PRESIGN_TTL_SEC;
+      const exp = Math.floor(Date.now() / 1000) + ttlSec;
       url = buildLocalUrl('get', key, exp);
     }
 
-    if (signedGetCache.size > 5000) {
-      const now = Date.now();
-      for (const [k, v] of signedGetCache) {
-        if (v.expiresAt <= now) signedGetCache.delete(k);
+    if (!requestedTtl) {
+      if (signedGetCache.size > 5000) {
+        const now = Date.now();
+        for (const [k, v] of signedGetCache) {
+          if (v.expiresAt <= now) signedGetCache.delete(k);
+        }
       }
+      signedGetCache.set(key, { url, expiresAt: Date.now() + GET_URL_CACHE_MS });
     }
-    signedGetCache.set(key, { url, expiresAt: Date.now() + GET_URL_CACHE_MS });
     return url;
   }
 

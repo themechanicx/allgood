@@ -49,6 +49,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingShareJson: String = ""
     private var pendingGoogleCode: String = ""
     private var pendingGoogleMode: String = "login"
+    @Volatile
+    private var currentPageOrigin: String = ""
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -95,25 +97,36 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(RelayJsBridge(), "RelayNative")
 
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    currentPageOrigin = extractOrigin(url)
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return false
-                    val host = uri.host.orEmpty()
-                    if (host == "relay-two-woad.vercel.app" ||
-                        host == "relay-server-dq37.onrender.com" ||
-                        host.endsWith(".google.com") ||
-                        host.endsWith(".googleapis.com")
+                    val scheme = uri.scheme?.lowercase().orEmpty()
+                    val host = uri.host.orEmpty().lowercase()
+                    if (scheme == "https" && (
+                            host == "relay-two-woad.vercel.app" ||
+                                host == "relay-server-dq37.onrender.com" ||
+                                host.endsWith(".google.com") ||
+                                host.endsWith(".googleapis.com")
+                            )
                     ) {
                         return false
                     }
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: Throwable) {
+                    if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel" || scheme == "sms") {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        } catch (_: Throwable) {
+                        }
                     }
                     return true
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    currentPageOrigin = extractOrigin(url)
                     deliverPendingShareToJs()
                     deliverPendingGoogleAuthToJs()
                 }
@@ -122,8 +135,13 @@ class MainActivity : AppCompatActivity() {
             webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request ?: return
+                    val origin = extractOrigin(request.origin?.toString())
                     runOnUiThread {
-                        request.grant(request.resources)
+                        if (origin == RELAY_ORIGIN) {
+                            request.grant(request.resources)
+                        } else {
+                            request.deny()
+                        }
                     }
                 }
 
@@ -131,7 +149,8 @@ class MainActivity : AppCompatActivity() {
                     origin: String?,
                     callback: GeolocationPermissions.Callback?
                 ) {
-                    callback?.invoke(origin, true, false)
+                    val allowed = extractOrigin(origin) == RELAY_ORIGIN
+                    callback?.invoke(origin, allowed, false)
                 }
 
                 override fun onShowFileChooser(
@@ -212,7 +231,8 @@ class MainActivity : AppCompatActivity() {
         val dataUri = intent.data
         if (dataUri != null && dataUri.scheme == "relay" && dataUri.host == "google-callback") {
             val code = dataUri.getQueryParameter("code").orEmpty()
-            val mode = dataUri.getQueryParameter("mode").orEmpty().ifBlank { "login" }
+            val rawMode = dataUri.getQueryParameter("mode").orEmpty()
+            val mode = if (rawMode == "merge") "merge" else "login"
             if (code.isNotBlank()) {
                 pendingGoogleCode = code
                 pendingGoogleMode = mode
@@ -318,11 +338,27 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
+    private fun extractOrigin(rawUrl: String?): String {
+        if (rawUrl.isNullOrBlank()) return ""
+        return try {
+            val u = Uri.parse(rawUrl)
+            val scheme = u.scheme?.lowercase() ?: return ""
+            val host = u.host?.lowercase() ?: return ""
+            val portPart = if (u.port != -1 && u.port != 443 && u.port != 80) ":${u.port}" else ""
+            "$scheme://$host$portPart"
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun isTrustedRelayOrigin(): Boolean = currentPageOrigin == RELAY_ORIGIN
+
     private fun deliverPendingShareToJs() {
         val raw = pendingShareJson
-        if (raw.isBlank()) return
+        if (raw.isBlank() || !isTrustedRelayOrigin()) return
         val quoted = JSONObject.quote(raw)
         webView.post {
+            if (!isTrustedRelayOrigin()) return@post
             webView.evaluateJavascript(
                 "if (window.__relayReceiveShare) { window.__relayReceiveShare($quoted); 'ok'; } else { 'pending'; }"
             ) { result ->
@@ -335,11 +371,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun deliverPendingGoogleAuthToJs() {
         val code = pendingGoogleCode
-        if (code.isBlank()) return
-        val mode = pendingGoogleMode
+        if (code.isBlank() || !isTrustedRelayOrigin()) return
+        val mode = if (pendingGoogleMode == "merge") "merge" else "login"
         val quotedCode = JSONObject.quote(code)
         val quotedMode = JSONObject.quote(mode)
         webView.post {
+            if (!isTrustedRelayOrigin()) return@post
             webView.evaluateJavascript(
                 "if (window.__relayCompleteNativeGoogleAuth) { window.__relayCompleteNativeGoogleAuth($quotedCode, $quotedMode); 'ok'; } else { 'pending'; }"
             ) { result ->
@@ -438,6 +475,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getFcmToken(): String {
+            if (!isTrustedRelayOrigin()) return ""
             return getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(RelayMessagingService.KEY_FCM_TOKEN, "")
                 .orEmpty()
@@ -445,6 +483,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun consumePendingShare(): String {
+            if (!isTrustedRelayOrigin()) return ""
             val raw = pendingShareJson
             pendingShareJson = ""
             return raw
@@ -452,6 +491,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun startBackgroundConnection(streamToken: String) {
+            if (!isTrustedRelayOrigin()) return
             val clean = streamToken.trim()
             if (clean.length < 16) return
             getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
@@ -463,6 +503,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun stopBackgroundConnection() {
+            if (!isTrustedRelayOrigin()) return
             getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .remove(RelayMessagingService.KEY_STREAM_TOKEN)
@@ -471,10 +512,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun isBackgroundConnected(): Boolean = RelayBackgroundService.isConnected
+        fun isBackgroundConnected(): Boolean = isTrustedRelayOrigin() && RelayBackgroundService.isConnected
 
         @JavascriptInterface
         fun getNativeDiagnostics(): String {
+            if (!isTrustedRelayOrigin()) return "{}"
             val prefs = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
             val hasToken = !prefs.getString(RelayMessagingService.KEY_STREAM_TOKEN, "").isNullOrBlank()
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -585,6 +627,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun consumePendingGoogleAuth(): String {
+            if (!isTrustedRelayOrigin()) return ""
             val code = pendingGoogleCode
             val mode = pendingGoogleMode
             if (code.isBlank()) return ""
@@ -614,7 +657,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val RELAY_START_URL = "https://relay-two-woad.vercel.app/chat"
+        const val RELAY_ORIGIN = "https://relay-two-woad.vercel.app"
+        const val RELAY_START_URL = "$RELAY_ORIGIN/chat"
         const val EXTRA_NAV_URL = "extra_nav_url"
         const val EXTRA_ANSWER_CALL_ID = "extra_answer_call_id"
 
@@ -623,10 +667,11 @@ class MainActivity : AppCompatActivity() {
 
         fun createAnswerIntent(context: Context, callId: String, convId: String): Intent {
             val encodedCall = URLEncoder.encode(callId, "UTF-8")
+            val encodedConv = URLEncoder.encode(convId, "UTF-8")
             val targetUrl = if (convId.isNotBlank()) {
-                "https://relay-two-woad.vercel.app/chat/$convId?incomingCall=$encodedCall&autoAnswer=1"
+                "$RELAY_ORIGIN/chat/$encodedConv?incomingCall=$encodedCall&autoAnswer=1"
             } else {
-                "https://relay-two-woad.vercel.app/chat?incomingCall=$encodedCall&autoAnswer=1"
+                "$RELAY_ORIGIN/chat?incomingCall=$encodedCall&autoAnswer=1"
             }
             return Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or

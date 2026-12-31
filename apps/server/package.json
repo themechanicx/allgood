@@ -23,7 +23,7 @@
     "helmet": "^8.0.0",
     "ioredis": "^5.4.2",
     "jsonwebtoken": "9.0.2",
-    "mongoose": "^8.9.5",
+    "mongoose": "^8.24.15",
     "pino": "^9.6.0",
     "pino-http": "^10.4.0",
     "socket.io": "^4.8.4",

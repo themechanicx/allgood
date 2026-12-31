@@ -14,7 +14,7 @@ import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
 import { areUsersBlocked } from '../safety/blocks.js';
-import { User, type UserDocument } from '../users/user.model.js';
+import { User, sanitizePeerUser, type UserDocument } from '../users/user.model.js';
 import { Story, type StoryDocument } from './story.model.js';
 
 export interface StoryServiceDeps {
@@ -37,9 +37,10 @@ export function createStoryService({
     mediaUrls: Map<string, string>,
     avatarUrls: Map<string, string>,
   ): Promise<StoryDTO> {
+    const rawAuthor = author.toPublic(author.avatarKey ? (avatarUrls.get(author.avatarKey) ?? null) : null);
     return {
       id: doc._id.toString(),
-      author: author.toPublic(author.avatarKey ? (avatarUrls.get(author.avatarKey) ?? null) : null),
+      author: author._id.toString() === viewerId ? rawAuthor : sanitizePeerUser(rawAuthor),
       channelId: doc.channelId ? doc.channelId.toString() : null,
       kind: doc.kind,
       text: doc.text,
@@ -375,7 +376,11 @@ export function createStoryService({
     const actorOid = parseObjectId(actorId, 'user ID');
     const storyOid = parseObjectId(storyId, 'story ID');
     const doc = await Story.findById(storyOid).exec();
-    if (!doc || doc.expiresAt.getTime() <= Date.now()) {
+    if (
+      !doc ||
+      doc.expiresAt.getTime() <= Date.now() ||
+      (doc.publishAt && doc.publishAt.getTime() > Date.now() && doc.authorId.toString() !== actorId)
+    ) {
       throw new HttpError(404, 'NOT_FOUND', 'Story not found or expired');
     }
     if (doc.authorId.toString() !== actorId) {
@@ -407,7 +412,7 @@ export function createStoryService({
         const u = userMap.get(v.userId.toString());
         if (!u) return null;
         return {
-          user: u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null),
+          user: sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null)),
           viewedAt: v.viewedAt.toISOString(),
         };
       })
@@ -419,7 +424,11 @@ export function createStoryService({
     const actorOid = parseObjectId(actorId, 'user ID');
     const storyOid = parseObjectId(storyId, 'story ID');
     const doc = await Story.findById(storyOid).exec();
-    if (!doc || doc.expiresAt.getTime() <= Date.now()) {
+    if (
+      !doc ||
+      doc.expiresAt.getTime() <= Date.now() ||
+      (doc.publishAt && doc.publishAt.getTime() > Date.now() && doc.authorId.toString() !== actorId)
+    ) {
       throw new HttpError(404, 'NOT_FOUND', 'Story not found');
     }
     await assertCanInteractWithStory(actorId, doc);
@@ -451,7 +460,11 @@ export function createStoryService({
   async function replyToStory(actorId: string, storyId: string, text: string) {
     const storyOid = parseObjectId(storyId, 'story ID');
     const doc = await Story.findById(storyOid).lean();
-    if (!doc || doc.expiresAt.getTime() <= Date.now()) {
+    if (
+      !doc ||
+      doc.expiresAt.getTime() <= Date.now() ||
+      (doc.publishAt && doc.publishAt.getTime() > Date.now() && doc.authorId.toString() !== actorId)
+    ) {
       throw new HttpError(404, 'NOT_FOUND', 'Story not found or expired');
     }
     const authorId = doc.authorId.toString();

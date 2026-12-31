@@ -11,6 +11,7 @@ import {
   type StorageService,
 } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
+import { Message } from '../messages/message.model.js';
 import { UploadBlob } from './uploadBlob.model.js';
 
 export interface UploadRouterDeps {
@@ -32,6 +33,7 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
   const router = Router();
   const presignLimit = rateLimit(redis, 'upload', 30, 60);
   const localPutLimit = rateLimit(redis, 'upload:put', 30, 60);
+  const localGetLimit = rateLimit(redis, 'upload:get', 120, 60, { scope: 'ip' });
 
   router.post(
     '/presign',
@@ -113,6 +115,7 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
 
   router.get(
     '/local/*',
+    localGetLimit,
     asyncHandler(async (req, res) => {
       const key = readLocalKey((req.params as Record<string, string>)[0]);
       const op = String(req.query.op ?? '');
@@ -125,6 +128,19 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
         !storage.verifyLocalSignature({ op: 'get', key, exp, sig })
       ) {
         throw new HttpError(403, 'FORBIDDEN', 'Invalid or expired download signature');
+      }
+
+      const vaultMsg = await Message.findOne(
+        { 'attachment.key': key, vault: { $ne: null } },
+        { vault: 1 },
+      ).lean();
+      if (vaultMsg?.vault) {
+        if (vaultMsg.vault.revokedAt) {
+          throw new HttpError(410, 'VAULT_REVOKED', 'This Zero-Leak Vault file has been revoked');
+        }
+        if (vaultMsg.vault.expiresAt && new Date(vaultMsg.vault.expiresAt).getTime() <= Date.now()) {
+          throw new HttpError(410, 'VAULT_EXPIRED', 'This Zero-Leak Vault file has expired');
+        }
       }
 
       const blob = await UploadBlob.findOne({ key }).lean();

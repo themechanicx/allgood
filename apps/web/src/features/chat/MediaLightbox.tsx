@@ -47,6 +47,8 @@ export function MediaLightbox({ open, onOpenChange, url, name, mime }: MediaLigh
               <iframe
                 src={url}
                 title={name}
+                sandbox="allow-same-origin"
+                referrerPolicy="no-referrer"
                 className="h-full w-full max-w-5xl rounded-lg border border-white/10 bg-white"
               />
             ) : (

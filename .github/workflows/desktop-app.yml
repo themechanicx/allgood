@@ -42,7 +42,7 @@ jobs:
 
       - name: Install desktop dependencies
         working-directory: desktop
-        run: npm install
+        run: npm ci
 
       - name: Syntax check Electron scripts
         working-directory: desktop

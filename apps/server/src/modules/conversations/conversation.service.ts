@@ -19,7 +19,7 @@ import {
 } from '../messages/message.service.js';
 import { areUsersBlocked } from '../safety/blocks.js';
 import { recordAuditLog } from '../safety/auditLog.model.js';
-import { User, type IUser, type UserDocument } from '../users/user.model.js';
+import { User, sanitizePeerUser, type IUser, type UserDocument } from '../users/user.model.js';
 import { Conversation, type ConversationDocument } from './conversation.model.js';
 
 export interface ConversationServiceDeps {
@@ -277,12 +277,13 @@ export function createConversationService({
         (user.privacy?.about === 'nobody' ||
           (user.privacy?.about === 'contacts' && !isContact));
       const pub = user.toPublic(hidePhoto ? null : avatarUrl);
+      const safePub = isViewerSelf ? pub : sanitizePeerUser(pub);
       members.push({
         user: {
-          ...pub,
-          email: hideEmail || user.isGuest || user.isDemo ? '' : pub.email,
-          bio: hideAbout ? null : pub.bio,
-          lastSeen: hideLastSeen ? null : pub.lastSeen,
+          ...safePub,
+          email: hideEmail || user.isGuest || user.isDemo ? '' : safePub.email,
+          bio: hideAbout ? null : safePub.bio,
+          lastSeen: hideLastSeen ? null : safePub.lastSeen,
           online: hideLastSeen ? false : Boolean(onlineMap[uid]),
         },
         role: member.role,
@@ -323,7 +324,7 @@ export function createConversationService({
         ? conv.pendingMemberIds
             .map((pid) => usersMap.get(pid.toString()))
             .filter((u): u is UserDocument => Boolean(u))
-            .map((u) => u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null))
+            .map((u) => sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null)))
         : [];
 
     const rawLast = mapLastMessage(conv);

@@ -3,11 +3,13 @@
 import { create } from 'zustand';
 
 const STORAGE_PREFIX = 'relay_chat_lock:';
-const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_ITERATIONS = 310_000;
+const LEGACY_PBKDF2_ITERATIONS = 100_000;
 
 export interface ChatLockConfig {
   pinSaltB64: string;
   pinHashB64: string;
+  iterations?: number;
   webauthnCredentialId?: string;
   secretCodeSaltB64?: string;
   secretCodeHashB64?: string;
@@ -40,7 +42,15 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-export async function derivePinHash(pin: string, saltBytes: Uint8Array): Promise<Uint8Array> {
+export async function derivePinHash(
+  pin: string,
+  saltBytes: Uint8Array,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<Uint8Array> {
+  const safeIterations =
+    Number.isInteger(iterations) && iterations >= 100_000 && iterations <= 1_000_000
+      ? iterations
+      : PBKDF2_ITERATIONS;
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) {
     throw new Error('Web Crypto is not available in this environment');
@@ -53,7 +63,7 @@ export async function derivePinHash(pin: string, saltBytes: Uint8Array): Promise
     {
       name: 'PBKDF2',
       salt: saltBytes as unknown as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
+      iterations: safeIterations,
       hash: 'SHA-256',
     },
     keyMaterial,
@@ -72,6 +82,12 @@ export function getChatLockConfig(userId: string): ChatLockConfig | null {
       return {
         pinSaltB64: parsed.pinSaltB64,
         pinHashB64: parsed.pinHashB64,
+        ...(typeof parsed.iterations === 'number' &&
+        Number.isInteger(parsed.iterations) &&
+        parsed.iterations >= 100_000 &&
+        parsed.iterations <= 1_000_000
+          ? { iterations: parsed.iterations }
+          : {}),
         ...(typeof parsed.webauthnCredentialId === 'string'
           ? { webauthnCredentialId: parsed.webauthnCredentialId }
           : {}),
@@ -112,11 +128,12 @@ export async function setupChatLockPin(userId: string, pin: string): Promise<Cha
   }
   const salt = new Uint8Array(16);
   globalThis.crypto.getRandomValues(salt);
-  const hash = await derivePinHash(pin, salt);
+  const hash = await derivePinHash(pin, salt, PBKDF2_ITERATIONS);
   const existing = getChatLockConfig(userId);
   const config: ChatLockConfig = {
     pinSaltB64: bytesToB64(salt),
     pinHashB64: bytesToB64(hash),
+    iterations: PBKDF2_ITERATIONS,
     ...(existing?.webauthnCredentialId
       ? { webauthnCredentialId: existing.webauthnCredentialId }
       : {}),
@@ -134,7 +151,7 @@ export async function verifyChatLockPinWithConfig(
   if (!/^\d{4,6}$/.test(pin)) return false;
   const salt = b64ToBytes(config.pinSaltB64);
   const expected = b64ToBytes(config.pinHashB64);
-  const actual = await derivePinHash(pin, salt);
+  const actual = await derivePinHash(pin, salt, config.iterations ?? LEGACY_PBKDF2_ITERATIONS);
   return timingSafeEqual(actual, expected);
 }
 

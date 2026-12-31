@@ -113,5 +113,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       .join('; ');
     throw new Error(`Invalid environment configuration: ${details}`);
   }
+  if (
+    parsed.data.NODE_ENV === 'production' &&
+    (parsed.data.JWT_ACCESS_SECRET.length < 32 || parsed.data.JWT_REFRESH_SECRET.length < 32)
+  ) {
+    console.warn(
+      '[security] JWT_ACCESS_SECRET / JWT_REFRESH_SECRET should be at least 32 characters in production',
+    );
+  }
   return parsed.data;
 }

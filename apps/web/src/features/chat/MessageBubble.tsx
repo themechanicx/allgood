@@ -1336,7 +1336,7 @@ export function MessageBubble({
           {message.inlineButtons.map((row, rIdx) => (
             <div key={rIdx} className="flex flex-wrap gap-1">
               {row.map((btn, bIdx) =>
-                btn.url ? (
+                btn.url && /^https?:\/\//i.test(btn.url) ? (
                   <a
                     key={bIdx}
                     href={btn.url}

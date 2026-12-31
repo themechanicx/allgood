@@ -87,6 +87,15 @@ function readConfig() {
   }
 }
 
+function isExactRelayOrigin(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return false;
+  try {
+    return new URL(rawUrl).origin === WEB_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
 function writeConfig(next) {
   try {
     const dir = path.dirname(getConfigPath());
@@ -99,7 +108,7 @@ function writeConfig(next) {
     if (token) {
       if (safeStorage.isEncryptionAvailable()) {
         payload.streamTokenEnc = safeStorage.encryptString(token).toString('base64');
-      } else {
+      } else if (!app.isPackaged) {
         payload.streamToken = token;
       }
     }
@@ -222,8 +231,13 @@ function openIncomingCallPopup(payload) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !app.isPackaged,
     },
   });
+
+  if (app.isPackaged) {
+    callWindow.webContents.on('devtools-opened', () => callWindow?.webContents.closeDevTools());
+  }
 
   callWindow.setAlwaysOnTop(true, 'screen-saver');
   callWindow.loadFile(path.join(__dirname, 'incoming-call.html'));
@@ -262,7 +276,7 @@ function openIncomingCallPopup(payload) {
 function showOsNotification({ title, body, urlPath }) {
   if (!Notification.isSupported()) return;
   const safePath =
-    typeof urlPath === 'string' && urlPath.startsWith('/') && !urlPath.startsWith('//')
+    typeof urlPath === 'string' && urlPath.startsWith('/') && !/^\/[/\\]/.test(urlPath)
       ? urlPath
       : '/chat';
   const notif = new Notification({
@@ -537,7 +551,12 @@ function deliverGoogleAuthCode(rawUrl) {
 
     pendingGoogleAuth = { code, mode };
     showAndFocusMainWindow();
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+    if (
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      !mainWindow.webContents.isLoading() &&
+      isExactRelayOrigin(mainWindow.webContents.getURL())
+    ) {
       const script = `(function(){ if (typeof window.__relayCompleteNativeGoogleAuth === 'function') { window.__relayCompleteNativeGoogleAuth(${JSON.stringify(code)}, ${JSON.stringify(mode)}); return true; } return false; })()`;
       mainWindow.webContents
         .executeJavaScript(script)
@@ -655,12 +674,16 @@ function configurePermissions() {
 
   defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const reqUrl = details?.requestingUrl || '';
-    const isRelayOrigin = !reqUrl || reqUrl.startsWith(WEB_ORIGIN);
-    callback(isRelayOrigin && allowedPermissions.has(permission));
+    callback(isExactRelayOrigin(reqUrl) && allowedPermissions.has(permission));
   });
 
-  defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+  defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {
+      const reqOrigin = request?.frame?.url || request?.securityOrigin || '';
+      if (!isExactRelayOrigin(reqOrigin)) {
+        callback({});
+        return;
+      }
       const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
       if (!sources.length) {
         callback({});
@@ -693,7 +716,26 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false,
+      devTools: !app.isPackaged,
     },
+  });
+
+  if (app.isPackaged) {
+    mainWindow.webContents.on('devtools-opened', () => mainWindow?.webContents.closeDevTools());
+  }
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isExactRelayOrigin(targetUrl)) {
+      event.preventDefault();
+      try {
+        const parsed = new URL(targetUrl);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          shell.openExternal(targetUrl).catch(() => {});
+        }
+      } catch {
+        // Ignore invalid navigation URLs.
+      }
+    }
   });
 
   const currentUa = mainWindow.webContents.getUserAgent();
@@ -732,7 +774,7 @@ function createMainWindow() {
   });
 
   mainWindow.webContents.on('did-finish-load', () => {
-    if (pendingGoogleAuth) {
+    if (pendingGoogleAuth && isExactRelayOrigin(mainWindow.webContents.getURL())) {
       const { code, mode } = pendingGoogleAuth;
       const script = `(function(){ if (typeof window.__relayCompleteNativeGoogleAuth === 'function') { window.__relayCompleteNativeGoogleAuth(${JSON.stringify(code)}, ${JSON.stringify(mode)}); return true; } return false; })()`;
       mainWindow.webContents
@@ -749,20 +791,43 @@ function createMainWindow() {
   mainWindow.loadURL(START_URL);
 }
 
+function isFromMainRelayFrame(event) {
+  return Boolean(
+    mainWindow &&
+      !mainWindow.isDestroyed() &&
+      event.sender === mainWindow.webContents &&
+      isExactRelayOrigin(event.senderFrame?.url || ''),
+  );
+}
+
+function isFromCallPopup(event) {
+  return Boolean(
+    callWindow &&
+      !callWindow.isDestroyed() &&
+      event.sender === callWindow.webContents,
+  );
+}
+
 function registerIpcHandlers() {
-  ipcMain.on('relay:start-bg', (_event, streamToken) => {
+  ipcMain.on('relay:start-bg', (event, streamToken) => {
+    if (!isFromMainRelayFrame(event)) return;
     startSseStream(streamToken);
   });
 
-  ipcMain.on('relay:stop-bg', () => {
+  ipcMain.on('relay:stop-bg', (event) => {
+    if (!isFromMainRelayFrame(event)) return;
     stopSseStream();
   });
 
   ipcMain.on('relay:is-bg-connected', (event) => {
-    event.returnValue = sseConnected;
+    event.returnValue = isFromMainRelayFrame(event) ? sseConnected : false;
   });
 
   ipcMain.on('relay:get-diagnostics', (event) => {
+    if (!isFromMainRelayFrame(event)) {
+      event.returnValue = '{}';
+      return;
+    }
     event.returnValue = JSON.stringify({
       isNative: true,
       connected: sseConnected,
@@ -776,7 +841,8 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.on('relay:open-notification-settings', () => {
+  ipcMain.on('relay:open-notification-settings', (event) => {
+    if (!isFromMainRelayFrame(event)) return;
     if (process.platform === 'win32') {
       shell.openExternal('ms-settings:notifications').catch(() => {});
     } else if (process.platform === 'darwin') {
@@ -788,7 +854,8 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.on('relay:test-call', (_event, delayMs) => {
+  ipcMain.on('relay:test-call', (event, delayMs) => {
+    if (!isFromMainRelayFrame(event)) return;
     const safeDelay = Math.max(0, Math.min(15000, Number(delayMs) || 0));
     setTimeout(() => {
       openIncomingCallPopup({
@@ -802,7 +869,8 @@ function registerIpcHandlers() {
     }, safeDelay);
   });
 
-  ipcMain.on('relay:dismiss-call', (_event, callId) => {
+  ipcMain.on('relay:dismiss-call', (event, callId) => {
+    if (!isFromMainRelayFrame(event)) return;
     const clean = String(callId || '').trim();
     markCallHandled(clean);
     if (!clean || currentPopupCallId === clean) {
@@ -810,14 +878,15 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.on('relay:start-google-signin', (_event, mode) => {
+  ipcMain.on('relay:start-google-signin', (event, mode) => {
+    if (!isFromMainRelayFrame(event)) return;
     const safeMode = mode === 'merge' ? 'merge' : 'login';
     const url = `${WEB_ORIGIN}/auth/native-google?mode=${safeMode}`;
     shell.openExternal(url).catch(() => {});
   });
 
   ipcMain.on('relay:consume-google-auth', (event) => {
-    if (!pendingGoogleAuth) {
+    if (!isFromMainRelayFrame(event) || !pendingGoogleAuth) {
       event.returnValue = '';
       return;
     }
@@ -826,7 +895,8 @@ function registerIpcHandlers() {
     event.returnValue = raw;
   });
 
-  ipcMain.on('call:answer', (_event, payload) => {
+  ipcMain.on('call:answer', (event, payload) => {
+    if (!isFromCallPopup(event)) return;
     const callId = String(payload?.callId || '').trim();
     const convId = String(payload?.convId || '').trim();
     markCallHandled(callId);
@@ -840,7 +910,8 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.on('call:decline', (_event, payload) => {
+  ipcMain.on('call:decline', (event, payload) => {
+    if (!isFromCallPopup(event)) return;
     const callId = String(payload?.callId || '').trim();
     const userId = String(payload?.userId || '').trim();
     const rejectToken = String(payload?.rejectToken || '').trim();
@@ -897,6 +968,9 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    if (app.isPackaged) {
+      Menu.setApplicationMenu(null);
+    }
     registerProtocolClient();
     appConfig = readConfig();
     if (!appConfig.hasInitializedLoginItem && app.isPackaged) {

@@ -165,8 +165,8 @@ export function GoogleSignInButton({
     try {
       const pendingRaw = window.RelayNative?.consumePendingGoogleAuth?.();
       if (pendingRaw) {
-        const parsed = JSON.parse(pendingRaw) as { code?: string };
-        if (parsed.code) consumeCode(parsed.code);
+        const parsed = JSON.parse(pendingRaw) as { code?: unknown };
+        if (typeof parsed?.code === 'string' && parsed.code) consumeCode(parsed.code);
       }
     } catch {
       // Ignore malformed native handoff payloads.

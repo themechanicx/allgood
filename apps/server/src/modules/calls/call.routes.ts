@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  callRejectPushSchema,
   createCallLinkSchema,
   type CallHistoryItemDTO,
   type CallLinkDTO,
@@ -9,13 +10,15 @@ import { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
+import { deriveSubKey } from '../../lib/secrets.js';
 import type { StorageService } from '../../lib/storage.js';
 import { validate } from '../../lib/validate.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { Message } from '../messages/message.model.js';
 import { parseObjectId } from '../messages/message.service.js';
-import { User } from '../users/user.model.js';
+import { areUsersBlocked } from '../safety/blocks.js';
+import { User, sanitizePeerUser } from '../users/user.model.js';
 import type { CallService } from './call.service.js';
 import { CallLink } from './callLink.model.js';
 import type { IceService } from './ice.service.js';
@@ -31,8 +34,9 @@ export interface CallRouterDeps {
 }
 
 export function signCallRejectToken(callId: string, userId: string, secret: string, expSec: number): string {
+  const derivedKey = deriveSubKey(secret, 'relay:call-reject');
   const hmac = crypto
-    .createHmac('sha256', secret)
+    .createHmac('sha256', derivedKey)
     .update(`call-reject:${callId}:${userId}:${expSec}`)
     .digest('base64url');
   return `${expSec}.${hmac}`;
@@ -69,13 +73,12 @@ export function createCallRouter({
   router.post(
     '/:callId/reject-push',
     rejectPushLimit,
+    validate(callRejectPushSchema),
     asyncHandler(async (req, res) => {
       const callId = req.params.callId ?? '';
-      const body = (req.body ?? {}) as { userId?: string; rejectToken?: string };
+      const body = req.body as { userId: string; rejectToken: string };
       if (
         !pushSigningSecret ||
-        typeof body.userId !== 'string' ||
-        typeof body.rejectToken !== 'string' ||
         !verifyCallRejectToken(callId, body.userId, body.rejectToken, pushSigningSecret)
       ) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Invalid reject token');
@@ -121,6 +124,10 @@ export function createCallRouter({
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const body = req.body as CreateCallLinkInput;
       const code = crypto.randomBytes(12).toString('base64url');
+      const maxScheduledMs = Date.now() + 90 * 24 * 3600_000;
+      if (body.scheduledFor && new Date(body.scheduledFor).getTime() > maxScheduledMs) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Call links cannot be scheduled more than 90 days ahead');
+      }
       const baseTime = body.scheduledFor ? new Date(body.scheduledFor) : new Date();
       const expiresAt = new Date(Math.max(Date.now(), baseTime.getTime()) + 7 * 24 * 3600_000);
       if (body.conversationId) {
@@ -159,6 +166,22 @@ export function createCallRouter({
       if (!doc) throw new HttpError(404, 'NOT_FOUND', 'Call link not found or expired');
 
       const actorOid = parseObjectId(req.userId, 'user ID');
+      const creatorId = doc.createdBy.toString();
+      if (creatorId !== req.userId) {
+        const [actorUser, creatorUser] = await Promise.all([
+          User.findById(actorOid, { isDemo: 1, isGuest: 1 }).lean(),
+          User.findById(doc.createdBy, { isDemo: 1, isGuest: 1 }).lean(),
+        ]);
+        if (!actorUser || !creatorUser) {
+          throw new HttpError(404, 'NOT_FOUND', 'Call link not found or expired');
+        }
+        if (actorUser.isDemo !== creatorUser.isDemo) {
+          throw new HttpError(403, 'FORBIDDEN', 'Cannot join this call link');
+        }
+        if (await areUsersBlocked(req.userId, creatorId)) {
+          throw new HttpError(403, 'FORBIDDEN', 'Cannot join this call link');
+        }
+      }
       if (!doc.conversationId) {
         const room = await Conversation.create({
           type: 'group',
@@ -176,10 +199,14 @@ export function createCallRouter({
       } else {
         const conv = await Conversation.findById(doc.conversationId, {
           isEphemeralRoom: 1,
+          expiresAt: 1,
           'members.userId': 1,
         }).lean();
         if (!conv) {
           throw new HttpError(404, 'NOT_FOUND', 'Conversation for call link no longer exists');
+        }
+        if (conv.isEphemeralRoom && conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
+          throw new HttpError(404, 'NOT_FOUND', 'Call link has expired');
         }
         const isMember = conv.members.some((m) => m.userId.toString() === req.userId);
         if (!isMember && !conv.isEphemeralRoom) {
@@ -300,7 +327,7 @@ export function createCallRouter({
       const peerMap = new Map(
         peerUsers.map((u) => [
           u._id.toString(),
-          u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null),
+          sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarMap.get(u.avatarKey) ?? null) : null)),
         ]),
       );
 

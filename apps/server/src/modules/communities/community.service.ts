@@ -6,7 +6,7 @@ import type { RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { parseObjectId, type MessageService } from '../messages/message.service.js';
-import { User } from '../users/user.model.js';
+import { User, sanitizePeerUser } from '../users/user.model.js';
 import { Community, type CommunityDocument } from './community.model.js';
 
 function escapeRegExp(v: string): string {
@@ -34,7 +34,7 @@ export function createCommunityService({
       const avatarUrls =
         storage && avatarKeys.length > 0 ? await storage.getDownloadUrls(avatarKeys) : new Map<string, string>();
       pendingMembers = users.map((u) =>
-        u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null),
+        sanitizePeerUser(u.toPublic(u.avatarKey ? (avatarUrls.get(u.avatarKey) ?? null) : null)),
       );
     }
     return {
@@ -190,6 +190,14 @@ export function createCommunityService({
     const actorOid = parseObjectId(actorId, 'user ID');
     const comm = await Community.findOne({ inviteCode: inviteCode.trim() }).exec();
     if (!comm) throw new HttpError(404, 'NOT_FOUND', 'Invalid community invite link');
+    const [actor, owner] = await Promise.all([
+      User.findById(actorOid, { isDemo: 1, isBot: 1 }).lean(),
+      User.findById(comm.ownerId, { isDemo: 1 }).lean(),
+    ]);
+    if (!actor || actor.isBot) throw new HttpError(403, 'FORBIDDEN', 'Bots cannot join communities');
+    if (owner && actor.isDemo !== owner.isDemo) {
+      throw new HttpError(403, 'FORBIDDEN', 'Cannot join this community');
+    }
     if (comm.memberIds.some((id) => id.toString() === actorId)) {
       return { status: 'joined', community: await toDTO(comm, actorId) };
     }
@@ -216,6 +224,14 @@ export function createCommunityService({
     const actorOid = parseObjectId(actorId, 'user ID');
     const comm = await Community.findById(parseObjectId(communityId, 'community ID')).exec();
     if (!comm) throw new HttpError(404, 'NOT_FOUND', 'Community not found');
+    const [actor, owner] = await Promise.all([
+      User.findById(actorOid, { isDemo: 1, isBot: 1 }).lean(),
+      User.findById(comm.ownerId, { isDemo: 1 }).lean(),
+    ]);
+    if (!actor || actor.isBot) throw new HttpError(403, 'FORBIDDEN', 'Bots cannot join communities');
+    if (owner && actor.isDemo !== owner.isDemo) {
+      throw new HttpError(403, 'FORBIDDEN', 'Cannot join this community');
+    }
     if (comm.memberIds.some((id) => id.toString() === actorId)) {
       return { status: 'joined', community: await toDTO(comm, actorId) };
     }
@@ -289,6 +305,18 @@ export function createCommunityService({
     const comm = await Community.findById(parseObjectId(communityId, 'community ID')).exec();
     if (!comm) throw new HttpError(404, 'NOT_FOUND', 'Community not found');
     assertAdmin(comm, actorId);
+    const isPending = comm.pendingMemberIds.some((id) => id.toString() === targetOid.toString());
+    if (!isPending) {
+      throw new HttpError(404, 'NOT_FOUND', 'User does not have a pending join request');
+    }
+    const [actor, target] = await Promise.all([
+      User.findById(actorId, { isDemo: 1 }).lean(),
+      User.findById(targetOid, { isDemo: 1, isBot: 1 }).lean(),
+    ]);
+    if (!target || target.isBot || (actor && actor.isDemo !== target.isDemo)) {
+      await Community.updateOne({ _id: comm._id }, { $pull: { pendingMemberIds: targetOid } }).exec();
+      throw new HttpError(403, 'FORBIDDEN', 'Cannot approve this user');
+    }
     await Community.updateOne(
       { _id: comm._id },
       { $pull: { pendingMemberIds: targetOid }, $addToSet: { memberIds: targetOid } },

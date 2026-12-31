@@ -120,14 +120,24 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
                 deps.logger?.error({ err, userId }, 'onUserOffline hook failed');
               });
             }
+            const actor = await User.findById(userId, { 'privacy.showLastSeen': 1, blockedUserIds: 1 }).lean();
+            if (actor?.privacy?.showLastSeen === 'nobody') return;
             const peerIds = await deps.conversationService.getPeerUserIds(userId);
+            const blockedByMe = new Set((actor?.blockedUserIds ?? []).map((id) => id.toString()));
+            const peersWhoBlocked =
+              peerIds.length > 0
+                ? await User.find({ _id: { $in: peerIds }, blockedUserIds: userId }, { _id: 1 }).lean()
+                : [];
+            const blockedMe = new Set(peersWhoBlocked.map((p) => p._id.toString()));
             const payload = {
               userId,
               online: false,
               lastSeen: (lastSeen ?? new Date()).toISOString(),
             };
             for (const peerId of peerIds) {
-              emitter.toUser(peerId, 'presence', payload);
+              if (!blockedByMe.has(peerId) && !blockedMe.has(peerId)) {
+                emitter.toUser(peerId, 'presence', payload);
+              }
             }
           }
         } catch (err) {
@@ -203,11 +213,22 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
         }
 
         if (becameOnline) {
-          const peerIds = await deps.conversationService.getPeerUserIds(userId);
-          if (!disconnected && socket.connected) {
-            const payload = { userId, online: true, lastSeen: null };
-            for (const peerId of peerIds) {
-              emitter.toUser(peerId, 'presence', payload);
+          const actor = await User.findById(userId, { 'privacy.showLastSeen': 1, blockedUserIds: 1 }).lean();
+          if (actor?.privacy?.showLastSeen !== 'nobody') {
+            const peerIds = await deps.conversationService.getPeerUserIds(userId);
+            const blockedByMe = new Set((actor?.blockedUserIds ?? []).map((id) => id.toString()));
+            const peersWhoBlocked =
+              peerIds.length > 0
+                ? await User.find({ _id: { $in: peerIds }, blockedUserIds: userId }, { _id: 1 }).lean()
+                : [];
+            const blockedMe = new Set(peersWhoBlocked.map((p) => p._id.toString()));
+            if (!disconnected && socket.connected) {
+              const payload = { userId, online: true, lastSeen: null };
+              for (const peerId of peerIds) {
+                if (!blockedByMe.has(peerId) && !blockedMe.has(peerId)) {
+                  emitter.toUser(peerId, 'presence', payload);
+                }
+              }
             }
           }
         }

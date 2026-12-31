@@ -18,10 +18,20 @@ describe('chatLock PIN hashing', () => {
     const cfg: ChatLockConfig = {
       pinSaltB64: bytesToB64(salt),
       pinHashB64: bytesToB64(hash),
+      iterations: 310_000,
     };
 
     expect(await verifyChatLockPinWithConfig('2580', cfg)).toBe(true);
     expect(await verifyChatLockPinWithConfig('2581', cfg)).toBe(false);
     expect(await verifyChatLockPinWithConfig('abcd', cfg)).toBe(false);
-  });
+
+    // Backwards compatibility for legacy configs without explicit iterations (100_000).
+    const legacyHash = await derivePinHash('2580', salt, 100_000);
+    expect(
+      await verifyChatLockPinWithConfig('2580', {
+        pinSaltB64: bytesToB64(salt),
+        pinHashB64: bytesToB64(legacyHash),
+      }),
+    ).toBe(true);
+  }, 20_000);
 });
