@@ -7,6 +7,11 @@ const buildId =
   `local-${Date.now()}`;
 
 const isProd = process.env.NODE_ENV === 'production';
+const allowLocalOrigins =
+  !process.env.VERCEL &&
+  (!isProd ||
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(process.env.SERVER_URL ?? '') ||
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(process.env.NEXT_PUBLIC_SOCKET_URL ?? ''));
 
 const cspDirectives = [
   "default-src 'self'",
@@ -16,7 +21,7 @@ const cspDirectives = [
   "media-src 'self' data: blob: https:",
   "font-src 'self' data:",
   `connect-src 'self' https://relay-server-dq37.onrender.com wss://relay-server-dq37.onrender.com https://accounts.google.com https: data: blob:${
-    isProd ? '' : ' http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*'
+    allowLocalOrigins ? ' http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*' : ''
   }`,
   "frame-src 'self' https://accounts.google.com blob: https:",
   "frame-ancestors 'self'",
@@ -24,7 +29,7 @@ const cspDirectives = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  ...(isProd ? ['upgrade-insecure-requests'] : []),
+  ...(allowLocalOrigins ? [] : ['upgrade-insecure-requests']),
 ].join('; ');
 
 const nextConfig: NextConfig = {

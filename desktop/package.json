@@ -76,14 +76,12 @@
         "dmg",
         "zip"
       ],
+      "artifactName": "Relay-macOS.${ext}",
       "icon": "assets/icon.png",
       "category": "public.app-category.social-networking"
     },
     "dmg": {
       "artifactName": "Relay-macOS.dmg"
-    },
-    "zip": {
-      "artifactName": "Relay-macOS.zip"
     },
     "linux": {
       "target": [
