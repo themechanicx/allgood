@@ -2,14 +2,32 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { ContactCardDTO, StoryPrivacy } from '@chat/shared';
-import { ChevronDown, ImagePlus, Loader2, Mic, Square, Type, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  Clock,
+  Image as ImageIcon,
+  ImagePlus,
+  Loader2,
+  Mic,
+  MoreVertical,
+  Palette,
+  Send,
+  SlidersHorizontal,
+  Smile,
+  Square,
+  Type,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -70,6 +88,9 @@ export function CreateStoryDialog({
   const [musicLabel, setMusicLabel] = useState('');
   const [albumName, setAlbumName] = useState('');
   const [publishAt, setPublishAt] = useState('');
+  const [showStickers, setShowStickers] = useState(false);
+  const [showAudience, setShowAudience] = useState(false);
+  const [showDuration, setShowDuration] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [mediaKey, setMediaKey] = useState('');
@@ -284,6 +305,9 @@ export function CreateStoryDialog({
     setExcludedUserIds([]);
     setAllowedUserIds([]);
     setMentionedUserIds([]);
+    setShowStickers(false);
+    setShowAudience(false);
+    setShowDuration(false);
     setShowAdvanced(false);
   };
 
@@ -329,359 +353,557 @@ export function CreateStoryDialog({
     }
   };
 
-  const activeFontClass = FONT_STYLES.find((f) => f.id === fontStyle)?.className ?? 'font-sans';
+  const activeFont = FONT_STYLES.find((f) => f.id === fontStyle) ?? FONT_STYLES[0];
+  const activeFontClass = activeFont.className;
+  const audienceLabel =
+    privacy === 'contacts'
+      ? 'My contacts'
+      : privacy === 'contacts_except'
+        ? `Except ${excludedUserIds.length || 'selected'}`
+        : privacy === 'only_share_with'
+          ? `Only ${allowedUserIds.length || 'selected'}`
+          : privacy === 'close_friends'
+            ? 'Close Friends'
+            : 'Everyone (Channel)';
+
+  const cycleGradient = () => {
+    const cur = GRADIENTS.indexOf(gradient);
+    setGradient(GRADIENTS[(cur + 1) % GRADIENTS.length]!);
+  };
+
+  const cycleFontStyle = () => {
+    const cur = FONT_STYLES.findIndex((f) => f.id === fontStyle);
+    setFontStyle(FONT_STYLES[(cur + 1) % FONT_STYLES.length]!.id);
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>New story</DialogTitle>
-          <DialogDescription>Share a status update with text, photos, or video.</DialogDescription>
-        </DialogHeader>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
-          {/* Mode selector */}
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+      <DialogContent
+        hideClose
+        className="inset-0 top-0 left-0 flex h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-background p-0 text-foreground sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-auto sm:max-h-[90dvh] sm:w-[calc(100%-2rem)] sm:max-w-[440px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border sm:border-border sm:shadow-2xl"
+      >
+        {/* Top bar matching reference: Back arrow + Add status + More menu */}
+        <header className="flex shrink-0 items-center justify-between px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 sm:pt-3.5">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                stopVoiceRecording();
-                clearMedia();
-              }}
-              className={cn(
-                'inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold transition-colors',
-                kind === 'text' ? 'bg-background text-primary shadow-xs' : 'text-muted-foreground',
-              )}
+              onClick={() => onOpenChange(false)}
+              aria-label="Close"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
             >
-              <Type className="size-3.5" aria-hidden="true" />
-              Text
+              <ArrowLeft className="size-5" aria-hidden="true" />
             </button>
-            <label
-              className={cn(
-                'inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold transition-colors',
-                kind === 'image' || kind === 'video' ? 'bg-background text-primary shadow-xs' : 'text-muted-foreground',
-              )}
-            >
-              {uploading && kind !== 'audio' ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <ImagePlus className="size-3.5" aria-hidden="true" />
-              )}
-              <span>Media</span>
-              <input
-                type="file"
-                accept="image/*,video/mp4,video/webm,video/quicktime"
-                className="sr-only"
-                onChange={(e) => void handleFile(e)}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => (recording ? stopVoiceRecording() : void startVoiceRecording())}
-              className={cn(
-                'inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold transition-colors',
-                kind === 'audio' ? 'bg-background text-primary shadow-xs' : 'text-muted-foreground',
-              )}
-            >
-              {recording ? (
-                <Square className="size-3 fill-rose-500 text-rose-500" aria-hidden="true" />
-              ) : (
-                <Mic className="size-3.5" aria-hidden="true" />
-              )}
-              <span>{recording ? `${recordSec}s/30s` : 'Voice'}</span>
-            </button>
+            <DialogTitle className="truncate text-lg font-semibold tracking-tight text-foreground">
+              Add status
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Share a status update with text, photos, video, or voice.
+            </DialogDescription>
           </div>
-
-          {/* Live Preview Canvas */}
-          <div
-            className={cn(
-              'relative flex min-h-48 flex-col items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br p-4 text-center text-white shadow-inner',
-              gradient,
-            )}
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            aria-label="More options"
+            aria-expanded={showAdvanced}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-foreground/80 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            {kind === 'image' && mediaPreviewUrl ? (
-              <img
-                src={mediaPreviewUrl}
-                alt="Story preview"
-                className="max-h-56 w-full rounded-xl object-contain"
-              />
-            ) : kind === 'video' && mediaPreviewUrl ? (
-              <video
-                src={mediaPreviewUrl}
-                controls
-                muted
-                playsInline
-                className="max-h-56 w-full rounded-xl"
-              />
-            ) : kind === 'audio' ? (
-              <div className="flex w-full max-w-[260px] flex-col items-center gap-2 rounded-xl bg-black/35 p-3">
-                {recording ? (
-                  <p className="flex items-center gap-2 text-xs font-semibold">
-                    <span className="size-2 animate-pulse rounded-full bg-rose-500" aria-hidden="true" />
-                    Recording voice status… {recordSec}s / 30s
-                  </p>
-                ) : mediaPreviewUrl ? (
-                  <audio src={mediaPreviewUrl} controls className="w-full" />
-                ) : (
-                  <p className="text-xs text-white/80">Tap Voice above to record (max 30s)</p>
-                )}
-              </div>
-            ) : null}
+            <MoreVertical className="size-5" aria-hidden="true" />
+          </button>
+        </header>
 
-            {mediaPreviewUrl ? (
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {/* Scrollable content body */}
+          <div className="relay-scroll min-w-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto px-4 pb-4">
+            {/* 4-column mode pills: Text, Photo, Video, Voice */}
+            <div className="grid grid-cols-4 gap-2">
               <button
                 type="button"
-                aria-label="Remove media"
-                onClick={clearMedia}
-                className="absolute top-2.5 right-2.5 inline-flex size-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
+                onClick={() => {
+                  stopVoiceRecording();
+                  clearMedia();
+                }}
+                className={cn(
+                  'inline-flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  kind === 'text'
+                    ? 'border-primary bg-primary/12 font-semibold text-primary'
+                    : 'border-border bg-card font-medium text-foreground/80 hover:bg-accent',
+                )}
               >
-                <X className="size-4" aria-hidden="true" />
+                <Type className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Text</span>
               </button>
-            ) : null}
+              <label
+                className={cn(
+                  'inline-flex h-10 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-xs transition-colors focus-within:outline-2 focus-within:outline-ring',
+                  kind === 'image'
+                    ? 'border-primary bg-primary/12 font-semibold text-primary'
+                    : 'border-border bg-card font-medium text-foreground/80 hover:bg-accent',
+                )}
+              >
+                {uploading && kind !== 'audio' && kind !== 'video' ? (
+                  <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ImageIcon className="size-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">Photo</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={(e) => void handleFile(e)}
+                />
+              </label>
+              <label
+                className={cn(
+                  'inline-flex h-10 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-xs transition-colors focus-within:outline-2 focus-within:outline-ring',
+                  kind === 'video'
+                    ? 'border-primary bg-primary/12 font-semibold text-primary'
+                    : 'border-border bg-card font-medium text-foreground/80 hover:bg-accent',
+                )}
+              >
+                <Video className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Video</span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime"
+                  className="sr-only"
+                  onChange={(e) => void handleFile(e)}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => (recording ? stopVoiceRecording() : void startVoiceRecording())}
+                className={cn(
+                  'inline-flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  kind === 'audio'
+                    ? 'border-primary bg-primary/12 font-semibold text-primary'
+                    : 'border-border bg-card font-medium text-foreground/80 hover:bg-accent',
+                )}
+              >
+                {recording ? (
+                  <Square className="size-3.5 shrink-0 fill-rose-500 text-rose-500" aria-hidden="true" />
+                ) : (
+                  <Mic className="size-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">{recording ? `${recordSec}s` : 'Voice'}</span>
+              </button>
+            </div>
 
-            {stickerOverlay ? (
-              <span className="mt-1 text-3xl drop-shadow" aria-hidden="true">
-                {stickerOverlay}
-              </span>
-            ) : null}
-
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={kind === 'text' ? 'Type your update...' : 'Add a caption…'}
-              maxLength={500}
-              rows={kind === 'text' ? 3 : 2}
+            {/* Preview Canvas with floating Smile / Palette / Aa buttons */}
+            <div
               className={cn(
-                'mt-2 w-full resize-none bg-transparent text-center text-white placeholder:text-white/70 focus:outline-none',
-                kind === 'text' ? 'text-lg' : 'rounded-xl bg-black/35 px-3 py-1.5 text-sm',
-                activeFontClass,
+                'relative flex min-h-[205px] w-full flex-col items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br p-4 pb-14 text-center text-white shadow-sm',
+                gradient,
               )}
-            />
+            >
+              {kind === 'image' && mediaPreviewUrl ? (
+                <img
+                  src={mediaPreviewUrl}
+                  alt="Status preview"
+                  className="max-h-56 w-full rounded-xl object-contain"
+                />
+              ) : kind === 'video' && mediaPreviewUrl ? (
+                <video
+                  src={mediaPreviewUrl}
+                  controls
+                  muted
+                  playsInline
+                  className="max-h-56 w-full rounded-xl"
+                />
+              ) : kind === 'audio' ? (
+                <div className="flex w-full max-w-[260px] flex-col items-center gap-2 rounded-xl bg-black/35 p-3">
+                  {recording ? (
+                    <p className="flex items-center gap-2 text-xs font-semibold">
+                      <span className="size-2 animate-pulse rounded-full bg-rose-500" aria-hidden="true" />
+                      Recording voice status… {recordSec}s / 30s
+                    </p>
+                  ) : mediaPreviewUrl ? (
+                    <audio src={mediaPreviewUrl} controls className="w-full" />
+                  ) : (
+                    <p className="text-xs text-white/85">Tap Voice above to record (max 30s)</p>
+                  )}
+                </div>
+              ) : null}
 
-            {musicLabel.trim() ? (
-              <p className="mt-1.5 rounded-full bg-black/35 px-2.5 py-0.5 text-[11px]">
-                ♪ {musicLabel.trim()}
-              </p>
-            ) : null}
-          </div>
+              {mediaPreviewUrl ? (
+                <button
+                  type="button"
+                  aria-label="Remove media"
+                  onClick={clearMedia}
+                  className="absolute top-2.5 right-2.5 inline-flex size-8 items-center justify-center rounded-full bg-black/55 text-white transition-colors hover:bg-black/75"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              ) : null}
 
-          {/* Gradients & Font styles */}
-          {kind === 'text' ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                {GRADIENTS.map((g) => (
+              {stickerOverlay ? (
+                <span className="mt-1 text-4xl drop-shadow" aria-hidden="true">
+                  {stickerOverlay}
+                </span>
+              ) : null}
+
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={kind === 'text' ? 'Type a status...' : 'Add a caption…'}
+                maxLength={500}
+                rows={kind === 'text' ? 3 : 2}
+                className={cn(
+                  'mt-2 w-full resize-none bg-transparent text-center text-white placeholder:text-white/65 focus:outline-none',
+                  kind === 'text' ? 'text-2xl leading-snug' : 'rounded-xl bg-black/35 px-3 py-1.5 text-sm',
+                  activeFontClass,
+                )}
+              />
+
+              {musicLabel.trim() ? (
+                <p className="mt-1.5 rounded-full bg-black/35 px-2.5 py-0.5 text-[11px]">
+                  ♪ {musicLabel.trim()}
+                </p>
+              ) : null}
+
+              {/* Floating canvas icon controls */}
+              <div className="absolute bottom-3 left-3 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStickers((v) => !v)}
+                  aria-label="Add emoji sticker"
+                  aria-pressed={showStickers}
+                  className={cn(
+                    'inline-flex size-9 items-center justify-center rounded-full border border-white/25 bg-black/30 text-white backdrop-blur-sm transition-colors hover:bg-black/50',
+                    (showStickers || stickerOverlay) && 'border-white/70 bg-black/55',
+                  )}
+                >
+                  <Smile className="size-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleGradient}
+                  aria-label="Change background color"
+                  title="Change background color"
+                  className="inline-flex size-9 items-center justify-center rounded-full border border-white/25 bg-black/30 text-white backdrop-blur-sm transition-colors hover:bg-black/50"
+                >
+                  <Palette className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={cycleFontStyle}
+                aria-label={`Change font style (${activeFont.label})`}
+                title={`Font: ${activeFont.label}`}
+                className="absolute right-3 bottom-3 inline-flex size-9 items-center justify-center rounded-full border border-white/25 bg-black/30 text-xs font-bold text-white backdrop-blur-sm transition-colors hover:bg-black/50"
+              >
+                Aa
+              </button>
+            </div>
+
+            {/* Horizontal rounded-square background swatch strip */}
+            <div className="relay-scroll flex min-w-0 items-center gap-2.5 overflow-x-auto px-0.5 py-1">
+              {GRADIENTS.map((g) => {
+                const selected = gradient === g;
+                return (
                   <button
                     key={g}
                     type="button"
                     onClick={() => setGradient(g)}
-                    aria-label={`Theme ${g}`}
+                    aria-label={`Background ${g}`}
+                    aria-pressed={selected}
                     className={cn(
-                      'size-5 rounded-full bg-gradient-to-br ring-offset-2 ring-offset-background',
+                      'relative size-12 shrink-0 rounded-xl border border-border/50 bg-gradient-to-br transition-transform active:scale-95',
                       g,
-                      gradient === g && 'ring-2 ring-primary',
-                    )}
-                  />
-                ))}
-              </div>
-              <div className="flex items-center gap-1">
-                {FONT_STYLES.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setFontStyle(f.id)}
-                    className={cn(
-                      'rounded-md border px-2 py-0.5 text-[11px]',
-                      fontStyle === f.id
-                        ? 'border-primary bg-accent font-semibold text-primary'
-                        : 'border-border text-muted-foreground',
+                      selected && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
                     )}
                   >
-                    {f.label}
+                    {selected ? (
+                      <span className="absolute right-1 bottom-1 inline-flex size-4 items-center justify-center rounded-full bg-white text-neutral-900 shadow-xs">
+                        <Check className="size-2.5 stroke-[3]" aria-hidden="true" />
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Collapsible sticker picker */}
+            {showStickers ? (
+              <div className="relay-scroll flex min-w-0 items-center gap-1.5 overflow-x-auto rounded-2xl border border-border bg-card p-2">
+                {QUICK_STICKERS.map((s) => (
+                  <button
+                    key={s || 'none'}
+                    type="button"
+                    onClick={() => setStickerOverlay(s)}
+                    className={cn(
+                      'shrink-0 rounded-lg border px-2.5 py-1.5 text-xs transition-colors',
+                      stickerOverlay === s
+                        ? 'border-primary bg-primary/12 font-semibold text-primary'
+                        : 'border-border bg-background text-foreground hover:bg-accent',
+                    )}
+                  >
+                    {s || 'None'}
                   </button>
                 ))}
               </div>
-            </div>
-          ) : null}
+            ) : null}
 
-          {/* Sticker bar */}
-          <div className="relay-scroll flex items-center gap-1 overflow-x-auto pb-0.5">
-            {QUICK_STICKERS.map((s) => (
-              <button
-                key={s || 'none'}
-                type="button"
-                onClick={() => setStickerOverlay(s)}
-                className={cn(
-                  'shrink-0 rounded-lg border px-2 py-1 text-xs',
-                  stickerOverlay === s ? 'border-primary bg-accent text-primary' : 'border-border',
-                )}
-              >
-                {s || 'None'}
-              </button>
-            ))}
-          </div>
-
-          {/* Privacy + Expiry */}
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-xs text-muted-foreground">Audience</label>
-              <select
-                value={privacy}
-                onChange={(e) => setPrivacy(e.target.value as StoryPrivacy)}
-                className="h-9 w-full rounded-lg border border-input bg-background px-2 text-xs"
-              >
-                <option value="contacts">My contacts</option>
-                <option value="contacts_except">My contacts except…</option>
-                <option value="only_share_with">Only share with…</option>
-                <option value="close_friends">Close Friends</option>
-                {channelId ? <option value="everyone">Everyone (Channel)</option> : null}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-muted-foreground">Expires after</label>
-              <select
-                value={ttlHours}
-                onChange={(e) => setTtlHours(Number(e.target.value) as 6 | 12 | 24 | 48)}
-                className="h-9 w-full rounded-lg border border-input bg-background px-2 text-xs"
-              >
-                <option value={6}>6 hours</option>
-                <option value={12}>12 hours</option>
-                <option value={24}>24 hours</option>
-                <option value={48}>48 hours</option>
-              </select>
-            </div>
-          </div>
-
-          {privacy === 'contacts_except' || privacy === 'only_share_with' ? (
-            <div className="relay-scroll max-h-28 space-y-1 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2 text-xs">
-              <p className="font-medium text-muted-foreground">
-                {privacy === 'contacts_except'
-                  ? 'Hide this status from:'
-                  : 'Share this status only with:'}
-              </p>
-              {contacts.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">No saved contacts yet.</p>
-              ) : (
-                contacts.map((c) => {
-                  const list = privacy === 'contacts_except' ? excludedUserIds : allowedUserIds;
-                  const checked = list.includes(c.userId);
-                  return (
-                    <label key={c.userId} className="flex cursor-pointer items-center gap-2 py-0.5">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const setter =
-                            privacy === 'contacts_except' ? setExcludedUserIds : setAllowedUserIds;
-                          setter((prev) =>
-                            e.target.checked
-                              ? Array.from(new Set([...prev, c.userId]))
-                              : prev.filter((id) => id !== c.userId),
-                          );
-                        }}
-                        className="size-3.5 accent-[#075E54]"
-                      />
-                      <span className="truncate text-foreground">{c.name}</span>
-                    </label>
-                  );
-                })
-              )}
-            </div>
-          ) : null}
-
-          {/* Collapsible Advanced */}
-          <button
-            type="button"
-            onClick={() => setShowAdvanced((v) => !v)}
-            className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            <ChevronDown
-              className={cn('size-3.5 transition-transform', showAdvanced && 'rotate-180')}
-              aria-hidden="true"
-            />
-            More options (album, mood tag, schedule)
-          </button>
-
-          {showAdvanced ? (
-            <div className="space-y-2 rounded-xl border border-border/70 bg-muted/30 p-3">
-              <div className="grid grid-cols-2 gap-2">
-                <Input
-                  value={albumName}
-                  onChange={(e) => setAlbumName(e.target.value)}
-                  placeholder="Album (optional)"
-                  className="h-9 text-xs"
-                  maxLength={40}
-                />
-                <select
-                  value={musicLabel}
-                  onChange={(e) => setMusicLabel(e.target.value)}
-                  aria-label="Status music clip"
-                  className="h-9 rounded-md border border-input bg-background px-2 text-xs"
-                >
-                  <option value="">No music clip</option>
-                  <option value="Sunset Chill">♪ Sunset Chill</option>
-                  <option value="Lo-Fi Pulse">♪ Lo-Fi Pulse</option>
-                  <option value="Acoustic Spark">♪ Acoustic Spark</option>
-                </select>
-              </div>
-              <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/50 py-1.5 text-xs font-medium text-primary hover:bg-primary/5">
-                <ImagePlus className="size-3.5" />
-                Create 2–4 photo collage
+            {/* Card 1: Add media */}
+            <div className="overflow-hidden rounded-2xl border border-border bg-card">
+              <label className="flex w-full cursor-pointer items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent/60">
+                <ImagePlus className="size-5 shrink-0 text-foreground/80" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-foreground">Add media</p>
+                  <p className="truncate text-xs text-muted-foreground">Add photos, videos or GIFs</p>
+                </div>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <input
                   type="file"
-                  accept="image/*"
-                  multiple
+                  accept="image/*,video/mp4,video/webm,video/quicktime"
                   className="sr-only"
-                  onChange={handleCollageFiles}
+                  onChange={(e) => void handleFile(e)}
                 />
               </label>
-              {!channelId && contacts.length > 0 ? (
-                <div className="relay-scroll max-h-24 space-y-1 overflow-y-auto rounded-lg border border-border bg-background p-2 text-xs">
-                  <p className="font-medium text-muted-foreground">Privately @mention contacts:</p>
-                  {contacts.map((c) => (
-                    <label key={c.userId} className="flex cursor-pointer items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={mentionedUserIds.includes(c.userId)}
-                        onChange={(e) =>
-                          setMentionedUserIds((prev) =>
-                            e.target.checked
-                              ? Array.from(new Set([...prev, c.userId]))
-                              : prev.filter((id) => id !== c.userId),
-                          )
-                        }
-                        className="size-3.5 accent-primary"
-                      />
-                      <span className="truncate">{c.name}</span>
-                    </label>
-                  ))}
-                </div>
-              ) : null}
+            </div>
+
+            {/* Card 2: Grouped Audience + Status duration */}
+            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
               <div>
-                <label className="mb-1 block text-xs text-muted-foreground">
-                  Schedule publish (optional)
-                </label>
-                <Input
-                  type="datetime-local"
-                  value={publishAt}
-                  onChange={(e) => setPublishAt(e.target.value)}
-                  className="h-9 text-xs"
-                />
+                <button
+                  type="button"
+                  onClick={() => setShowAudience((v) => !v)}
+                  aria-expanded={showAudience}
+                  className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent/60"
+                >
+                  <Users className="size-5 shrink-0 text-foreground/80" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-foreground">Audience</p>
+                    <p className="truncate text-xs text-muted-foreground">{audienceLabel}</p>
+                  </div>
+                  <ChevronRight
+                    className={cn(
+                      'size-4 shrink-0 text-muted-foreground transition-transform',
+                      showAudience && 'rotate-90',
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+                {showAudience ? (
+                  <div className="space-y-2.5 border-t border-border/60 bg-background/40 px-4 py-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'contacts', label: 'My contacts' },
+                          { id: 'close_friends', label: 'Close Friends' },
+                          { id: 'contacts_except', label: 'Except…' },
+                          { id: 'only_share_with', label: 'Only share with…' },
+                          ...(channelId ? [{ id: 'everyone', label: 'Everyone (Channel)' }] : []),
+                        ] as Array<{ id: StoryPrivacy; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPrivacy(opt.id)}
+                          className={cn(
+                            'rounded-full border px-3 py-1 text-xs transition-colors',
+                            privacy === opt.id
+                              ? 'border-primary bg-primary/12 font-semibold text-primary'
+                              : 'border-border bg-card text-foreground hover:bg-accent',
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {privacy === 'contacts_except' || privacy === 'only_share_with' ? (
+                      <div className="relay-scroll max-h-28 space-y-1 overflow-y-auto rounded-xl border border-border bg-card p-2.5 text-xs">
+                        <p className="font-medium text-muted-foreground">
+                          {privacy === 'contacts_except'
+                            ? 'Hide this status from:'
+                            : 'Share this status only with:'}
+                        </p>
+                        {contacts.length === 0 ? (
+                          <p className="text-[11px] text-muted-foreground">No saved contacts yet.</p>
+                        ) : (
+                          contacts.map((c) => {
+                            const list = privacy === 'contacts_except' ? excludedUserIds : allowedUserIds;
+                            const checked = list.includes(c.userId);
+                            return (
+                              <label key={c.userId} className="flex cursor-pointer items-center gap-2 py-0.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    const setter =
+                                      privacy === 'contacts_except'
+                                        ? setExcludedUserIds
+                                        : setAllowedUserIds;
+                                    setter((prev) =>
+                                      e.target.checked
+                                        ? Array.from(new Set([...prev, c.userId]))
+                                        : prev.filter((id) => id !== c.userId),
+                                    );
+                                  }}
+                                  className="size-3.5 accent-primary"
+                                />
+                                <span className="truncate text-foreground">{c.name}</span>
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowDuration((v) => !v)}
+                  aria-expanded={showDuration}
+                  className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent/60"
+                >
+                  <Clock className="size-5 shrink-0 text-foreground/80" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-foreground">Status duration</p>
+                    <p className="truncate text-xs text-muted-foreground">{ttlHours} hours</p>
+                  </div>
+                  <ChevronRight
+                    className={cn(
+                      'size-4 shrink-0 text-muted-foreground transition-transform',
+                      showDuration && 'rotate-90',
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+                {showDuration ? (
+                  <div className="flex flex-wrap gap-1.5 border-t border-border/60 bg-background/40 px-4 py-3">
+                    {([6, 12, 24, 48] as const).map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        onClick={() => setTtlHours(h)}
+                        className={cn(
+                          'rounded-full border px-3 py-1 text-xs transition-colors',
+                          ttlHours === h
+                            ? 'border-primary bg-primary/12 font-semibold text-primary'
+                            : 'border-border bg-card text-foreground hover:bg-accent',
+                        )}
+                      >
+                        {h} hours
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </div>
-          ) : null}
 
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
+            {/* Card 3: Other options */}
+            <div className="overflow-hidden rounded-2xl border border-border bg-card">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                aria-expanded={showAdvanced}
+                className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent/60"
+              >
+                <SlidersHorizontal className="size-5 shrink-0 text-foreground/80" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-foreground">Other options</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    Advanced settings (album, music, mentions, schedule)
+                  </p>
+                </div>
+                <ChevronRight
+                  className={cn(
+                    'size-4 shrink-0 text-muted-foreground transition-transform',
+                    showAdvanced && 'rotate-90',
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {showAdvanced ? (
+                <div className="space-y-2.5 border-t border-border/60 bg-background/40 px-4 py-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <Input
+                      value={albumName}
+                      onChange={(e) => setAlbumName(e.target.value)}
+                      placeholder="Album (optional)"
+                      className="h-9 min-w-0 text-xs"
+                      maxLength={40}
+                    />
+                    <select
+                      value={musicLabel}
+                      onChange={(e) => setMusicLabel(e.target.value)}
+                      aria-label="Status music clip"
+                      className="h-9 min-w-0 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                    >
+                      <option value="">No music clip</option>
+                      <option value="Sunset Chill">♪ Sunset Chill</option>
+                      <option value="Lo-Fi Pulse">♪ Lo-Fi Pulse</option>
+                      <option value="Acoustic Spark">♪ Acoustic Spark</option>
+                    </select>
+                  </div>
+                  <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-primary/50 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/5">
+                    <ImagePlus className="size-3.5" aria-hidden="true" />
+                    <span>Create 2–4 photo collage</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="sr-only"
+                      onChange={handleCollageFiles}
+                    />
+                  </label>
+                  {!channelId && contacts.length > 0 ? (
+                    <div className="relay-scroll max-h-24 space-y-1 overflow-y-auto rounded-xl border border-border bg-card p-2.5 text-xs">
+                      <p className="font-medium text-muted-foreground">Privately @mention contacts:</p>
+                      {contacts.map((c) => (
+                        <label key={c.userId} className="flex cursor-pointer items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={mentionedUserIds.includes(c.userId)}
+                            onChange={(e) =>
+                              setMentionedUserIds((prev) =>
+                                e.target.checked
+                                  ? Array.from(new Set([...prev, c.userId]))
+                                  : prev.filter((id) => id !== c.userId),
+                              )
+                            }
+                            className="size-3.5 accent-primary"
+                          />
+                          <span className="truncate text-foreground">{c.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div>
+                    <label className="mb-1 block text-xs text-muted-foreground">
+                      Schedule publish (optional)
+                    </label>
+                    <Input
+                      type="datetime-local"
+                      value={publishAt}
+                      onChange={(e) => setPublishAt(e.target.value)}
+                      className="h-9 min-w-0 text-xs"
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Sticky bottom bar with right-aligned primary Post status pill */}
+          <div className="flex shrink-0 items-center justify-end border-t border-border/60 bg-background/95 px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] backdrop-blur-sm">
             <Button
               type="submit"
-              size="sm"
               disabled={saving || uploading}
-              className="bg-[#075E54] text-white hover:bg-[#054c44] dark:bg-[#179c67] dark:text-[#041913]"
+              className="h-11 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-md transition-colors hover:bg-primary-hover"
             >
-              {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              {publishAt ? 'Schedule' : 'Post story'}
+              {saving ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="size-4" aria-hidden="true" />
+              )}
+              <span>{publishAt ? 'Schedule status' : 'Post status'}</span>
             </Button>
           </div>
         </form>

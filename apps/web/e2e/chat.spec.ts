@@ -299,10 +299,10 @@ test.describe.serial('allgood? Full Suite E2E', () => {
 
     // 1. Create and verify a text story inside Status panel
     await pageA.getByRole('button', { name: 'Add story' }).click();
-    const storyDialog = pageA.getByRole('dialog', { name: 'New story' });
+    const storyDialog = pageA.getByRole('dialog', { name: 'Add status' });
     await expect(storyDialog).toBeVisible();
-    await storyDialog.getByPlaceholder('Type your update...').fill('allgood? M2 Story!');
-    await storyDialog.getByRole('button', { name: 'Post story' }).click();
+    await storyDialog.getByPlaceholder('Type a status...').fill('allgood? M2 Story!');
+    await storyDialog.getByRole('button', { name: 'Post status' }).click();
     await expect(storyDialog).toBeHidden();
     await pageA.getByRole('button', { name: /My story/i }).click();
     await expect(pageA.getByRole('dialog', { name: /story/i }).getByText('allgood? M2 Story!')).toBeVisible();
