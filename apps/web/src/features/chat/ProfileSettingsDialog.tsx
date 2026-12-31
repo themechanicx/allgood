@@ -43,6 +43,10 @@ import {
 import { ChatAvatar } from './ChatAvatar';
 import { uploadFile } from './upload';
 import { CONVERSATIONS_QUERY_KEY } from './useConversations';
+import {
+  parseNativeUpdateState,
+  type NativeUpdateState,
+} from '@/components/NativeUpdateBanner';
 
 type SettingsTab = 'profile' | 'privacy' | 'devices' | 'security';
 
@@ -162,6 +166,7 @@ export function ProfileSettingsDialog({
     ignoringBatteryOpt: boolean;
     lastError?: string;
   } | null>(null);
+  const [nativeUpdate, setNativeUpdate] = useState<NativeUpdateState | null>(null);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
@@ -202,9 +207,33 @@ export function ProfileSettingsDialog({
       }
     };
     readDiag();
-    if (tab !== 'profile') return;
-    const timer = window.setInterval(readDiag, 3000);
-    return () => window.clearInterval(timer);
+    const readUpdate = () => {
+      try {
+        setNativeUpdate(parseNativeUpdateState(window.RelayNative?.getUpdateState?.()));
+      } catch {
+        setNativeUpdate(null);
+      }
+    };
+    readUpdate();
+    const prevUpdateHandler = window.__relayNativeUpdateState;
+    window.__relayNativeUpdateState = (rawJson: string) => {
+      const parsed = parseNativeUpdateState(rawJson);
+      if (parsed) setNativeUpdate(parsed);
+      if (typeof prevUpdateHandler === 'function') prevUpdateHandler(rawJson);
+    };
+    if (tab !== 'profile') {
+      return () => {
+        window.__relayNativeUpdateState = prevUpdateHandler;
+      };
+    }
+    const timer = window.setInterval(() => {
+      readDiag();
+      readUpdate();
+    }, 3000);
+    return () => {
+      window.clearInterval(timer);
+      window.__relayNativeUpdateState = prevUpdateHandler;
+    };
   }, [open, tab]);
 
   useEffect(() => {
@@ -1141,6 +1170,73 @@ export function ProfileSettingsDialog({
                 </div>
               )}
             </div>
+
+            {nativeDiag?.isNative ? (
+              <div className="rounded-lg border border-border bg-muted/40 p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground">App updates</p>
+                    <p className="text-xs text-muted-foreground">
+                      {nativeUpdate?.currentVersion
+                        ? `Relay v${nativeUpdate.currentVersion} · `
+                        : ''}
+                      {nativeUpdate?.status === 'checking'
+                        ? 'Checking for updates…'
+                        : nativeUpdate?.status === 'downloading'
+                          ? `Downloading v${nativeUpdate.latestVersion || 'update'} (${nativeUpdate.progress}%)…`
+                          : nativeUpdate?.status === 'downloaded'
+                            ? nativeUpdate.platform === 'desktop'
+                              ? `v${nativeUpdate.latestVersion || 'new'} ready to install on restart.`
+                              : `v${nativeUpdate.latestVersion || 'new'} verified and ready to install.`
+                            : nativeUpdate?.status === 'available'
+                              ? `v${nativeUpdate.latestVersion || 'new'} is available.`
+                              : nativeUpdate?.status === 'portable-available'
+                                ? `v${nativeUpdate.latestVersion || 'new'} portable build available.`
+                                : nativeUpdate?.status === 'error'
+                                  ? nativeUpdate.error || 'Could not check for updates.'
+                                  : nativeUpdate?.status === 'up-to-date'
+                                    ? 'You are on the latest version.'
+                                    : nativeUpdate && !nativeUpdate.supported
+                                      ? 'Managed outside this app (e.g. Play Store or dev mode).'
+                                      : 'Web features update automatically; check here for native updates.'}
+                    </p>
+                  </div>
+                  {nativeUpdate?.status === 'downloaded' ||
+                  nativeUpdate?.status === 'available' ||
+                  nativeUpdate?.status === 'portable-available' ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => window.RelayNative?.installUpdate?.()}
+                      className="shrink-0"
+                    >
+                      {nativeUpdate.status === 'downloaded'
+                        ? nativeUpdate.platform === 'desktop'
+                          ? 'Restart & update'
+                          : 'Install now'
+                        : nativeUpdate.status === 'portable-available'
+                          ? 'Download'
+                          : 'Update'}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        nativeUpdate?.status === 'checking' ||
+                        nativeUpdate?.status === 'downloading' ||
+                        (nativeUpdate !== null && !nativeUpdate.supported)
+                      }
+                      onClick={() => window.RelayNative?.checkForUpdates?.()}
+                      className="shrink-0"
+                    >
+                      {nativeUpdate?.status === 'checking' ? 'Checking…' : 'Check for updates'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 

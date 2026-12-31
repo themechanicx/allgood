@@ -12,17 +12,58 @@ android {
     namespace = "com.relay.messenger"
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.relay.messenger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_SELF_UPDATER", "true")
+        }
+        create("playStore") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_SELF_UPDATER", "false")
+        }
+    }
+
+    val ksPath = System.getenv("RELAY_KEYSTORE_PATH")
+    val ksPass = System.getenv("RELAY_KEYSTORE_PASSWORD")
+    val keyAliasEnv = System.getenv("RELAY_KEY_ALIAS")
+    val keyPass = System.getenv("RELAY_KEY_PASSWORD")
+    val hasReleaseSigning =
+        !ksPath.isNullOrBlank() &&
+            !ksPass.isNullOrBlank() &&
+            !keyAliasEnv.isNullOrBlank() &&
+            !keyPass.isNullOrBlank() &&
+            file(ksPath).exists()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(ksPath!!)
+                storePassword = ksPass
+                keyAlias = keyAliasEnv
+                keyPassword = keyPass
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

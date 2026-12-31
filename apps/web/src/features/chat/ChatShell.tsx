@@ -15,6 +15,7 @@ import {
 } from '@/lib/push';
 import { cn } from '@/lib/utils';
 import { DemoBanner } from '@/features/demo/DemoBanner';
+import { NativeUpdateBanner } from '@/components/NativeUpdateBanner';
 import { CallOverlay } from '@/features/calls/CallOverlay';
 import { IncomingCallModal } from '@/features/calls/IncomingCallModal';
 import { useCallStore } from '@/features/calls/useCallStore';
@@ -286,6 +287,7 @@ export function ChatShell({ children }: ChatShellProps) {
         <ShareTargetDialog />
       </Suspense>
       <DemoBanner />
+      <NativeUpdateBanner />
       {showPushPrompt && !offline ? (
         <div
           role="region"

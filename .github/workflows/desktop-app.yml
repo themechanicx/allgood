@@ -26,7 +26,7 @@ jobs:
             script: dist:mac
             artifact: Relay-macOS-Desktop
           - os: ubuntu-latest
-            platform: linux
+            platform: ubuntu
             script: dist:linux
             artifact: Relay-Linux-Desktop
 
@@ -39,6 +39,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Compute release tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./desktop/package.json').version")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Install desktop dependencies
         working-directory: desktop
@@ -54,23 +63,26 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run ${{ matrix.script }}
 
-      - name: Stage canonical release assets
+      - name: Stage canonical release assets and updater manifests
         shell: bash
         run: |
           set -euo pipefail
           rm -rf desktop/release-assets
           mkdir -p desktop/release-assets
+          ls -la desktop/dist/
           if [ "${{ matrix.platform }}" = "windows" ]; then
-            setup_file=$(ls desktop/dist/*Setup*.exe | head -n 1)
-            portable_file=$(ls desktop/dist/*Portable*.exe | head -n 1)
-            cp "$setup_file" desktop/release-assets/Relay-Windows-Setup.exe
-            cp "$portable_file" desktop/release-assets/Relay-Windows-Portable.exe
+            cp desktop/dist/Relay-Windows-Setup.exe desktop/release-assets/
+            cp desktop/dist/Relay-Windows-Portable.exe desktop/release-assets/
+            [ -f desktop/dist/Relay-Windows-Setup.exe.blockmap ] && cp desktop/dist/Relay-Windows-Setup.exe.blockmap desktop/release-assets/
+            [ -f desktop/dist/latest.yml ] && cp desktop/dist/latest.yml desktop/release-assets/
           elif [ "${{ matrix.platform }}" = "macos" ]; then
-            dmg_file=$(ls desktop/dist/*.dmg | head -n 1)
-            cp "$dmg_file" desktop/release-assets/Relay-macOS.dmg
+            cp desktop/dist/Relay-macOS.dmg desktop/release-assets/
+            [ -f desktop/dist/Relay-macOS.zip ] && cp desktop/dist/Relay-macOS.zip desktop/release-assets/
+            [ -f desktop/dist/Relay-macOS.zip.blockmap ] && cp desktop/dist/Relay-macOS.zip.blockmap desktop/release-assets/
+            [ -f desktop/dist/latest-mac.yml ] && cp desktop/dist/latest-mac.yml desktop/release-assets/
           else
-            appimage_file=$(ls desktop/dist/*.AppImage | head -n 1)
-            cp "$appimage_file" desktop/release-assets/Relay-Linux.AppImage
+            cp desktop/dist/Relay-Linux.AppImage desktop/release-assets/
+            [ -f desktop/dist/latest-linux.yml ] && cp desktop/dist/latest-linux.yml desktop/release-assets/
           fi
           ls -lh desktop/release-assets/
 
@@ -80,16 +92,17 @@ jobs:
           name: ${{ matrix.artifact }}
           path: desktop/release-assets/*
 
-      - name: Publish to GitHub Release v1.0.0
+      - name: Publish to GitHub Release ${{ steps.meta.outputs.tag }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
-          if ! gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release create v1.0.0 \
-              --title "Relay v1.0.0" \
-              --notes "Official Relay desktop (Windows, macOS, Linux) and Android APK releases." \
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --title "Relay ${RELEASE_TAG}" \
+              --notes "Official Relay desktop (Windows, macOS, Linux) and Android APK releases with automatic updates." \
               --latest || true
           fi
-          gh release upload v1.0.0 desktop/release-assets/* --clobber
+          gh release upload "$RELEASE_TAG" desktop/release-assets/* --clobber

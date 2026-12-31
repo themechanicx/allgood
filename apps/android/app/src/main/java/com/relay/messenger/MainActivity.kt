@@ -208,6 +208,17 @@ class MainActivity : AppCompatActivity() {
 
         val initialUrl = handleIncomingIntent(intent) ?: RELAY_START_URL
         webView.loadUrl(initialUrl)
+
+        AppUpdater.cleanupObsoleteCache(applicationContext)
+        AppUpdater.setListener { json -> deliverUpdateStateToJs(json) }
+        Handler(Looper.getMainLooper()).postDelayed({
+            AppUpdater.checkForUpdates(applicationContext, manual = false)
+        }, 8_000L)
+    }
+
+    override fun onDestroy() {
+        AppUpdater.setListener(null)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -447,6 +458,18 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    private fun deliverUpdateStateToJs(json: String) {
+        if (!isTrustedRelayOrigin()) return
+        val quoted = JSONObject.quote(json)
+        runOnUiThread {
+            if (!isTrustedRelayOrigin()) return@runOnUiThread
+            webView.evaluateJavascript(
+                "if (window.__relayNativeUpdateState) { window.__relayNativeUpdateState($quoted); }",
+                null
+            )
+        }
+    }
+
     private fun startBackgroundServiceIfSignedIn() {
         val token = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
             .getString(RelayMessagingService.KEY_STREAM_TOKEN, "")
@@ -653,6 +676,32 @@ class MainActivity : AppCompatActivity() {
                     postNotification = true
                 )
             }, safeDelay)
+        }
+
+        @JavascriptInterface
+        fun getAppVersion(): String {
+            if (!isTrustedRelayOrigin()) return ""
+            return BuildConfig.VERSION_NAME
+        }
+
+        @JavascriptInterface
+        fun getUpdateState(): String {
+            if (!isTrustedRelayOrigin()) return "{}"
+            return AppUpdater.getStateJson()
+        }
+
+        @JavascriptInterface
+        fun checkForUpdates() {
+            if (!isTrustedRelayOrigin()) return
+            AppUpdater.checkForUpdates(applicationContext, manual = true)
+        }
+
+        @JavascriptInterface
+        fun installUpdate() {
+            if (!isTrustedRelayOrigin()) return
+            runOnUiThread {
+                AppUpdater.downloadOrInstall(this@MainActivity)
+            }
         }
     }
 

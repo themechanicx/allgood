@@ -47,6 +47,29 @@ let currentPopupCallId = '';
 let callAutoCloseTimer = null;
 let pendingGoogleAuth = null;
 
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {
+  autoUpdater = null;
+}
+
+const isPortableBuild = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+let updateInitialized = false;
+let lastBroadcastPct = -1;
+let updateCheckTimer = null;
+
+const updateState = {
+  supported: Boolean(app.isPackaged && (isPortableBuild || autoUpdater)),
+  platform: 'desktop',
+  currentVersion: app.getVersion(),
+  status: 'idle',
+  latestVersion: '',
+  progress: 0,
+  releaseNotes: '',
+  error: '',
+};
+
 const handledCallIds = new Set();
 
 function assetPath(fileName) {
@@ -597,8 +620,237 @@ function getBackgroundStatusLabel() {
   return 'Background Calls: Reconnecting...';
 }
 
+function compareSemver(a, b) {
+  const parse = (v) =>
+    String(v || '')
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function broadcastUpdateState() {
+  updateTrayMenu();
+  if (
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    !mainWindow.webContents.isLoading() &&
+    isExactRelayOrigin(mainWindow.webContents.getURL())
+  ) {
+    const serialized = JSON.stringify(JSON.stringify(updateState));
+    mainWindow.webContents
+      .executeJavaScript(`window.__relayNativeUpdateState?.(${serialized})`)
+      .catch(() => {});
+  }
+}
+
+function checkPortableRelease(manual) {
+  if (manual) {
+    updateState.status = 'checking';
+    updateState.error = '';
+    broadcastUpdateState();
+  }
+  const req = https.request(
+    {
+      protocol: 'https:',
+      hostname: 'api.github.com',
+      path: '/repos/themechanicx/relay/releases/latest',
+      method: 'GET',
+      timeout: 10000,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `RelayDesktop/${app.getVersion()}`,
+      },
+    },
+    (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        if (body.length < 64 * 1024) body += chunk;
+      });
+      res.on('end', () => {
+        if (res.statusCode !== 200) {
+          if (manual) {
+            updateState.status = 'error';
+            updateState.error = `Update check failed (HTTP ${res.statusCode})`;
+            broadcastUpdateState();
+          }
+          return;
+        }
+        try {
+          const json = JSON.parse(body);
+          const tag = String(json.tag_name || '').trim().replace(/^v/i, '');
+          if (tag && compareSemver(tag, app.getVersion()) > 0) {
+            updateState.status = 'portable-available';
+            updateState.latestVersion = tag;
+            updateState.releaseNotes = String(json.name || '').slice(0, 200);
+            updateState.error = '';
+            broadcastUpdateState();
+          } else if (manual) {
+            updateState.status = 'up-to-date';
+            updateState.latestVersion = tag || app.getVersion();
+            updateState.error = '';
+            broadcastUpdateState();
+          }
+        } catch {
+          if (manual) {
+            updateState.status = 'error';
+            updateState.error = 'Invalid update response';
+            broadcastUpdateState();
+          }
+        }
+      });
+    },
+  );
+  req.on('error', () => {
+    if (manual) {
+      updateState.status = 'error';
+      updateState.error = 'Could not reach update server';
+      broadcastUpdateState();
+    }
+  });
+  req.on('timeout', () => req.destroy());
+  req.end();
+}
+
+function triggerUpdateCheck(manual) {
+  if (!app.isPackaged) {
+    if (manual) {
+      updateState.status = 'up-to-date';
+      updateState.latestVersion = app.getVersion();
+      updateState.error = '';
+      broadcastUpdateState();
+    }
+    return;
+  }
+  if (isPortableBuild) {
+    checkPortableRelease(Boolean(manual));
+    return;
+  }
+  if (!autoUpdater) return;
+  try {
+    autoUpdater.checkForUpdates().catch((err) => {
+      if (manual) {
+        updateState.status = 'error';
+        updateState.error = String(err?.message || 'Update check failed').slice(0, 160);
+        broadcastUpdateState();
+      }
+    });
+  } catch (err) {
+    if (manual) {
+      updateState.status = 'error';
+      updateState.error = String(err?.message || 'Update check failed').slice(0, 160);
+      broadcastUpdateState();
+    }
+  }
+}
+
+function installPendingUpdate() {
+  if (updateState.status === 'downloaded' && autoUpdater && !isPortableBuild) {
+    isQuitting = true;
+    stopSseStreamWithoutClearingToken();
+    autoUpdater.quitAndInstall(false, true);
+    return;
+  }
+  if (updateState.status === 'portable-available') {
+    shell.openExternal(`${WEB_ORIGIN}/download`).catch(() => {});
+  }
+}
+
+function initAutoUpdater() {
+  if (updateInitialized || !app.isPackaged) return;
+  updateInitialized = true;
+
+  if (!isPortableBuild && autoUpdater) {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+
+    autoUpdater.on('checking-for-update', () => {
+      updateState.status = 'checking';
+      updateState.error = '';
+      broadcastUpdateState();
+    });
+
+    autoUpdater.on('update-available', (info) => {
+      updateState.status = 'available';
+      updateState.latestVersion = String(info?.version || '').slice(0, 32);
+      updateState.progress = 0;
+      lastBroadcastPct = -1;
+      updateState.error = '';
+      broadcastUpdateState();
+    });
+
+    autoUpdater.on('update-not-available', (info) => {
+      updateState.status = 'up-to-date';
+      updateState.latestVersion = String(info?.version || app.getVersion()).slice(0, 32);
+      updateState.progress = 0;
+      updateState.error = '';
+      broadcastUpdateState();
+    });
+
+    autoUpdater.on('download-progress', (progressObj) => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(progressObj?.percent) || 0)));
+      updateState.status = 'downloading';
+      updateState.progress = pct;
+      if (lastBroadcastPct < 0 || pct === 100 || pct - lastBroadcastPct >= 5) {
+        lastBroadcastPct = pct;
+        broadcastUpdateState();
+      }
+    });
+
+    autoUpdater.on('update-downloaded', (info) => {
+      updateState.status = 'downloaded';
+      updateState.latestVersion = String(info?.version || updateState.latestVersion).slice(0, 32);
+      updateState.progress = 100;
+      updateState.error = '';
+      broadcastUpdateState();
+      showOsNotification({
+        title: 'Relay update ready',
+        body: `Relay v${updateState.latestVersion} has downloaded. Click to open and restart.`,
+        urlPath: '/chat',
+      });
+    });
+
+    autoUpdater.on('error', (err) => {
+      updateState.status = 'error';
+      updateState.error = String(err?.message || 'Update check failed').slice(0, 160);
+      broadcastUpdateState();
+    });
+  }
+
+  setTimeout(() => triggerUpdateCheck(false), 15000);
+  if (updateCheckTimer) clearInterval(updateCheckTimer);
+  updateCheckTimer = setInterval(() => triggerUpdateCheck(false), 4 * 60 * 60 * 1000);
+}
+
 function updateTrayMenu() {
   if (!tray) return;
+  const updateMenuItem =
+    updateState.status === 'downloaded'
+      ? {
+          label: `Restart to Update (v${updateState.latestVersion || 'new'})`,
+          click: () => installPendingUpdate(),
+        }
+      : {
+          label:
+            updateState.status === 'checking'
+              ? 'Checking for Updates...'
+              : updateState.status === 'downloading'
+                ? `Downloading Update (${updateState.progress}%)`
+                : 'Check for Updates',
+          enabled: updateState.status !== 'checking' && updateState.status !== 'downloading',
+          click: () => {
+            showAndFocusMainWindow();
+            triggerUpdateCheck(true);
+          },
+        };
   const menu = Menu.buildFromTemplate([
     {
       label: 'Open Relay',
@@ -627,6 +879,7 @@ function updateTrayMenu() {
           rejectToken: '',
         }),
     },
+    updateMenuItem,
     { type: 'separator' },
     {
       label: 'Quit Relay',
@@ -895,6 +1148,24 @@ function registerIpcHandlers() {
     event.returnValue = raw;
   });
 
+  ipcMain.on('relay:get-app-version', (event) => {
+    event.returnValue = isFromMainRelayFrame(event) ? app.getVersion() : '';
+  });
+
+  ipcMain.on('relay:get-update-state', (event) => {
+    event.returnValue = isFromMainRelayFrame(event) ? JSON.stringify(updateState) : '{}';
+  });
+
+  ipcMain.on('relay:check-updates', (event) => {
+    if (!isFromMainRelayFrame(event)) return;
+    triggerUpdateCheck(true);
+  });
+
+  ipcMain.on('relay:install-update', (event) => {
+    if (!isFromMainRelayFrame(event)) return;
+    installPendingUpdate();
+  });
+
   ipcMain.on('call:answer', (event, payload) => {
     if (!isFromCallPopup(event)) return;
     const callId = String(payload?.callId || '').trim();
@@ -980,6 +1251,7 @@ if (!gotSingleInstanceLock) {
     registerIpcHandlers();
     createTray();
     createMainWindow();
+    initAutoUpdater();
 
     const initialDeepLink = extractRelayUrlFromArgv(process.argv);
     if (initialDeepLink) {

@@ -1,4 +1,4 @@
-export const RELEASE_TAG = 'v1.0.0';
+export const RELEASE_TAG = 'v1.1.0';
 export const RELEASE_PAGE_URL = 'https://github.com/themechanicx/relay/releases/latest';
 
 export const DOWNLOAD_LINKS = {

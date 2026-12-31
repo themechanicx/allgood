@@ -52,9 +52,14 @@ declare global {
       dismissIncomingCall?: (callId: string) => void;
       startGoogleSignIn?: (mode: string) => void;
       consumePendingGoogleAuth?: () => string;
+      getAppVersion?: () => string;
+      getUpdateState?: () => string;
+      checkForUpdates?: () => void;
+      installUpdate?: () => void;
     };
     __relayReceiveShare?: (rawJson: string) => void;
     __relayCompleteNativeGoogleAuth?: (code: string, mode: string) => void;
+    __relayNativeUpdateState?: (rawJson: string) => void;
   }
 }
 

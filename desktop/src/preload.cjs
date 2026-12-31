@@ -30,4 +30,12 @@ contextBridge.exposeInMainWorld('RelayNative', {
     ipcRenderer.send('relay:start-google-signin', mode === 'merge' ? 'merge' : 'login');
   },
   consumePendingGoogleAuth: () => String(ipcRenderer.sendSync('relay:consume-google-auth') || ''),
+  getAppVersion: () => String(ipcRenderer.sendSync('relay:get-app-version') || ''),
+  getUpdateState: () => String(ipcRenderer.sendSync('relay:get-update-state') || '{}'),
+  checkForUpdates: () => {
+    ipcRenderer.send('relay:check-updates');
+  },
+  installUpdate: () => {
+    ipcRenderer.send('relay:install-update');
+  },
 });

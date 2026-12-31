@@ -1,15 +1,15 @@
 {
   "name": "relay-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Relay Desktop Client (Windows, macOS, Linux)",
   "main": "src/main.cjs",
   "private": true,
   "scripts": {
     "start": "electron .",
     "check": "node --check src/main.cjs && node --check src/preload.cjs && node --check src/call-preload.cjs && node --check src/incoming-call.js",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:linux": "electron-builder --linux"
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
   },
   "devDependencies": {
     "electron": "^33.2.0",
@@ -18,6 +18,14 @@
   "build": {
     "appId": "com.relay.messenger",
     "productName": "Relay",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "themechanicx",
+        "repo": "relay",
+        "releaseType": "release"
+      }
+    ],
     "directories": {
       "output": "dist"
     },
@@ -53,6 +61,7 @@
       "signAndEditExecutable": false
     },
     "nsis": {
+      "artifactName": "Relay-Windows-Setup.exe",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
@@ -60,14 +69,21 @@
       "shortcutName": "Relay"
     },
     "portable": {
-      "artifactName": "Relay-Portable-${version}.exe"
+      "artifactName": "Relay-Windows-Portable.exe"
     },
     "mac": {
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "icon": "assets/icon.png",
       "category": "public.app-category.social-networking"
+    },
+    "dmg": {
+      "artifactName": "Relay-macOS.dmg"
+    },
+    "zip": {
+      "artifactName": "Relay-macOS.zip"
     },
     "linux": {
       "target": [
@@ -75,6 +91,12 @@
       ],
       "icon": "assets/icon.png",
       "category": "Network"
+    },
+    "appImage": {
+      "artifactName": "Relay-Linux.AppImage"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }
