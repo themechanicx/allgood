@@ -1352,7 +1352,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       if (pushService?.enabled) {
         await pushService
           .notifyUser(uid, {
-            title: 'Relay Reminder',
+            title: 'allgood? Reminder',
             body: dto.note || dto.messagePreview || 'You asked to be reminded about a message',
             url: `/chat/${dto.conversationId}`,
             tag: `rem-${dto.id}`,
@@ -1829,7 +1829,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
         targetConv.expiresAt &&
         targetConv.expiresAt.getTime() <= Date.now()
       ) {
-        throw new HttpError(410, 'ROOM_EXPIRED', 'Target Relay Room has expired');
+        throw new HttpError(410, 'ROOM_EXPIRED', 'Target allgood? Room has expired');
       }
       if (targetConv.onlyAdminsCanPost) {
         const mem = targetConv.members.find((m) => m.userId.toString() === actorOid.toString());

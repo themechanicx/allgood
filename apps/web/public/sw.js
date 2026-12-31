@@ -73,10 +73,10 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
   if (!event.data) return;
   let data = {
-    title: 'Relay',
+    title: 'allgood?',
     body: 'New notification',
     url: '/chat',
-    tag: 'relay',
+    tag: 'allgood',
     callId: '',
     kind: '',
     userId: '',
@@ -105,7 +105,7 @@ self.addEventListener('push', (event) => {
         }
       })();
 
-      // Skip duplicate OS call banner when a Relay window is already visible & focused in foreground.
+      // Skip duplicate OS call banner when an allgood? window is already visible & focused in foreground.
       if (isCall) {
         const hasFocusedVisible = clientList.some((c) => {
           try {
@@ -141,8 +141,8 @@ self.addEventListener('push', (event) => {
 
       const options = {
         body: data.body,
-        icon: '/icon-192.png?v=2',
-        badge: '/icon-192.png?v=2',
+        icon: '/icon-192.png?v=3',
+        badge: '/icon-192.png?v=3',
         tag: data.tag,
         data: {
           url: safeUrl,

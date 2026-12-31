@@ -175,8 +175,8 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
       setImportResult(res);
       toast.success(
         res.matched.length > 0
-          ? `Found ${res.matched.length} contact${res.matched.length === 1 ? '' : 's'} on Relay!`
-          : 'No imported contacts are on Relay yet — you can invite them below.',
+          ? `Found ${res.matched.length} contact${res.matched.length === 1 ? '' : 's'} on allgood?!`
+          : 'No imported contacts are on allgood? yet — you can invite them below.',
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not check contacts.');
@@ -211,7 +211,7 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
   };
 
   const buildInviteText = (phone: string, inviteUrl: string) =>
-    `Hey! Add me on Relay (${phone}) — let's chat and call in HD: ${inviteUrl}`;
+    `Hey! Add me on allgood? (${phone}) — let's chat and call in HD: ${inviteUrl}`;
 
   const copyInvite = (url: string) => {
     void navigator.clipboard
@@ -226,7 +226,7 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
   const shareInvite = (phone: string, url: string) => {
     const text = buildInviteText(phone, url);
     if (typeof navigator !== 'undefined' && navigator.share) {
-      void navigator.share({ title: 'Join me on Relay', text, url }).catch(() => undefined);
+      void navigator.share({ title: 'Join me on allgood?', text, url }).catch(() => undefined);
     } else {
       copyInvite(url);
     }
@@ -335,7 +335,7 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
                 {checkingPhone ? (
                   <>
                     <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                    Checking Relay…
+                    Checking allgood?…
                   </>
                 ) : (
                   <>
@@ -346,11 +346,11 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
               </Button>
             </form>
 
-            {/* Result: Case 1 — already on Relay */}
+            {/* Result: Case 1 — already on allgood? */}
             {phoneResult && phoneResult.exists ? (
               <div className="space-y-2.5 rounded-2xl border border-[#25D366]/40 bg-accent p-3.5">
                 <p className="text-xs font-semibold text-primary">
-                  {phoneResult.alreadyContact ? 'Already in your contacts' : 'Found & added on Relay!'}
+                  {phoneResult.alreadyContact ? 'Already in your contacts' : 'Found & added on allgood?!'}
                 </p>
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -383,13 +383,13 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
               </div>
             ) : null}
 
-            {/* Result: Case 2 — NOT on Relay yet -> Invite Flow */}
+            {/* Result: Case 2 — NOT on allgood? yet -> Invite Flow */}
             {phoneResult && !phoneResult.exists ? (
               <div className="space-y-3 rounded-2xl border border-border bg-muted/40 p-3.5">
                 <div>
-                  <p className="text-sm font-semibold text-foreground">Not on Relay yet</p>
+                  <p className="text-sm font-semibold text-foreground">Not on allgood? yet</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                    <strong>{phoneResult.phone}</strong> doesn&apos;t have a Relay account yet. We
+                    <strong>{phoneResult.phone}</strong> doesn&apos;t have an allgood? account yet. We
                     saved a pending invite — once they sign up with this number, you&apos;ll connect
                     automatically.
                   </p>
@@ -471,7 +471,7 @@ export function NewChatDialog({ open, onOpenChange }: NewChatDialogProps) {
               {importResult ? (
                 <div className="space-y-2 rounded-xl border border-border bg-card p-3 text-xs">
                   <p className="font-semibold text-foreground">
-                    {importResult.matched.length} on Relay · {importResult.unmatchedPhones.length}{' '}
+                    {importResult.matched.length} on allgood? · {importResult.unmatchedPhones.length}{' '}
                     not joined yet
                   </p>
                   {importResult.matched.map((u) => (

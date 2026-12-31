@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Relay"
+rootProject.name = "AllGood"
 include(":app")

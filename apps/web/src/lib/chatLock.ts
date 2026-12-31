@@ -188,11 +188,11 @@ export async function registerBiometricUnlock(userId: string, userName: string):
   const cred = (await navigator.credentials.create({
     publicKey: {
       challenge,
-      rp: { name: 'Relay' },
+      rp: { name: 'allgood?' },
       user: {
         id: userHandle,
         name: userName || userId,
-        displayName: userName || 'Relay User',
+        displayName: userName || 'allgood? User',
       },
       pubKeyCredParams: [
         { alg: -7, type: 'public-key' },

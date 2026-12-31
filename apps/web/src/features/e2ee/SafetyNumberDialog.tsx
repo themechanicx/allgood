@@ -66,7 +66,7 @@ export function SafetyNumberDialog({
             End-to-end encrypted
           </DialogTitle>
           <DialogDescription>
-            Messages in this Secret Chat use ECDH P-256 + HKDF-SHA256 + AES-256-GCM. Relay stores
+            Messages in this Secret Chat use ECDH P-256 + HKDF-SHA256 + AES-256-GCM. allgood? stores
             only ciphertext. Compare this safety number with {peerName} to verify your keys.
           </DialogDescription>
         </DialogHeader>

@@ -44,7 +44,7 @@ export function ThemePickerDialog({ open, onOpenChange }: ThemePickerDialogProps
         <DialogHeader>
           <DialogTitle>Appearance &amp; Themes</DialogTitle>
           <DialogDescription>
-            Choose an executive Relay palette. Your selection applies immediately across desktop and
+            Choose an executive allgood? palette. Your selection applies immediately across desktop and
             mobile.
           </DialogDescription>
         </DialogHeader>

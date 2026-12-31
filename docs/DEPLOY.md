@@ -1,6 +1,6 @@
 # Deploying Relay (Free Tiers)
 
-This guide walks through deploying **Relay** (Phase 1) to public HTTPS URLs on free tiers:
+This guide walks through deploying **allgood?** (Phase 1) to public HTTPS URLs on free tiers:
 
 - **Database:** MongoDB Atlas M0 (512 MB free forever)
 - **Cache / PubSub / Rate Limits:** Upstash Redis (free tier)
@@ -121,5 +121,5 @@ Once linked, pushing commits to your default branch on GitHub automatically rede
 
 Optional environment variables for Phases 2–5 (all optional — the app boots and degrades gracefully without them):
 - **Phase 2 (Cloudflare R2, 25 MB uploads):** `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` (optional). Without R2, Relay automatically uses HMAC-signed MongoDB blob storage (10 MB cap).
-- **Phase 3–4 (TURN relay for strict NATs):** `METERED_APP_NAME`, `METERED_API_KEY` (or static `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`). Without TURN, Relay uses public Google STUN servers.
+- **Phase 3–4 (TURN relay for strict NATs):** `METERED_APP_NAME`, `METERED_API_KEY` (or static `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`). Without TURN, allgood? uses public Google STUN servers.
 - **Phase 5 (Web Push notifications):** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:you@example.com`). Generate keys via `npx web-push generate-vapid-keys`.

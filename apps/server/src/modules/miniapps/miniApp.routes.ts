@@ -20,7 +20,7 @@ const BUILT_IN_APPS = [
   {
     slug: 'focus-timer',
     name: 'Focus Timer',
-    description: 'Lightweight Pomodoro timer that runs safely inside Relay.',
+    description: 'Lightweight Pomodoro timer that runs safely inside allgood?.',
     url: '/mini-apps/focus-timer.html',
     permissions: ['theme'],
     isBuiltIn: true,

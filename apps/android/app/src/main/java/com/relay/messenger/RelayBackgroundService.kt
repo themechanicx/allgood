@@ -100,7 +100,7 @@ class RelayBackgroundService : Service() {
 
         val notif = NotificationCompat.Builder(this, NotificationChannels.CONNECTION_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Relay")
+            .setContentTitle("allgood?")
             .setContentText("Ready for incoming calls & messages")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity() {
             settings.allowContentAccess = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            settings.userAgentString = "${settings.userAgentString} RelayAndroid/1.0"
+            settings.userAgentString = "${settings.userAgentString} AllGoodAndroid/1.2"
 
             addJavascriptInterface(RelayJsBridge(), "RelayNative")
 
@@ -107,7 +107,8 @@ class MainActivity : AppCompatActivity() {
                     val scheme = uri.scheme?.lowercase().orEmpty()
                     val host = uri.host.orEmpty().lowercase()
                     if (scheme == "https" && (
-                            host == "relay-two-woad.vercel.app" ||
+                            host == "allgood-chat.vercel.app" ||
+                                host == "relay-two-woad.vercel.app" ||
                                 host == "relay-server-dq37.onrender.com" ||
                                 host.endsWith(".google.com") ||
                                 host.endsWith(".googleapis.com")
@@ -137,7 +138,7 @@ class MainActivity : AppCompatActivity() {
                     request ?: return
                     val origin = extractOrigin(request.origin?.toString())
                     runOnUiThread {
-                        if (origin == RELAY_ORIGIN) {
+                        if (origin in TRUSTED_ORIGINS) {
                             request.grant(request.resources)
                         } else {
                             request.deny()
@@ -149,7 +150,7 @@ class MainActivity : AppCompatActivity() {
                     origin: String?,
                     callback: GeolocationPermissions.Callback?
                 ) {
-                    val allowed = extractOrigin(origin) == RELAY_ORIGIN
+                    val allowed = extractOrigin(origin) in TRUSTED_ORIGINS
                     callback?.invoke(origin, allowed, false)
                 }
 
@@ -240,7 +241,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val dataUri = intent.data
-        if (dataUri != null && dataUri.scheme == "relay" && dataUri.host == "google-callback") {
+        if (dataUri != null && (dataUri.scheme == "allgood" || dataUri.scheme == "relay") && dataUri.host == "google-callback") {
             val code = dataUri.getQueryParameter("code").orEmpty()
             val rawMode = dataUri.getQueryParameter("mode").orEmpty()
             val mode = if (rawMode == "merge") "merge" else "login"
@@ -615,7 +616,7 @@ class MainActivity : AppCompatActivity() {
             IncomingCallManager.startIncomingCall(
                 context = applicationContext,
                 callId = "test-${System.currentTimeMillis()}",
-                callerName = "Relay Test Call",
+                callerName = "allgood? Test Call",
                 kind = "video",
                 convId = "",
                 userId = "",
@@ -632,7 +633,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun startGoogleSignIn(mode: String) {
             val safeMode = if (mode == "merge") "merge" else "login"
-            val url = Uri.parse("https://relay-two-woad.vercel.app/auth/native-google?mode=$safeMode")
+            val url = Uri.parse("$RELAY_ORIGIN/auth/native-google?mode=$safeMode")
             runOnUiThread {
                 try {
                     CustomTabsIntent.Builder()
@@ -668,7 +669,7 @@ class MainActivity : AppCompatActivity() {
                 IncomingCallManager.startIncomingCall(
                     context = applicationContext,
                     callId = "test-lock-${System.currentTimeMillis()}",
-                    callerName = "Relay Lock-Screen Test",
+                    callerName = "allgood? Lock-Screen Test",
                     kind = "video",
                     convId = "",
                     userId = "",
@@ -706,7 +707,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val RELAY_ORIGIN = "https://relay-two-woad.vercel.app"
+        const val RELAY_ORIGIN = "https://allgood-chat.vercel.app"
+        const val LEGACY_RELAY_ORIGIN = "https://relay-two-woad.vercel.app"
+        val TRUSTED_ORIGINS = setOf(RELAY_ORIGIN, LEGACY_RELAY_ORIGIN)
         const val RELAY_START_URL = "$RELAY_ORIGIN/chat"
         const val EXTRA_NAV_URL = "extra_nav_url"
         const val EXTRA_ANSWER_CALL_ID = "extra_answer_call_id"

@@ -286,7 +286,7 @@ export function ShareTargetDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Share2 className="size-4 text-primary" aria-hidden="true" />
-            Share to Relay
+            Share to allgood?
           </DialogTitle>
           <DialogDescription>
             Pick up to 5 chats to send this shared link or media.

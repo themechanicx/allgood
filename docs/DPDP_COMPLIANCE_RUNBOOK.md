@@ -13,7 +13,7 @@
 | 2 | Definitions | Nov 2025 | Documented | Aligned across UI notice, consent ledger & privacy policy |
 | 3 | Notice to the user | May 2027 | **Implemented** | Itemized Data Notice + explicit unchecked consent on `/signup` (`dpdp-2025-v1`) |
 | 4 | Consent Manager | Nov 2026 | **Process ready** | Not a cookie banner; process external registered CM requests via Grievance Desk |
-| 5 | Govt. benefits & services | May 2027 | N/A | Relay does not deliver government subsidies/benefits |
+| 5 | Govt. benefits & services | May 2027 | N/A | allgood? does not deliver government subsidies/benefits |
 | 6 | Reasonable security safeguards | May 2027 | **Implemented** | RBAC/IDOR checks, CSP/HSTS/SRI, SSRF pinning, bcrypt/PBKDF2, AuditLog, backups; sign vendor DPAs before launch |
 | 7 | Personal data breach notice | May 2027 | **Implemented + SOP** | Live `DPDP_BREACH_NOTICE` banner in `ChatShell`, `/api/status`, `/api/dpdp/policy`; see 72h SOP below |
 | 8 | Retention & erasure | May 2027 | **Implemented + SOP** | `AuditLog` retained 365 days via TTL (Rule 6(1)(e) & 8(3)); `lastActiveAt` indexed for 3y/48h inactivity SOP |
@@ -24,7 +24,7 @@
 | 13 | Significant Data Fiduciary (SDF) | May 2027 | N/A (monitor) | Re-assess if notified by Central Govt (triggers DPO, DPIA, independent audits) |
 | 14 | User rights & grievances | May 2027 | **Implemented** | `GET/PATCH /api/dpdp/consent`, `PUT /api/dpdp/nominee`, `POST/GET /api/dpdp/requests`, Export, Delete |
 | 15 | Personal data outside India | May 2027 | **Disclosed** | Subprocessor table published on `/privacy` & `/api/dpdp/policy`; monitor Govt notifications |
-| 16 | Research, archiving & statistics | May 2027 | N/A | Relay does not operate exempt research datasets |
+| 16 | Research, archiving & statistics | May 2027 | N/A | allgood? does not operate exempt research datasets |
 | 17 | Appointment of Board members | Nov 2025 | Govt/Board | Internal Data Protection Board rule |
 | 18 | Board salaries & conditions | Nov 2025 | Govt/Board | Internal Data Protection Board rule |
 | 19 | Board meetings & procedure | Nov 2025 | Govt/Board | Applies only if a case reaches the Board |
@@ -39,7 +39,7 @@
 
 **Render (`relay-server`):**
 - `PRIVACY_CONTACT_NAME` — Legal name / officer title (e.g., `Mohid — Relay Grievance Officer`)
-- `PRIVACY_CONTACT_EMAIL` — Real monitored inbox (replaces placeholder `privacy@relay-app.example`)
+- `PRIVACY_CONTACT_EMAIL` — Real monitored inbox (replaces placeholder `privacy@allgood-app.example`)
 - `DPDP_BREACH_NOTICE` — Leave blank normally; set to incident summary to instantly trigger emergency banners across Web, Desktop, Android, and `/api/status`
 
 **Vercel (`relay`):**

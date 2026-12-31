@@ -10,7 +10,7 @@ const inter = Inter({
   display: 'swap',
 });
 
-const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://relay-two-woad.vercel.app').replace(
+const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://allgood-chat.vercel.app').replace(
   /\/$/,
   '',
 );
@@ -18,13 +18,14 @@ const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://relay-two-woad.ver
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: 'Relay',
-    template: '%s · Relay',
+    default: 'allgood?',
+    template: '%s · allgood?',
   },
-  description: 'The Communication Network — real-time messaging, calls, communities, and mini apps.',
-  applicationName: 'Relay',
+  description: 'allgood? — Private real-time messaging, HD calls, Zero-Leak Vault, Live Dub, and Family Scam Shield.',
+  applicationName: 'allgood?',
   keywords: [
-    'Relay',
+    'allgood?',
+    'allgood',
     'real-time messaging',
     'encrypted chat',
     'video calls',
@@ -34,29 +35,30 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     type: 'website',
-    siteName: 'Relay',
-    title: 'Relay — The Communication Network',
+    siteName: 'allgood?',
+    title: 'allgood? — Private Messaging & Calls',
     description:
       'Real-time messaging, HD video calls, Zero-Leak Vault, Live Dub translation, and Family Scam Shield.',
     url: siteUrl,
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Relay — The Communication Network',
+    title: 'allgood? — Private Messaging & Calls',
     description:
       'Real-time messaging, HD video calls, Zero-Leak Vault, Live Dub translation, and Family Scam Shield.',
   },
   appleWebApp: {
     capable: true,
-    title: 'Relay',
+    title: 'allgood?',
     statusBarStyle: 'default',
   },
   icons: {
     icon: [
-      { url: '/icon.svg?v=2', type: 'image/svg+xml' },
-      { url: '/icon-192.png?v=2', sizes: '192x192', type: 'image/png' },
+      { url: '/favicon.ico?v=3', sizes: '32x32' },
+      { url: '/icon.svg?v=3', type: 'image/svg+xml' },
+      { url: '/icon-192.png?v=3', sizes: '192x192', type: 'image/png' },
     ],
-    apple: [{ url: '/icon-192.png?v=2', sizes: '192x192', type: 'image/png' }],
+    apple: [{ url: '/icon-192.png?v=3', sizes: '192x192', type: 'image/png' }],
   },
 };
 
@@ -67,8 +69,8 @@ export const viewport: Viewport = {
   interactiveWidget: 'resizes-content',
   colorScheme: 'light dark',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#075E54' },
-    { media: '(prefers-color-scheme: dark)', color: '#0B141A' },
+    { media: '(prefers-color-scheme: light)', color: '#5236F5' },
+    { media: '(prefers-color-scheme: dark)', color: '#14122B' },
   ],
 };
 

@@ -40,7 +40,7 @@ export default function GlobalError({
           }}
         >
           <h1 style={{ fontSize: '20px', fontWeight: 700, margin: 0 }}>
-            Relay encountered an error
+            allgood? encountered an error
           </h1>
           <p style={{ fontSize: '14px', color: '#8696a0', marginTop: '10px', lineHeight: 1.5 }}>
             Please reload the app to recover. Your chats and data are safely stored.
@@ -73,7 +73,7 @@ export default function GlobalError({
               cursor: 'pointer',
             }}
           >
-            Reload Relay
+            Reload allgood?
           </button>
         </div>
       </body>

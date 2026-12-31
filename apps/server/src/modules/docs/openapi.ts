@@ -1,10 +1,10 @@
 export const openApiSpec = {
   openapi: '3.0.3',
   info: {
-    title: 'Relay Messaging Platform API',
+    title: 'allgood? Messaging Platform API',
     version: '1.0.0',
     description:
-      'REST API contract for Relay (Next.js + Express + Socket.IO + MongoDB + Redis + WebRTC + E2EE Secret Chats + Stories/Channels/Communities + Bot API + Mini Apps + Business Studio).',
+      'REST API contract for allgood? (Next.js + Express + Socket.IO + MongoDB + Redis + WebRTC + E2EE Secret Chats + Stories/Channels/Communities + Bot API + Mini Apps + Business Studio).',
   },
   servers: [{ url: '/api' }],
   components: {

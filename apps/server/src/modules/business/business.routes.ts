@@ -222,7 +222,7 @@ export function createBusinessRouter({
         ...lines,
         `Total: ${currency} ${total.toFixed(2)}`,
         ...(body.note ? [`Note: ${body.note}`] : []),
-        '(Payment handled offline / via compliant merchant gateway — not charged inside Relay)',
+        '(Payment handled offline / via compliant merchant gateway — not charged inside allgood?)',
       ].join('\n');
       const { conversation } = await conversationService.createDirect(req.userId, bizUid);
       const { message } = await messageService.create({

@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils';
 
-export const APP_NAME = 'Relay';
+export const APP_NAME = 'allgood?';
 
 interface BrandMarkProps {
   className?: string;
@@ -14,17 +14,17 @@ interface BrandMarkProps {
 }
 
 const iconSizes = {
-  sm: 'h-7 w-9',
-  md: 'h-9 w-11',
-  lg: 'h-12 w-15',
-  xl: 'h-16 w-20',
+  sm: 'h-7 w-7',
+  md: 'h-8 w-8',
+  lg: 'h-11 w-11',
+  xl: 'h-14 w-14',
 } as const;
 
-const textSizes = {
-  sm: 'text-lg',
-  md: 'text-xl',
-  lg: 'text-3xl',
-  xl: 'text-4xl sm:text-5xl',
+const wordmarkHeights = {
+  sm: 'h-6 w-auto',
+  md: 'h-7 w-auto',
+  lg: 'h-10 w-auto',
+  xl: 'h-12 sm:h-14 w-auto',
 } as const;
 
 export function BrandMark({
@@ -32,123 +32,84 @@ export function BrandMark({
   iconClassName,
   showWordmark = true,
   showTagline = false,
-  showRegMark = true,
   variant = 'default',
   orientation = 'row',
   size = 'md',
 }: BrandMarkProps) {
   const isInverted = variant === 'inverted';
-  const strokeClass = isInverted
-    ? 'stroke-[#E8F5EC]'
-    : 'stroke-[#075E54] dark:stroke-[#E8F5EC]';
-  const planeFillClass = isInverted
-    ? 'fill-white stroke-[#042B26]'
-    : 'fill-[#075E54] stroke-[#FAFFFB] dark:fill-white dark:stroke-[#0b141a]';
-  const sparkleFillClass = isInverted
-    ? 'fill-[#FDE68A]'
-    : 'fill-[#075E54] dark:fill-[#FDE68A]';
+  const wordStrokeClass = isInverted
+    ? 'stroke-white'
+    : 'stroke-[#14122B] dark:stroke-white';
+  const questionStrokeClass = isInverted
+    ? 'stroke-[#A996FF]'
+    : 'stroke-[#5236F5] dark:stroke-[#A996FF]';
 
   return (
     <span
       className={cn(
         'inline-flex select-none',
-        orientation === 'stack' ? 'flex-col items-center gap-2 text-center' : 'items-center gap-2',
+        orientation === 'stack'
+          ? 'flex-col items-center gap-2 text-center'
+          : 'items-center gap-2',
         className,
       )}
     >
       <svg
-        viewBox="0 0 88 64"
+        viewBox="0 0 64 64"
         fill="none"
         aria-hidden="true"
         className={cn(iconSizes[size], 'shrink-0', iconClassName)}
       >
-        {/* Globe hemisphere & meridian lines */}
-        <circle
-          cx="38"
-          cy="31"
-          r="20"
-          className={strokeClass}
-          strokeWidth="3.2"
-          strokeDasharray="110 18"
-          strokeLinecap="round"
-        />
-        <ellipse
-          cx="38"
-          cy="31"
-          rx="10"
-          ry="19.5"
-          className={strokeClass}
-          strokeWidth="2.4"
-        />
+        <rect width="64" height="64" rx="14" fill="#5236F5" />
         <path
-          d="M19 25C25 28 51 28 57 25"
-          className={strokeClass}
-          strokeWidth="2.3"
-          strokeLinecap="round"
+          d="M32 8A24 24 0 0 1 32 56H12Q8 56 8 52V32A24 24 0 0 1 32 8Z"
+          fill="#FFFFFF"
         />
-        <path
-          d="M21 38C28 34.5 46 34.5 53 38"
-          className={strokeClass}
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          opacity="0.7"
-        />
-        {/* Orbital relay swoosh */}
-        <path
-          d="M12 48C22 57 52 54 68 34"
-          stroke="#25D366"
-          strokeWidth="4.4"
-          strokeLinecap="round"
-        />
-        <path
-          d="M10 47C21 50 38 45 55 34"
-          className={strokeClass}
-          strokeWidth="2.8"
-          strokeLinecap="round"
-          opacity="0.85"
-        />
-        {/* Paper plane flying northeast */}
-        <path
-          d="M42 36L74 17L57 46L52 36.5L42 36Z"
-          className={planeFillClass}
-          strokeWidth="1.2"
-          strokeLinejoin="round"
-        />
-        <path d="M52 36.5L74 17L57.5 39.5L52 36.5Z" fill="#25D366" />
-        {/* 4-point sparkle star */}
-        <path
-          d="M72 6L73.6 10.4L78 12L73.6 13.6L72 18L70.4 13.6L66 12L70.4 10.4L72 6Z"
-          className={sparkleFillClass}
-        />
+        <g fill="#5236F5">
+          <circle cx="21" cy="32" r="4" />
+          <circle cx="32" cy="32" r="4" />
+          <circle cx="43" cy="32" r="4" />
+        </g>
       </svg>
 
       {showWordmark ? (
         <span className="flex flex-col leading-none">
-          <span
-            className={cn(
-              textSizes[size],
-              'font-bold tracking-tight leading-none',
-              isInverted ? 'text-white' : 'text-foreground',
-            )}
-          >
-            {APP_NAME}
-            {showRegMark ? (
-              <sup
-                aria-hidden="true"
-                className={cn(
-                  'ml-0.5 text-[0.42em] font-semibold align-super',
-                  isInverted ? 'text-white/75' : 'text-muted-foreground',
-                )}
+          <span className="inline-flex items-center">
+            <span className="sr-only">{APP_NAME}</span>
+            <svg
+              viewBox="4 10 668 184"
+              fill="none"
+              aria-hidden="true"
+              className={cn(wordmarkHeights[size], 'shrink-0')}
+            >
+              <g
+                fill="none"
+                strokeWidth="19"
+                strokeLinecap="round"
+                className={wordStrokeClass}
               >
-                ®
-              </sup>
-            ) : null}
+                <circle cx="50" cy="100" r="35" />
+                <path d="M85 65V135" />
+                <path d="M121 25V135" />
+                <path d="M153 25V135" />
+                <circle cx="224" cy="100" r="35" />
+                <path d="M259 65V143C259 184 219 188 197 169" />
+                <circle cx="322" cy="100" r="35" />
+                <circle cx="419" cy="100" r="35" />
+                <circle cx="516" cy="100" r="35" />
+                <path d="M551 25V135" />
+                <g className={questionStrokeClass}>
+                  <path d="M588 55C588 14 658 14 658 55C658 84 623 81 623 103" />
+                  <path d="M623 135h.1" />
+                </g>
+              </g>
+            </svg>
           </span>
           {showTagline ? (
             <span
               className={cn(
                 'mt-1.5 text-xs font-medium tracking-wide',
-                isInverted ? 'text-[#d3f6e0]' : 'text-muted-foreground',
+                isInverted ? 'text-white/80' : 'text-muted-foreground',
               )}
             >
               The Communication Network

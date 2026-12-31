@@ -121,14 +121,14 @@ export function NativeUpdateBanner() {
 
   const label =
     state.status === 'downloading'
-      ? `Downloading Relay ${versionLabel} (${state.progress}%)`
+      ? `Downloading allgood? ${versionLabel} (${state.progress}%)`
       : state.status === 'downloaded'
         ? isDesktop
-          ? `Relay ${versionLabel} is ready to install`
-          : `Relay ${versionLabel} downloaded and verified`
+          ? `allgood? ${versionLabel} is ready to install`
+          : `allgood? ${versionLabel} downloaded and verified`
         : state.status === 'portable-available'
-          ? `Relay ${versionLabel} available — download updated portable build`
-          : `Relay ${versionLabel} is available`;
+          ? `allgood? ${versionLabel} available — download updated portable build`
+          : `allgood? ${versionLabel} is available`;
 
   const actionText =
     state.status === 'downloaded'
@@ -142,7 +142,7 @@ export function NativeUpdateBanner() {
   return (
     <div
       role="region"
-      aria-label="Relay app update"
+      aria-label="allgood? app update"
       className="flex shrink-0 items-center justify-center gap-2.5 border-b border-primary/25 bg-primary/10 px-3 py-1.5 text-xs text-foreground"
     >
       {state.status === 'downloading' ? (

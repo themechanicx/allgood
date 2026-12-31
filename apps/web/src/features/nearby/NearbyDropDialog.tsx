@@ -187,7 +187,7 @@ export function NearbyDropDialog({
           router.push(`/chat/${conv.id}`);
           return;
         }
-        toast.info(`Not on Relay yet (${identifier}). Share an invite link from New Chat.`);
+        toast.info(`Not on allgood? yet (${identifier}). Share an invite link from New Chat.`);
       } else {
         const matches = await apiFetch<Array<{ id: string }>>(
           `/api/users/search?q=${encodeURIComponent(identifier)}`,
@@ -363,7 +363,7 @@ export function NearbyDropDialog({
                 onClick={() => void handleSoundSend(contactPayload)}
               >
                 <Volume2 className="size-4" aria-hidden="true" />
-                {sendingSound ? 'Transmitting tones…' : 'Broadcast My Relay Contact'}
+                {sendingSound ? 'Transmitting tones…' : 'Broadcast My allgood? Contact'}
               </Button>
             ) : null}
 

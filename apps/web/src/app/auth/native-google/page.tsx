@@ -84,9 +84,14 @@ function NativeGoogleSignInInner() {
             body: JSON.stringify({ idToken: res.credential }),
           })
             .then((handoff) => {
-              const link = `relay://google-callback?code=${encodeURIComponent(handoff.code)}&mode=${encodeURIComponent(mode)}`;
+              const query = `code=${encodeURIComponent(handoff.code)}&mode=${encodeURIComponent(mode)}`;
+              const link = `allgood://google-callback?${query}`;
               setDeepLink(link);
               window.location.href = link;
+              // Legacy scheme fallback for older v1.1.0 installs if allgood:// wasn't registered.
+              window.setTimeout(() => {
+                window.location.href = `relay://google-callback?${query}`;
+              }, 1200);
             })
             .catch((err) => {
               setStatus('error');
@@ -156,14 +161,14 @@ function NativeGoogleSignInInner() {
           <div className="space-y-3 py-2">
             <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              <span>Returning to Relay…</span>
+              <span>Returning to allgood?…</span>
             </div>
             {deepLink ? (
               <a
                 href={deepLink}
                 className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground"
               >
-                Return to Relay
+                Return to allgood?
               </a>
             ) : null}
           </div>

@@ -61,13 +61,13 @@ jobs:
             echo "$RELAY_KEYSTORE_B64" | base64 -d > "$KS_FILE"
             export RELAY_KEYSTORE_PATH="$KS_FILE"
             (cd apps/android && gradle assembleDirectRelease --no-daemon)
-            cp apps/android/app/build/outputs/apk/direct/release/app-direct-release.apk Relay-Android.apk
+            cp apps/android/app/build/outputs/apk/direct/release/app-direct-release.apk AllGood-Android.apk
             rm -f "$KS_FILE"
           else
             (cd apps/android && gradle assembleDirectDebug --no-daemon)
-            cp apps/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk Relay-Android.apk
+            cp apps/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk AllGood-Android.apk
           fi
-          ls -lh Relay-Android.apk
+          ls -lh AllGood-Android.apk
 
       - name: Generate android-update.json manifest
         shell: bash
@@ -77,9 +77,9 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
-          SHA256=$(sha256sum Relay-Android.apk | awk '{print $1}')
-          SIZE_BYTES=$(stat -c%s Relay-Android.apk)
-          APK_URL="https://github.com/themechanicx/relay/releases/download/${RELEASE_TAG}/Relay-Android.apk"
+          SHA256=$(sha256sum AllGood-Android.apk | awk '{print $1}')
+          SIZE_BYTES=$(stat -c%s AllGood-Android.apk)
+          APK_URL="https://github.com/themechanicx/allgood/releases/download/${RELEASE_TAG}/AllGood-Android.apk"
           APK_URL="$APK_URL" SHA256="$SHA256" SIZE_BYTES="$SIZE_BYTES" node -e '
             const fs = require("node:fs");
             const payload = {
@@ -88,18 +88,18 @@ jobs:
               apkUrl: process.env.APK_URL,
               sha256: process.env.SHA256,
               sizeBytes: Number(process.env.SIZE_BYTES),
-              releaseNotes: "Relay " + process.env.RELEASE_TAG + " with built-in automatic updates."
+              releaseNotes: "allgood? " + process.env.RELEASE_TAG + " with built-in automatic updates."
             };
             fs.writeFileSync("android-update.json", JSON.stringify(payload, null, 2) + "\n");
           '
           cat android-update.json
 
-      - name: Upload Relay APK Artifact
+      - name: Upload allgood? APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Relay-Android-APK
+          name: AllGood-Android-APK
           path: |
-            Relay-Android.apk
+            AllGood-Android.apk
             android-update.json
 
       - name: Publish APK and update manifest to GitHub Release ${{ steps.meta.outputs.tag }}
@@ -111,8 +111,8 @@ jobs:
           set -euo pipefail
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" \
-              --title "Relay ${RELEASE_TAG}" \
-              --notes "Official Relay desktop (Windows, macOS, Linux) and Android APK releases with automatic updates." \
+              --title "allgood? ${RELEASE_TAG}" \
+              --notes "Official allgood? desktop (Windows, macOS, Linux) and Android APK releases with automatic updates." \
               --latest || true
           fi
-          gh release upload "$RELEASE_TAG" Relay-Android.apk android-update.json --clobber
+          gh release upload "$RELEASE_TAG" AllGood-Android.apk android-update.json --clobber

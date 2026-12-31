@@ -3,7 +3,7 @@ import Link from 'next/link';
 
 export const metadata: Metadata = {
   title: 'Terms of Service',
-  description: 'Terms governing use of the Relay real-time messaging platform.',
+  description: 'Terms governing use of the allgood? real-time messaging platform.',
 };
 
 export default function TermsPage() {
@@ -12,7 +12,7 @@ export default function TermsPage() {
       <article className="mx-auto max-w-3xl space-y-6">
         <header>
           <Link href="/" className="text-xs font-semibold text-primary hover:underline">
-            ← Back to Relay
+            ← Back to allgood?
           </Link>
           <h1 className="mt-2 text-3xl font-bold tracking-tight">Terms of Service</h1>
           <p className="mt-1 text-xs text-muted-foreground">Last updated: December 29, 2026</p>
@@ -21,7 +21,7 @@ export default function TermsPage() {
         <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
           <h2 className="text-base font-semibold text-foreground">1. Acceptance of Terms</h2>
           <p>
-            By accessing or creating an account on Relay, you agree to these Terms of Service and
+            By accessing or creating an account on allgood?, you agree to these Terms of Service and
             our{' '}
             <Link href="/privacy" className="font-medium text-primary hover:underline">
               Privacy Policy
@@ -35,7 +35,7 @@ export default function TermsPage() {
             2. Age Eligibility (India DPDP Rule 10)
           </h2>
           <p>
-            Relay accounts are intended for users aged 18 years or older. Under-18 accounts require
+            allgood? accounts are intended for users aged 18 years or older. Under-18 accounts require
             verifiable parental consent under India&apos;s DPDP Rules 2025 and are not yet enabled
             for self-signup.
           </p>
@@ -53,7 +53,7 @@ export default function TermsPage() {
         <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
           <h2 className="text-base font-semibold text-foreground">4. Acceptable Use</h2>
           <p>
-            You must not use Relay for spam, automated abuse, harassment, phishing, impersonation,
+            You must not use allgood? for spam, automated abuse, harassment, phishing, impersonation,
             or illegal distribution of content. We enforce rate limits and abuse reporting tools to
             protect the community.
           </p>
@@ -62,7 +62,7 @@ export default function TermsPage() {
         <section className="space-y-3 text-sm leading-relaxed text-muted-foreground">
           <h2 className="text-base font-semibold text-foreground">5. Service Availability</h2>
           <p>
-            Relay is provided on an &ldquo;as is&rdquo; basis. Maintenance windows or upstream
+            allgood? is provided on an &ldquo;as is&rdquo; basis. Maintenance windows or upstream
             provider outages may temporarily pause specific features such as AI helpers, media
             uploads, or calling. Real-time readiness is published on{' '}
             <Link href="/status" className="font-medium text-primary hover:underline">

@@ -1,4 +1,4 @@
-# Relay — Complete Messaging Platform Feature Registry
+# allgood? — Complete Messaging Platform Feature Registry
 
 Tracks every requirement from the **Complete Messaging Platform — Engineering Specification** adapted to Relay's production stack (`Next.js 15 + Express + Socket.IO + MongoDB Atlas + Upstash Redis + WebRTC + Metered TURN + Web Push`).
 *Excluded per owner instruction:* Vanilla JS rewrite premise and separate standalone whiteboard project rewrite. Relay's existing in-call Whiteboard/Code Pad stays intact.
@@ -19,7 +19,7 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 | Images, PDF/docs, voice notes (1×/1.5×/2×), profile & group avatars | `VERIFIED` | R2 presigned + HMAC-signed Mongo fallback (10 MB) |
 | Reply quotes + jump-to-message, reactions, edit (15m), delete for everyone | `VERIFIED` | Realtime broadcast |
 | Polls (single/multi), pin, star, in-chat search, scheduled messages | `VERIFIED` | 10s worker sweep |
-| Relay Rooms (zero-signup expiring rooms + passcode), Whisper (burn-after-read), Silent Send | `VERIFIED` | Server-side Whisper redaction + 5s burn sweep |
+| allgood? Rooms (zero-signup expiring rooms + passcode), Whisper (burn-after-read), Silent Send | `VERIFIED` | Server-side Whisper redaction + 5s burn sweep |
 | Try Demo (isolated 2-tab pair + Echo Bot + 24h cleanup) | `VERIFIED` | Single-use Redis Lua invite token |
 | 1:1 & group mesh WebRTC calls (≤4), screen share, call history, Metered TURN | `VERIFIED` | `hasTurn: true`, WAV ringtones, audio/video isolation |
 | Web Push (VAPID service worker) w/ vibration & Answer/Dismiss actions | `VERIFIED` | Live `enabled: true` on Render |
@@ -171,7 +171,7 @@ States: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTING` | `VERIFIED` |
 | Feature | State | Details |
 | --- | --- | --- |
 | **Zero-Leak Vault** (Thumb-Spotlight Peek, Dynamic Forensic Watermark, View Budget, Expiry, Anytime Remote Kill Switch & Capture Alerts) | `IMPLEMENTED` | `message.model.ts`, `message.service.ts` (`openVaultMedia`, `revokeVaultMedia`, `reportVaultCaptureAttempt`, storage key deletion), `message.routes.ts` `/vault/*`, `ZeroLeakVaultViewer.tsx`, `Composer.tsx`, `MessageBubble.tsx` |
-| **Relay Live Dub** (Live bilingual call captions & optional TTS voice dubbing + per-chat auto-translate & 1-tap message/transcript translate) | `IMPLEMENTED` | `ai.routes.ts` (`POST /api/ai/translate` w/ Redis cache + Gemini → LibreTranslate → zero-key MyMemory fallback), `callCollabSchema` `'caption'`, `useCallStore.ts`, `webrtc.ts`, `CallOverlay.tsx`, `ChatHeader.tsx`, `lib/translate.ts` |
+| **allgood? Live Dub** (Live bilingual call captions & optional TTS voice dubbing + per-chat auto-translate & 1-tap message/transcript translate) | `IMPLEMENTED` | `ai.routes.ts` (`POST /api/ai/translate` w/ Redis cache + Gemini → LibreTranslate → zero-key MyMemory fallback), `callCollabSchema` `'caption'`, `useCallStore.ts`, `webrtc.ts`, `CallOverlay.tsx`, `ChatHeader.tsx`, `lib/translate.ts` |
 | **Family Scam Shield** (Digital Arrest / OTP / Remote-Access / UPI / APK analyzer in EN + Hinglish, unknown-caller screen-share lock, call & chat banners, Family Guardian alerts) | `IMPLEMENTED` | `packages/shared/src/scamShield.ts`, `safety.routes.ts` (`POST /api/safety/scam-alert`), `user.routes.ts` (`PATCH /api/users/me/guardian`), `safety:scam-alert` socket event, `ProfileSettingsDialog.tsx`, `CallOverlay.tsx`, `MessageBubble.tsx` |
 
 ---

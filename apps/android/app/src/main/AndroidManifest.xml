@@ -66,6 +66,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="allgood" android:host="google-callback" />
                 <data android:scheme="relay" android:host="google-callback" />
             </intent-filter>
         </activity>

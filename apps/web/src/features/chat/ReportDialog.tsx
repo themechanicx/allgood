@@ -51,7 +51,7 @@ export function ReportDialog({
         method: 'POST',
         body: JSON.stringify({ targetType, targetId, reason, details }),
       });
-      toast.success('Report submitted — thank you for keeping Relay safe');
+      toast.success('Report submitted — thank you for keeping allgood? safe');
       setDetails('');
       setReason('spam');
       onOpenChange(false);

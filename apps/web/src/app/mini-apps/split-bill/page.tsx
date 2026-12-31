@@ -20,7 +20,7 @@ export default function SplitBillMiniApp() {
         </span>
         <h1 className="mt-2 text-xl font-semibold">Bill Split</h1>
         <p className="text-xs text-neutral-400">
-          Runs isolated with zero access to Relay cookies, messages, or tokens.
+          Runs isolated with zero access to allgood? cookies, messages, or tokens.
         </p>
       </div>
       <div className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-900 p-4 text-sm">

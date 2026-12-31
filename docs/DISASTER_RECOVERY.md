@@ -21,7 +21,7 @@ For runaway AI spend, lower `AI_DAILY_CHAR_BUDGET` (default `50,000` chars/user/
 
 ## 3. One-Click Rollbacks
 ### Frontend (Vercel)
-1. Open Vercel Dashboard → **Relay** → **Deployments**.
+1. Open Vercel Dashboard → **allgood?** → **Deployments**.
 2. Locate the last known `READY` production deployment.
 3. Click **⋯ → Promote to Production** (instant edge rollback, zero rebuild).
 

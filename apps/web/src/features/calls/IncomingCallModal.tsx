@@ -30,7 +30,7 @@ export function IncomingCallModal() {
     incomingCall.participants.find((p) => p.userId === incomingCall.initiatorId) ??
     incomingCall.participants[0];
   const isGroup = incomingCall.conversationType === 'group';
-  const callerName = caller?.name ?? 'Relay User';
+  const callerName = caller?.name ?? 'allgood? User';
 
   if (isWaiting) {
     return (
@@ -85,7 +85,7 @@ export function IncomingCallModal() {
             <Phone className="size-3.5 shrink-0" aria-hidden="true" />
           )}
           <span>
-            Incoming Relay {incomingCall.kind} call
+            Incoming allgood? {incomingCall.kind} call
             {isGroup && incomingCall.conversationName ? ` · ${incomingCall.conversationName}` : ''}
           </span>
         </p>

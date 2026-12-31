@@ -32,7 +32,7 @@ describe('Milestone 4: Bots, Sandboxed Mini Apps, Business Studio, OpenAPI & AI 
       .send({
         name: 'Helper Bot',
         username: 'helper_bot',
-        description: 'Assists in Relay',
+        description: 'Assists in allgood?',
         commands: [{ command: 'help', description: 'Show help' }],
       });
     expect(createRes.status).toBe(201);

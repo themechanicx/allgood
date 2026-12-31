@@ -67,8 +67,8 @@ export function createDpdpRouter({ redis, requireAuth, pushService }: DpdpRouter
     const policy: DpdpPolicyDTO = {
       noticeVersion: DPDP_NOTICE_VERSION,
       privacyContact: {
-        name: (process.env.PRIVACY_CONTACT_NAME || 'Relay Privacy & Grievance Desk').trim(),
-        email: (process.env.PRIVACY_CONTACT_EMAIL || 'privacy@relay-app.example').trim(),
+        name: (process.env.PRIVACY_CONTACT_NAME || 'allgood? Privacy & Grievance Desk').trim(),
+        email: (process.env.PRIVACY_CONTACT_EMAIL || 'privacy@allgood-app.example').trim(),
         grievanceSlaDays: 30,
       },
       retention: {

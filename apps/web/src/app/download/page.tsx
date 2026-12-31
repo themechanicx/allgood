@@ -7,21 +7,21 @@ import { DownloadSection } from '@/features/download/DownloadSection';
 import { RELEASE_TAG } from '@/lib/downloads';
 
 export const metadata: Metadata = {
-  title: 'Download Relay — Desktop & Android',
+  title: 'Download allgood? — Desktop & Android',
   description:
-    'Download Relay directly for Windows, macOS, Linux, and Android. Sign in with the same account across every device.',
+    'Download allgood? directly for Windows, macOS, Linux, and Android. Sign in with the same account across every device.',
 };
 
 const installSteps = [
   {
     icon: Laptop,
     title: 'Windows & Desktop',
-    body: 'Run Relay-Windows-Setup.exe (or use the portable build with zero install). If Windows SmartScreen appears for the unsigned installer, click "More info" and then "Run anyway".',
+    body: 'Run AllGood-Windows-Setup.exe (or use the portable build with zero install). If Windows SmartScreen appears for the unsigned installer, click "More info" and then "Run anyway".',
   },
   {
     icon: Smartphone,
     title: 'Android APK',
-    body: 'Open Relay-Android.apk on your phone and allow "Install unknown apps" for your browser when prompted. Existing users can update in place without deleting chats.',
+    body: 'Open AllGood-Android.apk on your phone and allow "Install unknown apps" for your browser when prompted. Existing users can update in place without deleting chats.',
   },
   {
     icon: Shield,
@@ -70,7 +70,7 @@ export default function DownloadPage() {
             Direct Release · {RELEASE_TAG}
           </span>
           <h1 className="mt-5 text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">
-            Download Relay
+            Download allgood?
           </h1>
           <p className="mt-3 text-balance text-sm leading-relaxed text-muted-foreground sm:text-base">
             Direct downloads for desktop and Android — no hidden build menus or app store gates.
@@ -105,7 +105,7 @@ export default function DownloadPage() {
 
       <footer className="border-t border-border/70 py-6 pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))]">
         <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 text-xs text-muted-foreground sm:flex-row">
-          <span>Relay® · Official Downloads</span>
+          <span>allgood? · Official Downloads</span>
           <div className="flex items-center gap-4">
             <Link href="/status" className="hover:text-foreground">
               Status

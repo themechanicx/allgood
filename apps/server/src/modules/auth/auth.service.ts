@@ -18,6 +18,7 @@ import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
 import { recordSecurityAudit } from '../../lib/audit.js';
+import { getAllowedWebOrigins } from '../../lib/origins.js';
 import type { StorageService } from '../../lib/storage.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
@@ -346,7 +347,7 @@ export function createAuthService(
     } else {
       const randomPassword = crypto.randomBytes(32).toString('hex');
       const passwordHash = await bcrypt.hash(randomPassword, BCRYPT_COST);
-      const displayName = (payload.name?.trim() || normalizedEmail.split('@')[0] || 'Relay User').slice(0, 50);
+      const displayName = (payload.name?.trim() || normalizedEmail.split('@')[0] || 'allgood? User').slice(0, 50);
       user = await User.create({
         email: normalizedEmail,
         googleId: payload.sub,
@@ -383,7 +384,7 @@ export function createAuthService(
       throw new HttpError(
         409,
         'ACCOUNT_EXISTS',
-        'That Google account already belongs to another Relay account. Use "Merge duplicate account" in Settings to combine them.',
+        'That Google account already belongs to another allgood? account. Use "Merge duplicate account" in Settings to combine them.',
       );
     }
 
@@ -405,7 +406,7 @@ export function createAuthService(
       const payload = await verifyGoogleIdToken(input.googleIdToken);
       source = await User.findOne({ $or: [{ googleId: payload.sub }, { email: payload.email }] }).exec();
       if (!source) {
-        throw new HttpError(404, 'NOT_FOUND', 'No Relay account found for that Google login');
+        throw new HttpError(404, 'NOT_FOUND', 'No allgood? account found for that Google login');
       }
     } else if (input.identifier && input.password) {
       source = await findUserByIdentifier(input.identifier);
@@ -676,11 +677,13 @@ export function createAuthService(
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey challenge verification failed');
     }
 
-    const expectedUrl = new URL(options.webOrigin ?? 'http://localhost:3000');
-    if (clientData.origin !== expectedUrl.origin) {
+    const allowedOrigins = getAllowedWebOrigins(options.webOrigin ?? 'http://localhost:3000');
+    const matchedOrigin = allowedOrigins.find((o) => clientData.origin === o);
+    if (!matchedOrigin) {
       recordSecurityAudit({ actorId: user._id.toString(), action: 'passkey_login', ip: req?.ip, outcome: 'blocked', log: req?.log, meta: { reason: 'origin_mismatch' } });
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Passkey origin verification failed');
     }
+    const expectedUrl = new URL(matchedOrigin);
 
     const authDataBuf = fromB64Url(input.authenticatorData);
     if (authDataBuf.length < 37 || (authDataBuf[32]! & 0x01) === 0) {

@@ -18,7 +18,11 @@ const {
   screen,
 } = require('electron');
 
-const WEB_ORIGIN = 'https://relay-two-woad.vercel.app';
+const WEB_ORIGIN = 'https://allgood-chat.vercel.app';
+const TRUSTED_WEB_ORIGINS = new Set([
+  WEB_ORIGIN,
+  'https://relay-two-woad.vercel.app',
+]);
 const START_URL = `${WEB_ORIGIN}/chat`;
 const API_BASE = 'https://relay-server-dq37.onrender.com';
 const STREAM_URL = `${API_BASE}/api/push/stream`;
@@ -113,7 +117,7 @@ function readConfig() {
 function isExactRelayOrigin(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return false;
   try {
-    return new URL(rawUrl).origin === WEB_ORIGIN;
+    return TRUSTED_WEB_ORIGINS.has(new URL(rawUrl).origin);
   } catch {
     return false;
   }
@@ -268,7 +272,7 @@ function openIncomingCallPopup(payload) {
     if (!callWindow || callWindow.isDestroyed()) return;
     callWindow.webContents.send('call:data', {
       callId,
-      callerName: String(payload.callerName || 'Relay Caller'),
+      callerName: String(payload.callerName || 'allgood? Caller'),
       kind: payload.kind === 'video' ? 'video' : 'audio',
       convId: String(payload.convId || ''),
       userId: String(payload.userId || ''),
@@ -303,7 +307,7 @@ function showOsNotification({ title, body, urlPath }) {
       ? urlPath
       : '/chat';
   const notif = new Notification({
-    title: String(title || 'Relay'),
+    title: String(title || 'allgood?'),
     body: String(body || 'New message'),
     icon: assetPath('icon.png'),
     silent: false,
@@ -322,7 +326,7 @@ function handleSseEvent(data) {
   if (type === 'call_invite') {
     openIncomingCallPopup({
       callId: data.callId || `call-${Date.now()}`,
-      callerName: data.callerName || 'Relay Caller',
+      callerName: data.callerName || 'allgood? Caller',
       kind: data.kind || 'audio',
       convId: data.conversationId || '',
       userId: data.userId || '',
@@ -350,7 +354,7 @@ function handleSseEvent(data) {
     if (!alreadyHandled) {
       showOsNotification({
         title: data.title || 'Missed call',
-        body: data.body || 'Missed call on Relay',
+        body: data.body || 'Missed call on allgood?',
         urlPath: data.url || '/chat',
       });
     }
@@ -359,7 +363,7 @@ function handleSseEvent(data) {
 
   if (type !== 'test' && isMainWindowActive()) return;
   showOsNotification({
-    title: data.title || 'Relay',
+    title: data.title || 'allgood?',
     body: data.body || 'New message',
     urlPath: data.url || '/chat',
   });
@@ -567,7 +571,7 @@ function postRejectPush(callId, userId, rejectToken) {
 function deliverGoogleAuthCode(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'relay:' || parsed.hostname !== 'google-callback') return false;
+    if ((parsed.protocol !== 'allgood:' && parsed.protocol !== 'relay:') || parsed.hostname !== 'google-callback') return false;
     const code = (parsed.searchParams.get('code') || '').trim();
     const mode = parsed.searchParams.get('mode') === 'merge' ? 'merge' : 'login';
     if (!code) return false;
@@ -598,7 +602,7 @@ function deliverGoogleAuthCode(rawUrl) {
 
 function extractRelayUrlFromArgv(argv) {
   if (!Array.isArray(argv)) return '';
-  return argv.find((arg) => typeof arg === 'string' && arg.startsWith('relay://')) || '';
+  return argv.find((arg) => typeof arg === 'string' && (arg.startsWith('allgood://') || arg.startsWith('relay://'))) || '';
 }
 
 function applyLoginItemSetting(openAtLogin) {
@@ -661,12 +665,12 @@ function checkPortableRelease(manual) {
     {
       protocol: 'https:',
       hostname: 'api.github.com',
-      path: '/repos/themechanicx/relay/releases/latest',
+      path: '/repos/themechanicx/allgood/releases/latest',
       method: 'GET',
       timeout: 10000,
       headers: {
         Accept: 'application/vnd.github+json',
-        'User-Agent': `RelayDesktop/${app.getVersion()}`,
+        'User-Agent': `AllGoodDesktop/${app.getVersion()}`,
       },
     },
     (res) => {
@@ -812,8 +816,8 @@ function initAutoUpdater() {
       updateState.error = '';
       broadcastUpdateState();
       showOsNotification({
-        title: 'Relay update ready',
-        body: `Relay v${updateState.latestVersion} has downloaded. Click to open and restart.`,
+        title: 'allgood? update ready',
+        body: `allgood? v${updateState.latestVersion} has downloaded. Click to open and restart.`,
         urlPath: '/chat',
       });
     });
@@ -853,7 +857,7 @@ function updateTrayMenu() {
         };
   const menu = Menu.buildFromTemplate([
     {
-      label: 'Open Relay',
+      label: 'Open allgood?',
       click: () => showAndFocusMainWindow(),
     },
     {
@@ -862,7 +866,7 @@ function updateTrayMenu() {
     },
     { type: 'separator' },
     {
-      label: 'Start Relay at Login',
+      label: 'Start allgood? at Login',
       type: 'checkbox',
       checked: appConfig.openAtLogin,
       click: (item) => applyLoginItemSetting(item.checked),
@@ -872,7 +876,7 @@ function updateTrayMenu() {
       click: () =>
         openIncomingCallPopup({
           callId: `test-${Date.now()}`,
-          callerName: 'Relay Test Call',
+          callerName: 'allgood? Test Call',
           kind: 'video',
           convId: '',
           userId: '',
@@ -882,7 +886,7 @@ function updateTrayMenu() {
     updateMenuItem,
     { type: 'separator' },
     {
-      label: 'Quit Relay',
+      label: 'Quit allgood?',
       click: () => {
         isQuitting = true;
         stopSseStreamWithoutClearingToken();
@@ -907,7 +911,7 @@ function createTray() {
     iconImg = iconImg.resize({ width: 16, height: 16 });
   }
   tray = new Tray(iconImg);
-  tray.setToolTip('Relay');
+  tray.setToolTip('allgood?');
   tray.on('click', () => showAndFocusMainWindow());
   tray.on('double-click', () => showAndFocusMainWindow());
   updateTrayMenu();
@@ -962,7 +966,7 @@ function createMainWindow() {
     backgroundColor: '#0B1018',
     icon: assetPath('icon.png'),
     autoHideMenuBar: true,
-    title: 'Relay',
+    title: 'allgood?',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -992,8 +996,8 @@ function createMainWindow() {
   });
 
   const currentUa = mainWindow.webContents.getUserAgent();
-  if (!currentUa.includes('RelayDesktop/')) {
-    mainWindow.webContents.setUserAgent(`${currentUa} RelayDesktop/1.0`);
+  if (!currentUa.includes('AllGoodDesktop/')) {
+    mainWindow.webContents.setUserAgent(`${currentUa} AllGoodDesktop/${app.getVersion()}`);
   }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -1015,7 +1019,7 @@ function createMainWindow() {
     if (!shownTrayHint) {
       shownTrayHint = true;
       showOsNotification({
-        title: 'Relay is still running',
+        title: 'allgood? is still running',
         body: 'Minimized to system tray so incoming calls and messages still arrive.',
         urlPath: '/chat',
       });
@@ -1113,7 +1117,7 @@ function registerIpcHandlers() {
     setTimeout(() => {
       openIncomingCallPopup({
         callId: `test-${Date.now()}`,
-        callerName: safeDelay > 0 ? 'Relay Delayed Test' : 'Relay Test Call',
+        callerName: safeDelay > 0 ? 'allgood? Delayed Test' : 'allgood? Test Call',
         kind: 'video',
         convId: '',
         userId: '',
@@ -1193,10 +1197,12 @@ function registerIpcHandlers() {
 }
 
 function registerProtocolClient() {
-  if (process.defaultApp && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('relay', process.execPath, [path.resolve(process.argv[1])]);
-  } else {
-    app.setAsDefaultProtocolClient('relay');
+  for (const scheme of ['allgood', 'relay']) {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(scheme, process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient(scheme);
+    }
   }
 }
 

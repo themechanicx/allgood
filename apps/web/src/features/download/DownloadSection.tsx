@@ -41,18 +41,18 @@ export function DownloadSection() {
       ? {
           label: 'Download for macOS (.dmg)',
           href: DOWNLOAD_LINKS.macDmg,
-          file: 'Relay-macOS.dmg',
+          file: 'AllGood-macOS.dmg',
         }
       : os === 'linux'
         ? {
             label: 'Download for Linux (.AppImage)',
             href: DOWNLOAD_LINKS.linuxAppImage,
-            file: 'Relay-Linux.AppImage',
+            file: 'AllGood-Linux.AppImage',
           }
         : {
             label: 'Download for Windows (.exe)',
             href: DOWNLOAD_LINKS.windowsSetup,
-            file: 'Relay-Windows-Setup.exe',
+            file: 'AllGood-Windows-Setup.exe',
           };
 
   const secondaryDesktopLinks = [
@@ -86,7 +86,7 @@ export function DownloadSection() {
             </div>
 
             <h3 className="mt-5 text-xl font-semibold tracking-tight text-foreground">
-              Relay for Desktop
+              allgood? for Desktop
             </h3>
             <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
               Windows 10/11 · macOS · Linux — full background calls, system tray, and 1-tap Google
@@ -148,7 +148,7 @@ export function DownloadSection() {
             </div>
 
             <h3 className="mt-5 text-xl font-semibold tracking-tight text-foreground">
-              Relay for Android
+              allgood? for Android
             </h3>
             <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
               Android 10+ — native lock-screen calling, background alerts, and full mobile
@@ -157,7 +157,7 @@ export function DownloadSection() {
 
             <a
               href={DOWNLOAD_LINKS.androidApk}
-              download="Relay-Android.apk"
+              download="AllGood-Android.apk"
               className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <Download className="size-4 shrink-0" aria-hidden="true" />
@@ -196,7 +196,7 @@ export function DownloadSection() {
                 ? 'On iPhone or iPad?'
                 : 'On iPhone, iPad, or prefer zero install?'}
             </span>{' '}
-            Use Relay directly in any browser or add it to your Home Screen.
+            Use allgood? directly in any browser or add it to your Home Screen.
           </p>
         </div>
 
@@ -205,7 +205,7 @@ export function DownloadSection() {
             href="/chat"
             className="inline-flex h-9 items-center rounded-lg border border-border bg-background px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
-            Open Relay Web
+            Open allgood? Web
           </Link>
           <a
             href={RELEASE_PAGE_URL}

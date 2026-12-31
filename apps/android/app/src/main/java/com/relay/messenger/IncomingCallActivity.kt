@@ -47,7 +47,7 @@ class IncomingCallActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         callId = intent.getStringExtra(IncomingCallService.EXTRA_CALL_ID).orEmpty()
-        val callerName = intent.getStringExtra(IncomingCallService.EXTRA_CALLER_NAME).orEmpty().ifBlank { "Relay Caller" }
+        val callerName = intent.getStringExtra(IncomingCallService.EXTRA_CALLER_NAME).orEmpty().ifBlank { "allgood? Caller" }
         val kind = intent.getStringExtra(IncomingCallService.EXTRA_KIND).orEmpty().ifBlank { "audio" }
         convId = intent.getStringExtra(IncomingCallService.EXTRA_CONVERSATION_ID).orEmpty()
         userId = intent.getStringExtra(IncomingCallService.EXTRA_USER_ID).orEmpty()
@@ -67,7 +67,7 @@ class IncomingCallActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val kindLabel = TextView(this).apply {
-            text = if (kind == "video") "Incoming Relay video call" else "Incoming Relay voice call"
+            text = if (kind == "video") "Incoming allgood? video call" else "Incoming allgood? voice call"
             setTextColor(Color.parseColor("#B0BAC0"))
             textSize = 15f
             gravity = Gravity.CENTER

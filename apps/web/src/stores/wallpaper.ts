@@ -18,7 +18,7 @@ export const WALLPAPER_OPTIONS: Array<{
   swatchClass: string;
   canvasClass: string;
 }> = [
-  { id: 'default', label: 'Relay Classic', swatchClass: 'relay-wp-default', canvasClass: 'relay-wp-default' },
+  { id: 'default', label: 'allgood? Classic', swatchClass: 'relay-wp-default', canvasClass: 'relay-wp-default' },
   { id: 'sage', label: 'Mint Sage', swatchClass: 'relay-wp-sage', canvasClass: 'relay-wp-sage' },
   { id: 'ocean', label: 'Calm Ocean', swatchClass: 'relay-wp-ocean', canvasClass: 'relay-wp-ocean' },
   { id: 'sand', label: 'Warm Sand', swatchClass: 'relay-wp-sand', canvasClass: 'relay-wp-sand' },

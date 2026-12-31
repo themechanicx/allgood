@@ -4,13 +4,13 @@ import Link from 'next/link';
 export const metadata: Metadata = {
   title: 'Privacy Policy & India DPDP Notice',
   description:
-    'How Relay collects, protects, retains, exports, and deletes your personal data under India DPDP Rules 2025.',
+    'How allgood? collects, protects, retains, exports, and deletes your personal data under India DPDP Rules 2025.',
 };
 
 const privacyContactName =
-  process.env.NEXT_PUBLIC_PRIVACY_CONTACT_NAME || 'Relay Privacy & Grievance Desk';
+  process.env.NEXT_PUBLIC_PRIVACY_CONTACT_NAME || 'allgood? Privacy & Grievance Desk';
 const privacyContactEmail =
-  process.env.NEXT_PUBLIC_PRIVACY_CONTACT_EMAIL || 'privacy@relay-app.example';
+  process.env.NEXT_PUBLIC_PRIVACY_CONTACT_EMAIL || 'privacy@allgood-app.example';
 
 export default function PrivacyPage() {
   return (
@@ -18,7 +18,7 @@ export default function PrivacyPage() {
       <article className="mx-auto max-w-3xl space-y-6">
         <header>
           <Link href="/" className="text-xs font-semibold text-primary hover:underline">
-            ← Back to Relay
+            ← Back to allgood?
           </Link>
           <h1 className="mt-2 text-3xl font-bold tracking-tight">
             Privacy Policy &amp; India DPDP Notice
@@ -33,7 +33,7 @@ export default function PrivacyPage() {
             1. Itemized Notice &amp; Consent (DPDP Rule 3)
           </h2>
           <p>
-            Before creating an account, Relay shows an itemized notice explaining exactly what
+            Before creating an account, allgood? shows an itemized notice explaining exactly what
             personal data is collected and why:
           </p>
           <ul className="list-disc space-y-1 pl-5">
@@ -52,7 +52,7 @@ export default function PrivacyPage() {
           </ul>
           <p>
             Where registered Consent Managers become interoperable under{' '}
-            <strong className="text-foreground">Rule 4</strong>, Relay will accept standard
+            <strong className="text-foreground">Rule 4</strong>, allgood? will accept standard
             consent-withdrawal instructions submitted through our Privacy &amp; Grievance channel.
           </p>
         </section>
@@ -122,7 +122,7 @@ export default function PrivacyPage() {
             4. Personal Data Breach Notification (Rule 7)
           </h2>
           <p>
-            If a personal data breach occurs, Relay notifies affected users without delay through
+            If a personal data breach occurs, allgood? notifies affected users without delay through
             in-app banners, contact details, and{' '}
             <Link href="/status" className="font-medium text-primary hover:underline">
               System Status
@@ -137,7 +137,7 @@ export default function PrivacyPage() {
             5. Children&apos;s Data &amp; 18+ Eligibility (Rules 10–12)
           </h2>
           <p>
-            Relay accounts are currently restricted to individuals aged <strong className="text-foreground">18 and older</strong>{' '}
+            allgood? accounts are currently restricted to individuals aged <strong className="text-foreground">18 and older</strong>{' '}
             until verifiable parental consent (Rule 10) and verified lawful guardianship (Rule 11)
             workflows are formally integrated. Accounts reported as belonging to minors without
             required verification will be suspended and erased promptly.

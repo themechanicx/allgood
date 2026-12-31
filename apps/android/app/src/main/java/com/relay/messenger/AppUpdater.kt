@@ -21,8 +21,11 @@ object AppUpdater {
     private const val PREFS_NAME = "relay_updater_prefs"
     private const val KEY_CACHED_VERSION_CODE = "cached_version_code"
     private const val KEY_CACHED_SHA256 = "cached_sha256"
-    private const val MANIFEST_URL = "https://relay-two-woad.vercel.app/app-version"
-    private const val ALLOWED_APK_PREFIX = "https://github.com/themechanicx/relay/releases/"
+    private const val MANIFEST_URL = "https://allgood-chat.vercel.app/app-version"
+    private val ALLOWED_APK_PREFIXES = listOf(
+        "https://github.com/themechanicx/allgood/releases/",
+        "https://github.com/themechanicx/relay/releases/"
+    )
     private const val UPDATES_DIR_NAME = "updates"
     private const val APK_FILE_NAME = "relay-update.apk"
     private const val TMP_FILE_NAME = "relay-update.apk.tmp"
@@ -148,7 +151,7 @@ object AppUpdater {
                     readTimeout = 10_000
                     instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("User-Agent", "RelayAndroid/${BuildConfig.VERSION_NAME}")
+                    setRequestProperty("User-Agent", "AllGoodAndroid/${BuildConfig.VERSION_NAME}")
                 }
                 val code = conn.responseCode
                 if (code != HttpURLConnection.HTTP_OK) {
@@ -185,7 +188,7 @@ object AppUpdater {
                     remoteCode <= 0 ||
                     remoteVersion.isBlank() ||
                     remoteVersion.length > 32 ||
-                    !remoteUrl.startsWith(ALLOWED_APK_PREFIX) ||
+                    !ALLOWED_APK_PREFIXES.any { remoteUrl.startsWith(it) } ||
                     !SHA256_REGEX.matches(remoteSha) ||
                     remoteSize !in MIN_APK_BYTES..MAX_APK_BYTES
                 ) {
@@ -262,7 +265,7 @@ object AppUpdater {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "RelayAndroid/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("User-Agent", "AllGoodAndroid/${BuildConfig.VERSION_NAME}")
             }
             val code = conn.responseCode
             if (code in 300..399) {

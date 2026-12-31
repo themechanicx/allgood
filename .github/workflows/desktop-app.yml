@@ -20,15 +20,15 @@ jobs:
           - os: windows-latest
             platform: windows
             script: dist:win
-            artifact: Relay-Windows-Desktop
+            artifact: AllGood-Windows-Desktop
           - os: macos-latest
             platform: macos
             script: dist:mac
-            artifact: Relay-macOS-Desktop
+            artifact: AllGood-macOS-Desktop
           - os: ubuntu-latest
             platform: ubuntu
             script: dist:linux
-            artifact: Relay-Linux-Desktop
+            artifact: AllGood-Linux-Desktop
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -71,17 +71,17 @@ jobs:
           mkdir -p desktop/release-assets
           ls -la desktop/dist/
           if [ "${{ matrix.platform }}" = "windows" ]; then
-            cp desktop/dist/Relay-Windows-Setup.exe desktop/release-assets/
-            cp desktop/dist/Relay-Windows-Portable.exe desktop/release-assets/
-            [ -f desktop/dist/Relay-Windows-Setup.exe.blockmap ] && cp desktop/dist/Relay-Windows-Setup.exe.blockmap desktop/release-assets/
+            cp desktop/dist/AllGood-Windows-Setup.exe desktop/release-assets/
+            cp desktop/dist/AllGood-Windows-Portable.exe desktop/release-assets/
+            [ -f desktop/dist/AllGood-Windows-Setup.exe.blockmap ] && cp desktop/dist/AllGood-Windows-Setup.exe.blockmap desktop/release-assets/
             [ -f desktop/dist/latest.yml ] && cp desktop/dist/latest.yml desktop/release-assets/
           elif [ "${{ matrix.platform }}" = "macos" ]; then
-            cp desktop/dist/Relay-macOS.dmg desktop/release-assets/
-            [ -f desktop/dist/Relay-macOS.zip ] && cp desktop/dist/Relay-macOS.zip desktop/release-assets/
-            [ -f desktop/dist/Relay-macOS.zip.blockmap ] && cp desktop/dist/Relay-macOS.zip.blockmap desktop/release-assets/
+            cp desktop/dist/AllGood-macOS.dmg desktop/release-assets/
+            [ -f desktop/dist/AllGood-macOS.zip ] && cp desktop/dist/AllGood-macOS.zip desktop/release-assets/
+            [ -f desktop/dist/AllGood-macOS.zip.blockmap ] && cp desktop/dist/AllGood-macOS.zip.blockmap desktop/release-assets/
             [ -f desktop/dist/latest-mac.yml ] && cp desktop/dist/latest-mac.yml desktop/release-assets/
           else
-            cp desktop/dist/Relay-Linux.AppImage desktop/release-assets/
+            cp desktop/dist/AllGood-Linux.AppImage desktop/release-assets/
             [ -f desktop/dist/latest-linux.yml ] && cp desktop/dist/latest-linux.yml desktop/release-assets/
           fi
           ls -lh desktop/release-assets/
@@ -101,8 +101,8 @@ jobs:
           set -euo pipefail
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" \
-              --title "Relay ${RELEASE_TAG}" \
-              --notes "Official Relay desktop (Windows, macOS, Linux) and Android APK releases with automatic updates." \
+              --title "allgood? ${RELEASE_TAG}" \
+              --notes "Official allgood? desktop (Windows, macOS, Linux) and Android APK releases with automatic updates." \
               --latest || true
           fi
           gh release upload "$RELEASE_TAG" desktop/release-assets/* --clobber

@@ -9,7 +9,7 @@ const resultsDir = path.resolve(currentDir, '../test-results');
 const ECHO_BOT_REPLY_RE =
   /Got it! Real-time delivery looks solid|Echo Bot checking in|Message received loud and clear|Typing indicators and instant sync|Still here and listening/i;
 
-test.describe.serial('Relay Full Suite E2E', () => {
+test.describe.serial('allgood? Full Suite E2E', () => {
   let contextA: BrowserContext;
   let contextB: BrowserContext;
   let pageA: Page;
@@ -202,7 +202,7 @@ test.describe.serial('Relay Full Suite E2E', () => {
     }
   });
 
-  test('creating a zero-signup Relay Room allows an anonymous guest to join and chat', async ({
+  test('creating a zero-signup allgood? Room allows an anonymous guest to join and chat', async ({
     browser,
   }) => {
     const hostCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -301,11 +301,11 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await pageA.getByRole('button', { name: 'Add story' }).click();
     const storyDialog = pageA.getByRole('dialog', { name: 'New story' });
     await expect(storyDialog).toBeVisible();
-    await storyDialog.getByPlaceholder('Type your update...').fill('Relay M2 Story!');
+    await storyDialog.getByPlaceholder('Type your update...').fill('allgood? M2 Story!');
     await storyDialog.getByRole('button', { name: 'Post story' }).click();
     await expect(storyDialog).toBeHidden();
     await pageA.getByRole('button', { name: /My story/i }).click();
-    await expect(pageA.getByRole('dialog', { name: /story/i }).getByText('Relay M2 Story!')).toBeVisible();
+    await expect(pageA.getByRole('dialog', { name: /story/i }).getByText('allgood? M2 Story!')).toBeVisible();
     await pageA.getByRole('button', { name: 'Close story viewer' }).click();
     await rail.getByRole('button', { name: /^Chats/i }).click();
 
@@ -313,10 +313,10 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await pageA.getByRole('button', { name: 'New conversation' }).click();
     await pageA.getByRole('menuitem', { name: 'New channel' }).click();
     const chDialog = pageA.getByRole('dialog', { name: 'New broadcast channel' });
-    await chDialog.getByPlaceholder('Product Updates').fill('Relay E2E News');
+    await chDialog.getByPlaceholder('Product Updates').fill('allgood? E2E News');
     await chDialog.getByPlaceholder('product_updates').fill(`e2e_news_${Date.now().toString().slice(-6)}`);
     await chDialog.getByRole('button', { name: 'Create channel' }).click();
-    await expect(pageA.locator('main').getByRole('heading', { name: 'Relay E2E News' })).toBeVisible({ timeout: 10_000 });
+    await expect(pageA.locator('main').getByRole('heading', { name: 'allgood? E2E News' })).toBeVisible({ timeout: 10_000 });
     await pageA.locator('main').getByPlaceholder(/Broadcast an update/i).fill('Hello subscribers!');
     await pageA.locator('main form button[type="submit"]').click();
     await expect(pageA.locator('main').getByText('Hello subscribers!')).toBeVisible();
@@ -359,7 +359,7 @@ test.describe.serial('Relay Full Suite E2E', () => {
     await expect(hub).toBeVisible();
 
     // 1. Create Bot
-    await hub.getByPlaceholder('Display name').fill('Relay Ops Bot');
+    await hub.getByPlaceholder('Display name').fill('allgood? Ops Bot');
     await hub.getByPlaceholder('bot_handle').fill(`ops_${Date.now().toString().slice(-6)}`);
     await hub.getByRole('button', { name: /Create bot/i }).click();
     await expect(hub.getByText(/shown once/i)).toBeVisible({ timeout: 10_000 });
@@ -380,10 +380,10 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await expect(hub).toBeVisible();
     }
     await hub.getByRole('tab', { name: /Business/i }).click();
-    await hub.getByPlaceholder('Item name').fill('Relay Pro Mug');
+    await hub.getByPlaceholder('Item name').fill('allgood? Pro Mug');
     await hub.getByPlaceholder('₹').fill('399');
     await hub.getByRole('button', { name: /^Add$/ }).click();
-    await expect(hub.getByText('Relay Pro Mug')).toBeVisible({ timeout: 10_000 });
+    await expect(hub.getByText('allgood? Pro Mug')).toBeVisible({ timeout: 10_000 });
   });
 
   test('Phone-first signup, DesktopNavRail sections, filter chips, unregistered invite & auto-connect', async ({
@@ -416,14 +416,14 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await expect(pA.getByRole('button', { name: /Unread/ })).toBeVisible();
       await expect(pA.getByRole('button', { name: 'Groups', exact: true })).toBeVisible();
 
-      // Case 2: Unregistered friend B -> shows "Not on Relay yet" invite card
+      // Case 2: Unregistered friend B -> shows "Not on allgood? yet" invite card
       await pA.getByRole('button', { name: 'New conversation' }).click();
       await pA.getByRole('menuitem', { name: 'New chat' }).click();
       const dialogA = pA.getByRole('dialog', { name: 'New chat' });
       await expect(dialogA).toBeVisible();
       await dialogA.getByLabel('Friend phone number').fill(phoneB);
       await dialogA.getByRole('button', { name: /Find & Add Contact/i }).click();
-      await expect(dialogA.getByText('Not on Relay yet')).toBeVisible({ timeout: 10_000 });
+      await expect(dialogA.getByText('Not on allgood? yet')).toBeVisible({ timeout: 10_000 });
       await expect(dialogA.getByRole('button', { name: 'Copy link' }).first()).toBeVisible();
       await expect(dialogA.getByRole('link', { name: 'Send SMS' })).toBeVisible();
       await expect(dialogA.getByRole('link', { name: 'WhatsApp' })).toBeVisible();
@@ -444,7 +444,7 @@ test.describe.serial('Relay Full Suite E2E', () => {
       // Case 1: Searching registered phone B from A now finds B immediately
       await dialogA.getByLabel('Friend phone number').fill(phoneB);
       await dialogA.getByRole('button', { name: /Find & Add Contact/i }).click();
-      await expect(dialogA.getByText(/Already in your contacts|Found & added on Relay/i)).toBeVisible({
+      await expect(dialogA.getByText(/Already in your contacts|Found & added on allgood?/i)).toBeVisible({
         timeout: 10_000,
       });
 
@@ -466,7 +466,7 @@ test.describe.serial('Relay Full Suite E2E', () => {
       await pA.getByRole('button', { name: /Chat Backup/i }).click();
       const backupDlg = pA.getByRole('dialog', { name: /Chat Backup/i });
       await expect(backupDlg).toBeVisible();
-      await expect(backupDlg.getByText('Permanently synced to Relay Cloud')).toBeVisible();
+      await expect(backupDlg.getByText('Permanently synced to allgood? Cloud')).toBeVisible();
       await backupDlg.getByRole('button', { name: /Back Up Now/i }).click();
       await expect(backupDlg.getByText(/Not backed up yet/)).toBeHidden({ timeout: 10_000 });
       await pA.keyboard.press('Escape');

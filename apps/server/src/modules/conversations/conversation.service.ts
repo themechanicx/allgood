@@ -214,7 +214,7 @@ export function createConversationService({
       throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
     }
     if (conv.isEphemeralRoom && conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
-      throw new HttpError(410, 'ROOM_EXPIRED', 'This Relay Room has expired');
+      throw new HttpError(410, 'ROOM_EXPIRED', 'This allgood? Room has expired');
     }
     return conv;
   }
@@ -1227,7 +1227,7 @@ export function createConversationService({
       throw new HttpError(404, 'NOT_FOUND', 'Invite link is invalid or expired');
     }
     if (conv.isEphemeralRoom && conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
-      throw new HttpError(410, 'ROOM_EXPIRED', 'This Relay Room has expired');
+      throw new HttpError(410, 'ROOM_EXPIRED', 'This allgood? Room has expired');
     }
     if (conv.members.some((m) => m.userId.toString() === actorHex)) {
       return { status: 'joined', conversation: await toDTO(conv, actorHex) };

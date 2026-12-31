@@ -1,7 +1,7 @@
 (function () {
   var currentCall = {
     callId: '',
-    callerName: 'Relay Caller',
+    callerName: 'allgood? Caller',
     kind: 'audio',
     convId: '',
     userId: '',
@@ -33,7 +33,7 @@
 
   function monogram(name) {
     var clean = String(name || '').trim();
-    if (!clean) return 'R';
+    if (!clean) return 'A';
     var parts = clean.split(/\s+/).slice(0, 2);
     return parts.map(function (part) { return part.charAt(0).toUpperCase(); }).join('');
   }
@@ -42,7 +42,7 @@
     window.RelayCallPopup.onCallData(function (data) {
       currentCall = Object.assign({}, currentCall, data || {});
       var isVideo = currentCall.kind === 'video';
-      var displayName = currentCall.callerName || 'Relay Caller';
+      var displayName = currentCall.callerName || 'allgood? Caller';
       callerNameEl.textContent = displayName;
       avatarEl.textContent = monogram(displayName);
       kindLabelEl.textContent = isVideo ? 'Video' : 'Voice';

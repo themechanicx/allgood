@@ -303,7 +303,7 @@ export function createPushService(config: PushConfig): PushService {
       title: payload.title,
       body: payload.body,
       url: payload.url,
-      tag: payload.tag ?? 'relay',
+      tag: payload.tag ?? 'allgood',
       callId: payload.callId ?? '',
       callerName: payload.callerName ?? '',
       conversationId: payload.conversationId ?? '',
@@ -438,10 +438,10 @@ export function createPushService(config: PushConfig): PushService {
   async function sendTestPush(userId: string): Promise<PushTestResult> {
     return sendPayloadToUser(userId, {
       type: 'test',
-      title: 'Relay Test Alert',
+      title: 'allgood? Test Alert',
       body: 'Closed-app call & message alerts are active on this device.',
       url: '/chat',
-      tag: 'relay-test',
+      tag: 'allgood-test',
       urgency: 'high',
       ttl: 60,
     });

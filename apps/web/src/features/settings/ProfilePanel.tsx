@@ -58,7 +58,7 @@ export function ProfilePanel({ onEditProfile }: { onEditProfile: () => void }) {
     const url = typeof window !== 'undefined' ? `${window.location.origin}/signup?ref=${user.id}` : '';
     if (typeof navigator !== 'undefined' && navigator.share) {
       void navigator
-        .share({ title: `Connect with ${user.name} on Relay`, url })
+        .share({ title: `Connect with ${user.name} on allgood?`, url })
         .catch(() => undefined);
     } else {
       handleCopy('Invite link', url);
@@ -96,7 +96,7 @@ export function ProfilePanel({ onEditProfile }: { onEditProfile: () => void }) {
         {user.bio ? <p className="mt-1 max-w-xs text-xs text-foreground/80">{user.bio}</p> : null}
       </div>
 
-      {/* 3 Quick Action Pills matching the Relay Profile mockup */}
+      {/* 3 Quick Action Pills matching the allgood? Profile mockup */}
       <div className="grid w-full grid-cols-3 gap-2">
         <button
           type="button"

@@ -23,7 +23,7 @@ object NotificationChannels {
             "Incoming Calls",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Full-screen Relay voice and video calls"
+            description = "Full-screen allgood? voice and video calls"
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 500, 250, 500, 250, 500)
@@ -42,7 +42,7 @@ object NotificationChannels {
             "Messages & Alerts",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "New Relay messages and missed call alerts"
+            description = "New allgood? messages and missed call alerts"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 180, 90, 180)
             setSound(messageSoundUri, messageAudioAttrs)
@@ -53,7 +53,7 @@ object NotificationChannels {
             "Background Call Connection",
             NotificationManager.IMPORTANCE_MIN
         ).apply {
-            description = "Keeps Relay connected so incoming calls ring immediately"
+            description = "Keeps allgood? connected so incoming calls ring immediately"
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)

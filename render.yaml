@@ -1,8 +1,8 @@
-# Render Blueprint for the Relay API & Socket.IO server.
+# Render Blueprint for the allgood? API & Socket.IO server.
 # Free tier note: sleeps after 15 minutes of inactivity (~50s cold start).
 services:
   - type: web
-    name: relay-server
+    name: allgood-server
     runtime: node
     plan: free
     region: oregon # Change to frankfurt/singapore/ohio if closer to your users.

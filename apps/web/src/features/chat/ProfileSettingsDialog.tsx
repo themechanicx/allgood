@@ -718,7 +718,7 @@ export function ProfileSettingsDialog({
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   maxLength={160}
-                  placeholder="Hey there, I'm on Relay"
+                  placeholder="Hey there, I'm on allgood?"
                 />
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -950,7 +950,7 @@ export function ProfileSettingsDialog({
               {qrOpen ? (
                 <div className="mt-3 flex flex-col items-center gap-2 border-t border-border/60 pt-3">
                   {qrDataUrl ? (
-                    <img src={qrDataUrl} alt="My Relay contact QR code" className="size-40 rounded-lg border border-border bg-white p-1" />
+                    <img src={qrDataUrl} alt="My allgood? contact QR code" className="size-40 rounded-lg border border-border bg-white p-1" />
                   ) : (
                     <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
                   )}
@@ -982,8 +982,8 @@ export function ProfileSettingsDialog({
                   <p className="text-xs text-muted-foreground">
                     {nativeDiag?.isNative
                       ? nativeDiag.connected
-                        ? 'Connected via Relay native background service (no browser push service needed).'
-                        : 'Connecting to Relay native background service for calls and messages…'
+                        ? 'Connected via allgood? native background service (no browser push service needed).'
+                        : 'Connecting to allgood? native background service for calls and messages…'
                       : pushStatus === 'enabled'
                         ? `Alerts enabled${serverSubCount !== null ? ` · ${serverSubCount} synced ${serverSubCount === 1 ? 'device' : 'devices'}` : ''}.`
                         : pushStatus === 'unconfigured'
@@ -992,7 +992,7 @@ export function ProfileSettingsDialog({
                             ? 'Blocked in browser — tap the lock icon in your address bar → Permissions → Allow Notifications, then reload.'
                             : pushStatus === 'unsupported'
                               ? 'Not supported in this browser.'
-                              : 'Get notified when Relay is closed or in the background.'}
+                              : 'Get notified when allgood? is closed or in the background.'}
                   </p>
                 </div>
                 {nativeDiag?.isNative ? (
@@ -1036,7 +1036,7 @@ export function ProfileSettingsDialog({
               {!nativeDiag?.isNative && pushStatus === 'enabled' ? (
                 <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
                   <p className="text-[11px] text-muted-foreground">
-                    On Android, set Relay/Chrome battery to &quot;Unrestricted&quot; for reliable closed-app rings.
+                    On Android, set allgood?/Chrome battery to &quot;Unrestricted&quot; for reliable closed-app rings.
                   </p>
                   <Button
                     type="button"
@@ -1089,7 +1089,7 @@ export function ProfileSettingsDialog({
                     size="sm"
                     onClick={() => {
                       window.RelayNative?.triggerDelayedTestCall?.(5000);
-                      toast.info('Lock your phone now — Relay will ring full-screen in 5 seconds!');
+                      toast.info('Lock your phone now — allgood? will ring full-screen in 5 seconds!');
                     }}
                     className="h-7 gap-1.5 text-xs"
                   >
@@ -1165,7 +1165,7 @@ export function ProfileSettingsDialog({
               ) : (
                 <div className="border-t border-border/60 pt-2">
                   <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
-                    You are running Relay in a browser/old app. Install the latest Relay Android APK
+                    You are running allgood? in a browser/old app. Install the latest allgood? Android APK
                     on this phone to receive full-screen ringing calls when the app is closed.
                   </p>
                 </div>
@@ -1179,7 +1179,7 @@ export function ProfileSettingsDialog({
                     <p className="text-sm font-medium text-foreground">App updates</p>
                     <p className="text-xs text-muted-foreground">
                       {nativeUpdate?.currentVersion
-                        ? `Relay v${nativeUpdate.currentVersion} · `
+                        ? `allgood? v${nativeUpdate.currentVersion} · `
                         : ''}
                       {nativeUpdate?.status === 'checking'
                         ? 'Checking for updates…'
@@ -1708,7 +1708,7 @@ export function ProfileSettingsDialog({
                             const cred = (await navigator.credentials.create({
                               publicKey: {
                                 challenge: toBuf(opts.challenge),
-                                rp: { name: 'Relay' },
+                                rp: { name: 'allgood?' },
                                 user: {
                                   id: new TextEncoder().encode(opts.userId).slice(0, 32),
                                   name: opts.userName,
@@ -1980,7 +1980,7 @@ export function ProfileSettingsDialog({
                     onClick={() => {
                       if (
                         !window.confirm(
-                          'Permanently delete your Relay account? This action cannot be undone.',
+                          'Permanently delete your allgood? account? This action cannot be undone.',
                         )
                       ) {
                         return;

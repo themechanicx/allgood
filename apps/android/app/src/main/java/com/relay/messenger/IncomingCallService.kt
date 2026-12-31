@@ -22,7 +22,7 @@ class IncomingCallService : Service() {
         }
 
         val callId = intent?.getStringExtra(EXTRA_CALL_ID) ?: return START_NOT_STICKY
-        val callerName = intent.getStringExtra(EXTRA_CALLER_NAME).orEmpty().ifBlank { "Relay Caller" }
+        val callerName = intent.getStringExtra(EXTRA_CALLER_NAME).orEmpty().ifBlank { "allgood? Caller" }
         val kind = intent.getStringExtra(EXTRA_KIND).orEmpty().ifBlank { "audio" }
         val convId = intent.getStringExtra(EXTRA_CONVERSATION_ID).orEmpty()
         val userId = intent.getStringExtra(EXTRA_USER_ID).orEmpty()

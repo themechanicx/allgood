@@ -9,13 +9,8 @@ import { Conversation } from '../modules/conversations/conversation.model.js';
 import type { ConversationService } from '../modules/conversations/conversation.service.js';
 import { User } from '../modules/users/user.model.js';
 import { conversationRoom, createSocketEmitter, userRoom } from './emitter.js';
-import type {
-  AppServer,
-  AppSocket,
-  PresenceDisconnectResult,
-  PresenceService,
-  RealtimeEmitter,
-} from './types.js';
+import type { AppServer, AppSocket, PresenceDisconnectResult, PresenceService, RealtimeEmitter } from './types.js';
+import { getAllowedWebOrigins } from '../lib/origins.js';
 
 export interface SocketHandlerContext {
   userId: string;
@@ -53,10 +48,11 @@ async function disconnectPresence(
 }
 
 export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer {
+  const allowedOrigins = getAllowedWebOrigins(deps.webOrigin);
   const io: AppServer = new Server(httpServer, {
     maxHttpBufferSize: 128 * 1024,
     cors: {
-      origin: deps.webOrigin,
+      origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
       credentials: true,
     },
   });

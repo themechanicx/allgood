@@ -228,13 +228,13 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
             pushService.notifyUser(recipientId, {
               type: 'call_invite',
               title: `Incoming ${call.kind} call`,
-              body: `${initiator?.name ?? 'Someone'} is calling you on Relay`,
+              body: `${initiator?.name ?? 'Someone'} is calling you on allgood?`,
               url: `/chat/${call.conversationId}?incomingCall=${encodeURIComponent(call.callId)}`,
               tag: `call-${call.callId}`,
               urgency: 'high',
               ttl: 60,
               callId: call.callId,
-              callerName: initiator?.name ?? 'Relay Caller',
+              callerName: initiator?.name ?? 'allgood? Caller',
               conversationId: call.conversationId,
               kind: call.kind,
               userId: recipientId,
@@ -259,7 +259,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
               url: `/chat/${call.conversationId}`,
               tag: `call-${call.callId}`,
               callId: call.callId,
-              callerName: initiator?.name ?? 'Relay Caller',
+              callerName: initiator?.name ?? 'allgood? Caller',
               conversationId: call.conversationId,
               kind: call.kind,
               urgency: 'normal',
@@ -371,10 +371,10 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
           await pushService.notifyUser(recipientId, {
             type: 'message',
             title: isLocked
-              ? 'Relay'
+              ? 'allgood?'
               : conv.type === 'group'
-                ? (conv.name ?? 'Relay group')
-                : (sender?.name ?? 'Relay'),
+                ? (conv.name ?? 'allgood? group')
+                : (sender?.name ?? 'allgood?'),
             body: hidePreview
               ? 'New message'
               : conv.type === 'group'
@@ -474,7 +474,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     }, 15_000);
     reminderTimer.unref?.();
 
-    logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Relay server listening');
+    logger.info({ port: config.PORT, env: config.NODE_ENV }, 'allgood? server listening');
   } catch (err) {
     bot?.stop();
     callService?.stopAllTimers();

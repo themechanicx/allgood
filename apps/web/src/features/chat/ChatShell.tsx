@@ -274,7 +274,7 @@ export function ChatShell({ children }: ChatShellProps) {
         return;
       }
 
-      // On /chat home screen (Chats tab), require double Back press within 2s to exit Relay.
+      // On /chat home screen (Chats tab), require double Back press within 2s to exit allgood?.
       if (
         !hasActiveConversation &&
         window.location.pathname === '/chat' &&
@@ -286,7 +286,7 @@ export function ChatShell({ children }: ChatShellProps) {
         }
         lastBackPressRef.current = now;
         window.history.pushState({ ...(window.history.state ?? {}), relayRoot: true }, '');
-        toast.info('Press back again to exit Relay');
+        toast.info('Press back again to exit allgood?');
       }
     };
 
@@ -326,7 +326,7 @@ export function ChatShell({ children }: ChatShellProps) {
         >
           <Bell className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="truncate font-medium">
-            Turn on call &amp; message alerts when Relay is closed
+            Turn on call &amp; message alerts when allgood? is closed
           </span>
           <button
             type="button"

@@ -744,7 +744,7 @@ export function createUserRouter({
     asyncHandler(async (req, res) => {
       if (!req.userId) throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       const built = await buildUserBackupPayload(req.userId);
-      res.setHeader('Content-Disposition', 'attachment; filename="relay-backup.json"');
+      res.setHeader('Content-Disposition', 'attachment; filename="allgood-backup.json"');
       res.status(200).json(built.payload);
     }),
   );

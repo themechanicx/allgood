@@ -1,13 +1,13 @@
-export const RELEASE_TAG = 'v1.1.0';
-export const RELEASE_PAGE_URL = 'https://github.com/themechanicx/relay/releases/latest';
+export const RELEASE_TAG = 'v1.2.0';
+export const RELEASE_PAGE_URL = 'https://github.com/themechanicx/allgood/releases/latest';
 
 export const DOWNLOAD_LINKS = {
-  androidApk: 'https://github.com/themechanicx/relay/releases/latest/download/Relay-Android.apk',
+  androidApk: 'https://github.com/themechanicx/allgood/releases/latest/download/AllGood-Android.apk',
   windowsSetup:
-    'https://github.com/themechanicx/relay/releases/latest/download/Relay-Windows-Setup.exe',
+    'https://github.com/themechanicx/allgood/releases/latest/download/AllGood-Windows-Setup.exe',
   windowsPortable:
-    'https://github.com/themechanicx/relay/releases/latest/download/Relay-Windows-Portable.exe',
-  macDmg: 'https://github.com/themechanicx/relay/releases/latest/download/Relay-macOS.dmg',
+    'https://github.com/themechanicx/allgood/releases/latest/download/AllGood-Windows-Portable.exe',
+  macDmg: 'https://github.com/themechanicx/allgood/releases/latest/download/AllGood-macOS.dmg',
   linuxAppImage:
-    'https://github.com/themechanicx/relay/releases/latest/download/Relay-Linux.AppImage',
+    'https://github.com/themechanicx/allgood/releases/latest/download/AllGood-Linux.AppImage',
 } as const;

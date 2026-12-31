@@ -3,8 +3,11 @@ import { NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 
 const MANIFEST_SOURCE_URL =
-  'https://github.com/themechanicx/relay/releases/latest/download/android-update.json';
-const ALLOWED_APK_PREFIX = 'https://github.com/themechanicx/relay/releases/';
+  'https://github.com/themechanicx/allgood/releases/latest/download/android-update.json';
+const ALLOWED_APK_PREFIXES = [
+  'https://github.com/themechanicx/allgood/releases/',
+  'https://github.com/themechanicx/relay/releases/',
+];
 const SHA256_REGEX = /^[a-f0-9]{64}$/;
 const CACHE_TTL_MS = 3 * 60 * 1000;
 
@@ -35,7 +38,10 @@ function validateAndroidManifest(raw: unknown): ValidatedAndroidUpdate | null {
   if (typeof versionName !== 'string' || !versionName.trim() || versionName.trim().length > 32) {
     return null;
   }
-  if (typeof apkUrl !== 'string' || !apkUrl.startsWith(ALLOWED_APK_PREFIX)) {
+  if (
+    typeof apkUrl !== 'string' ||
+    !ALLOWED_APK_PREFIXES.some((prefix) => apkUrl.startsWith(prefix))
+  ) {
     return null;
   }
   if (typeof sha256 !== 'string' || !SHA256_REGEX.test(sha256.trim().toLowerCase())) {

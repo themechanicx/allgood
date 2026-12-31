@@ -22,13 +22,13 @@ describe('E2EE Web Crypto primitives (ECDH P-256 + HKDF-SHA256 + AES-256-GCM)', 
     const p1 = await encryptE2eeMessage({
       myPrivateKey: alice.privateKey,
       peerPublicKeyJwk: bobPub,
-      plaintext: 'Top secret Relay message',
+      plaintext: 'Top secret allgood? message',
       aad,
     });
     const p2 = await encryptE2eeMessage({
       myPrivateKey: alice.privateKey,
       peerPublicKeyJwk: bobPub,
-      plaintext: 'Top secret Relay message',
+      plaintext: 'Top secret allgood? message',
       aad,
     });
     expect(p1.ivB64).not.toBe(p2.ivB64);
@@ -41,7 +41,7 @@ describe('E2EE Web Crypto primitives (ECDH P-256 + HKDF-SHA256 + AES-256-GCM)', 
       payload: p1,
       aad,
     });
-    expect(decBob).toBe('Top secret Relay message');
+    expect(decBob).toBe('Top secret allgood? message');
 
     // Sender can also decrypt own sent message using peer public key
     const decAlice = await decryptE2eeMessage({
@@ -50,7 +50,7 @@ describe('E2EE Web Crypto primitives (ECDH P-256 + HKDF-SHA256 + AES-256-GCM)', 
       payload: p1,
       aad,
     });
-    expect(decAlice).toBe('Top secret Relay message');
+    expect(decAlice).toBe('Top secret allgood? message');
   });
 
   it('rejects tampered ciphertext, mismatched AAD, and wrong recipient key', async () => {

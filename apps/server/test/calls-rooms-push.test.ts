@@ -31,7 +31,7 @@ function waitForEvent<T>(socket: TestSocket, event: keyof ServerToClientEvents):
   });
 }
 
-describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
+describe('WebRTC calls, allgood? Rooms, and Web Push routes', () => {
   const cleanups: Array<() => Promise<void>> = [];
 
   afterEach(async () => {
@@ -290,7 +290,7 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
     }
   });
 
-  it('creates zero-signup Relay Rooms with passcode, guest join, cleanup, and push subscription routes', async () => {
+  it('creates zero-signup allgood? Rooms with passcode, guest join, cleanup, and push subscription routes', async () => {
     const { app, registerUser } = await boot();
 
     const created = await request(app)
@@ -464,7 +464,7 @@ describe('WebRTC calls, Relay Rooms, and Web Push routes', () => {
 
     const payload = await receivedEvent;
     expect(payload.type).toBe('test');
-    expect(payload.title).toBe('Relay Test Alert');
+    expect(payload.title).toBe('allgood? Test Alert');
 
     // Verify clearPendingCall suppresses replay on reconnect and emits call_dismiss to active streams.
     const pushService = app.locals.pushService as {

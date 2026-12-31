@@ -164,7 +164,7 @@ export function createRoomService({
       throw new HttpError(404, 'NOT_FOUND', 'Room not found');
     }
     if (conv.expiresAt && conv.expiresAt.getTime() <= Date.now()) {
-      throw new HttpError(410, 'ROOM_EXPIRED', 'This Relay Room has expired');
+      throw new HttpError(410, 'ROOM_EXPIRED', 'This allgood? Room has expired');
     }
     return conv;
   }
@@ -173,7 +173,7 @@ export function createRoomService({
     const conv = await findActiveRoom(code);
     return {
       code: conv.roomCode!,
-      name: conv.name ?? 'Relay Room',
+      name: conv.name ?? 'allgood? Room',
       memberCount: conv.members.length,
       requiresPasscode: Boolean(conv.roomPasscodeHash),
       expiresAt: conv.expiresAt!.toISOString(),
@@ -245,7 +245,7 @@ export function createRoomService({
     return {
       room: {
         code: finalConv.roomCode!,
-        name: finalConv.name ?? 'Relay Room',
+        name: finalConv.name ?? 'allgood? Room',
         memberCount: finalConv.members.length,
         requiresPasscode: Boolean(finalConv.roomPasscodeHash),
         expiresAt: finalConv.expiresAt!.toISOString(),

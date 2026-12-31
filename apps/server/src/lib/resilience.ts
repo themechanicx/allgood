@@ -128,7 +128,7 @@ export function requireFeatureEnabled(flag: FeatureFlagName): RequestHandler {
       res.status(503).json({
         error: {
           code: 'FEATURE_DISABLED',
-          message: 'Relay is temporarily in maintenance mode. Please retry shortly.',
+          message: 'allgood? is temporarily in maintenance mode. Please retry shortly.',
         },
       });
       return;

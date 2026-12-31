@@ -307,7 +307,7 @@ export function DpdpRightsSection() {
                   {policy.privacyContact.email}
                 </a>
               ) : (
-                'privacy@relay-app.example'
+                'privacy@allgood-app.example'
               )}{' '}
               (SLA {policy?.privacyContact.grievanceSlaDays ?? 30}d)
             </span>

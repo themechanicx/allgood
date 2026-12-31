@@ -19,7 +19,7 @@ async function register(
   return { id: res.body.user.id as string, token: res.body.accessToken as string };
 }
 
-describe('King Feature Trio: Zero-Leak Vault, Relay Live Dub, Family Scam Shield', () => {
+describe('King Feature Trio: Zero-Leak Vault, allgood? Live Dub, Family Scam Shield', () => {
   it('enforces Zero-Leak Vault view budgets, redacted URLs, no forwarding, capture lock & remote Kill Switch', async () => {
     const events: Array<{ event: string }> = [];
     const { app } = makeApp({

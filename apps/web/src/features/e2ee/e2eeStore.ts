@@ -174,7 +174,7 @@ export async function encryptForPeer(params: {
   >(`/api/keys/users/${encodeURIComponent(params.peerUserId)}`);
   const peerKey = peerKeys[0];
   if (!peerKey) {
-    throw new Error('Recipient has not initialized an encryption key yet. Ask them to open Relay.');
+    throw new Error('Recipient has not initialized an encryption key yet. Ask them to open allgood?.');
   }
   const aad = `${params.conversationId}|${params.myUserId}|${params.clientId}|v1`;
   const blob = await encryptE2eeMessage({

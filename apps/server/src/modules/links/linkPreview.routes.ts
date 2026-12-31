@@ -24,7 +24,7 @@ function pinnedGet(
     maxBytes: MAX_BYTES,
     requireHtml: true,
     headers: {
-      'User-Agent': 'RelayBot/1.0 (+https://relay-two-woad.vercel.app)',
+      'User-Agent': 'AllGoodBot/1.0 (+https://allgood-chat.vercel.app)',
       Accept: 'text/html,application/xhtml+xml',
     },
   });

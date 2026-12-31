@@ -23,14 +23,14 @@ function downloadIcs(link: CallLinkDTO, joinUrl: string) {
   const ics = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Relay//CallLink//EN',
+    'PRODID:-//AllGood//CallLink//EN',
     'BEGIN:VEVENT',
-    `UID:${link.id}@relay`,
+    `UID:${link.id}@allgood`,
     `DTSTAMP:${fmt(new Date())}`,
     `DTSTART:${fmt(start)}`,
     `DTEND:${fmt(end)}`,
     `SUMMARY:${link.title.replace(/\n/g, ' ')}`,
-    `DESCRIPTION:Join Relay ${link.kind} call: ${joinUrl}`,
+    `DESCRIPTION:Join allgood? ${link.kind} call: ${joinUrl}`,
     `URL:${joinUrl}`,
     'END:VEVENT',
     'END:VCALENDAR',
@@ -39,7 +39,7 @@ function downloadIcs(link: CallLinkDTO, joinUrl: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `relay-call-${link.code}.ics`;
+  a.download = `allgood-call-${link.code}.ics`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

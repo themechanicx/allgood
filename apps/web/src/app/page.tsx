@@ -45,7 +45,7 @@ const capabilities = [
   },
   {
     icon: Languages,
-    title: 'Relay Live Dub',
+    title: 'allgood? Live Dub',
     description:
       'Real-time translated captions and voice dubbing across languages so conversations flow without barriers.',
   },
@@ -120,7 +120,7 @@ export default function HomePage() {
         {/* Editorial Minimal Hero */}
         <section className="flex w-full max-w-3xl flex-col items-center pt-16 pb-14 text-center sm:pt-24 sm:pb-16">
           <span className="inline-flex items-center rounded-full border border-border bg-card px-3 py-1 font-mono text-[11px] font-medium tracking-wide text-muted-foreground">
-            Relay · Encrypted Real-Time Messaging
+            allgood? · Encrypted Real-Time Messaging
           </span>
 
           <h1 className="mt-6 text-balance text-4xl font-semibold tracking-tight text-foreground sm:text-5xl lg:text-[3.5rem] lg:leading-[1.08]">
@@ -136,7 +136,7 @@ export default function HomePage() {
           <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5">
             <a
               href={DOWNLOAD_LINKS.windowsSetup}
-              download="Relay-Windows-Setup.exe"
+              download="AllGood-Windows-Setup.exe"
               className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <Monitor className="size-3.5 shrink-0" aria-hidden="true" />
@@ -144,7 +144,7 @@ export default function HomePage() {
             </a>
             <a
               href={DOWNLOAD_LINKS.androidApk}
-              download="Relay-Android.apk"
+              download="AllGood-Android.apk"
               className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <Smartphone className="size-3.5 shrink-0" aria-hidden="true" />
@@ -172,7 +172,7 @@ export default function HomePage() {
               id="download-heading"
               className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl"
             >
-              Download Relay
+              Download allgood?
             </h2>
             <p className="mt-2 max-w-xl text-sm text-muted-foreground sm:text-base">
               One account across phone and desktop. Install directly — no app store gates.
@@ -192,7 +192,7 @@ export default function HomePage() {
               <span className="size-2.5 rounded-full bg-border" />
               <span className="size-2.5 rounded-full bg-border" />
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground">Relay Desktop</span>
+            <span className="font-mono text-[11px] text-muted-foreground">allgood? Desktop</span>
             <span className="w-10" />
           </div>
 
@@ -274,7 +274,7 @@ export default function HomePage() {
               <div className="flex flex-col gap-0.5 px-2 pb-3">
                 {[
                   {
-                    name: 'Team Relay',
+                    name: 'Team allgood?',
                     sub: 'Desktop build v1.0 is ready.',
                     time: '2:14 PM',
                     badge: '2',
@@ -375,7 +375,7 @@ export default function HomePage() {
                   </span>
                   <div className="min-w-0 flex-1 leading-tight">
                     <div className="truncate text-[11px] font-semibold text-foreground">
-                      Relay-Windows-Setup.exe
+                      AllGood-Windows-Setup.exe
                     </div>
                     <div className="text-[9px] text-muted-foreground">
                       Windows x64 · Direct release
@@ -455,7 +455,7 @@ export default function HomePage() {
       {/* Minimal Footer */}
       <footer className="border-t border-border/70 py-7 pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] pb-[max(1.75rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 text-center text-xs text-muted-foreground sm:flex-row sm:text-left">
-          <p className="font-medium text-foreground">Relay® · The Communication Network</p>
+          <p className="font-medium text-foreground">allgood? · The Communication Network</p>
           <nav aria-label="Footer links" className="flex flex-wrap items-center justify-center gap-5">
             <Link href="/download" className="transition-colors hover:text-foreground">
               Download
@@ -470,7 +470,7 @@ export default function HomePage() {
               Terms
             </Link>
             <a
-              href="https://github.com/themechanicx/relay"
+              href="https://github.com/themechanicx/allgood"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 transition-colors hover:text-foreground"

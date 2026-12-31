@@ -45,7 +45,7 @@ export async function translateText(
         }
       }
     } catch {
-      // Fall back to Relay server zero-key translation route.
+      // Fall back to allgood? server zero-key translation route.
     }
   }
 

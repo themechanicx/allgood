@@ -20,7 +20,7 @@ object RelayPushDispatcher {
                 IncomingCallManager.startIncomingCall(
                     context = context,
                     callId = data["callId"].orEmpty().ifBlank { "call-${System.currentTimeMillis()}" },
-                    callerName = data["callerName"].orEmpty().ifBlank { "Relay Caller" },
+                    callerName = data["callerName"].orEmpty().ifBlank { "allgood? Caller" },
                     kind = data["kind"].orEmpty().ifBlank { "audio" },
                     convId = data["conversationId"].orEmpty(),
                     userId = data["userId"].orEmpty(),
@@ -41,7 +41,7 @@ object RelayPushDispatcher {
                     showMessageNotification(
                         context = context,
                         title = data["title"].orEmpty().ifBlank { "Missed call" },
-                        body = data["body"].orEmpty().ifBlank { "Missed call on Relay" },
+                        body = data["body"].orEmpty().ifBlank { "Missed call on allgood?" },
                         path = data["url"].orEmpty().ifBlank { "/chat" },
                         tag = data["tag"].orEmpty().ifBlank { "missed-call" }
                     )
@@ -52,7 +52,7 @@ object RelayPushDispatcher {
                 if (type != "test" && MainActivity.isInForeground) return
                 showMessageNotification(
                     context = context,
-                    title = data["title"].orEmpty().ifBlank { "Relay" },
+                    title = data["title"].orEmpty().ifBlank { "allgood?" },
                     body = data["body"].orEmpty().ifBlank { "New message" },
                     path = data["url"].orEmpty().ifBlank { "/chat" },
                     tag = data["tag"].orEmpty().ifBlank { "relay-msg" }
@@ -71,7 +71,7 @@ object RelayPushDispatcher {
         val safePath = if (path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\")) path else "/chat"
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(MainActivity.EXTRA_NAV_URL, "https://relay-two-woad.vercel.app$safePath")
+            putExtra(MainActivity.EXTRA_NAV_URL, "${MainActivity.RELAY_ORIGIN}$safePath")
         }
         val pending = PendingIntent.getActivity(
             context,

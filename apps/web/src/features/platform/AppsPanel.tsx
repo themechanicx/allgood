@@ -67,12 +67,12 @@ export function AppsPanel({ onOpenStudio }: { onOpenStudio: () => void }) {
         ))}
       </div>
 
-      {/* Dark emerald hero card mirroring the Relay Apps mockup */}
+      {/* Dark emerald hero card mirroring the allgood? Apps mockup */}
       <div className="relay-splash-bg overflow-hidden rounded-2xl p-4 text-white shadow-sm">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <p className="text-[11px] font-medium text-[#9BF6BA]">Relay Apps</p>
-            <h2 className="mt-0.5 text-base font-bold leading-snug">Do more inside Relay</h2>
+            <p className="text-[11px] font-medium text-[#9BF6BA]">allgood? Apps</p>
+            <h2 className="mt-0.5 text-base font-bold leading-snug">Do more inside allgood?</h2>
             <p className="mt-1 text-xs leading-relaxed text-[#d3f6e0]">
               Discover useful tools, bots, business catalogs, and sandboxed mini apps.
             </p>

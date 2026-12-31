@@ -1,7 +1,7 @@
 {
-  "name": "relay-desktop",
-  "version": "1.1.0",
-  "description": "Relay Desktop Client (Windows, macOS, Linux)",
+  "name": "allgood-desktop",
+  "version": "1.2.0",
+  "description": "allgood? Desktop Client (Windows, macOS, Linux)",
   "main": "src/main.cjs",
   "private": true,
   "scripts": {
@@ -17,12 +17,12 @@
   },
   "build": {
     "appId": "com.relay.messenger",
-    "productName": "Relay",
+    "productName": "AllGood",
     "publish": [
       {
         "provider": "github",
         "owner": "themechanicx",
-        "repo": "relay",
+        "repo": "allgood",
         "releaseType": "release"
       }
     ],
@@ -36,8 +36,9 @@
     ],
     "protocols": [
       {
-        "name": "Relay Protocol",
+        "name": "allgood? Protocol",
         "schemes": [
+          "allgood",
           "relay"
         ]
       }
@@ -61,27 +62,27 @@
       "signAndEditExecutable": false
     },
     "nsis": {
-      "artifactName": "Relay-Windows-Setup.exe",
+      "artifactName": "AllGood-Windows-Setup.exe",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Relay"
+      "shortcutName": "AllGood"
     },
     "portable": {
-      "artifactName": "Relay-Windows-Portable.exe"
+      "artifactName": "AllGood-Windows-Portable.exe"
     },
     "mac": {
       "target": [
         "dmg",
         "zip"
       ],
-      "artifactName": "Relay-macOS.${ext}",
+      "artifactName": "AllGood-macOS.${ext}",
       "icon": "assets/icon.png",
       "category": "public.app-category.social-networking"
     },
     "dmg": {
-      "artifactName": "Relay-macOS.dmg"
+      "artifactName": "AllGood-macOS.dmg"
     },
     "linux": {
       "target": [
@@ -91,7 +92,7 @@
       "category": "Network"
     },
     "appImage": {
-      "artifactName": "Relay-Linux.AppImage"
+      "artifactName": "AllGood-Linux.AppImage"
     }
   },
   "dependencies": {

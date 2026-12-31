@@ -100,7 +100,7 @@ export function CallsPanel() {
         const title =
           item.conversationType === 'group'
             ? item.conversationName || 'Group call'
-            : item.peer?.name || 'Relay user';
+            : item.peer?.name || 'allgood? user';
         const subtitle =
           item.status === 'completed'
             ? `${item.direction === 'outgoing' ? 'Outgoing' : 'Incoming'} · ${formatDuration(item.durationSec)}`

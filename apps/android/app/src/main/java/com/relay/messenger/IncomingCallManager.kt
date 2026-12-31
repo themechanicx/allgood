@@ -72,7 +72,7 @@ object IncomingCallManager {
         userId: String,
         rejectToken: String
     ): Pair<android.app.Notification, Intent> {
-        val safeCaller = callerName.ifBlank { "Relay Caller" }
+        val safeCaller = callerName.ifBlank { "allgood? Caller" }
         val safeKind = kind.ifBlank { "audio" }
 
         val fullScreenIntent = Intent(context, IncomingCallActivity::class.java).apply {
@@ -116,7 +116,7 @@ object IncomingCallManager {
         )
 
         val callerPerson = Person.Builder().setName(safeCaller).setImportant(true).build()
-        val label = if (safeKind == "video") "Incoming Relay video call" else "Incoming Relay voice call"
+        val label = if (safeKind == "video") "Incoming allgood? video call" else "Incoming allgood? voice call"
 
         val notification = NotificationCompat.Builder(context, NotificationChannels.CALLS_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)

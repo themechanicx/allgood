@@ -433,7 +433,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `relay-${getConversationTitle(conversation, meId).replace(/[^a-z0-9-_]+/gi, '_')}.txt`;
+    a.download = `allgood-${getConversationTitle(conversation, meId).replace(/[^a-z0-9-_]+/gi, '_')}.txt`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -541,12 +541,12 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         return `<div class="msg ${cls}"><div class="meta"><b>${who}</b> · ${ts}</div><div>${body}</div></div>`;
       })
       .join('\n');
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} — Relay Export</title><style>body{font-family:system-ui,sans-serif;background:#e8f5ec;margin:0;padding:24px;color:#111}h1{color:#075e54}.msg{max-width:680px;margin:8px 0;padding:10px 14px;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}.msg.out{background:#dcf8c6;margin-left:auto}.meta{font-size:11px;color:#555;margin-bottom:4px}</style></head><body><h1>${esc(title)}</h1>${rows}</body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} — allgood? Export</title><style>body{font-family:system-ui,sans-serif;background:#e8f5ec;margin:0;padding:24px;color:#111}h1{color:#075e54}.msg{max-width:680px;margin:8px 0;padding:10px 14px;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}.msg.out{background:#dcf8c6;margin-left:auto}.meta{font-size:11px;color:#555;margin-bottom:4px}</style></head><body><h1>${esc(title)}</h1>${rows}</body></html>`;
     const blob = new Blob([html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `relay-${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.html`;
+    a.download = `allgood-${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.html`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast.success('HTML chat export downloaded');
@@ -1121,7 +1121,7 @@ export function ChatWorkspace({ conversationId }: ChatWorkspaceProps) {
         <DialogContent className="sm:max-w-xs">
           <DialogHeader>
             <DialogTitle>Remind me</DialogTitle>
-            <DialogDescription>Pick when Relay should send you a reminder alert.</DialogDescription>
+            <DialogDescription>Pick when allgood? should send you a reminder alert.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             <Button

@@ -717,7 +717,7 @@ export function ConversationList() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-card">
-      {/* Header: Mobile shows Relay® logo + actions; Desktop shows active section heading + actions */}
+      {/* Header: Mobile shows allgood? logo + actions; Desktop shows active section heading + actions */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <Link

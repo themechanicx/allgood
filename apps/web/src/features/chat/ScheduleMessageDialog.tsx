@@ -82,7 +82,7 @@ export function ScheduleMessageDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Schedule message</DialogTitle>
-          <DialogDescription>Relay will deliver this message automatically.</DialogDescription>
+          <DialogDescription>allgood? will deliver this message automatically.</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">

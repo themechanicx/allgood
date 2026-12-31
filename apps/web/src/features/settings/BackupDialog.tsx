@@ -217,7 +217,7 @@ export function BackupDialog({
                 <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                 <p>
                   Demo accounts auto-delete after 24 hours. Create a phone or email account to keep
-                  all chats and contacts permanently saved in Relay Cloud.
+                  all chats and contacts permanently saved in allgood? Cloud.
                 </p>
               </div>
             ) : (
@@ -225,7 +225,7 @@ export function BackupDialog({
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#075E54] dark:text-[#25D366]" aria-hidden="true" />
                 <div>
                   <p className="font-semibold text-[#075E54] dark:text-[#25D366]">
-                    Permanently synced to Relay Cloud
+                    Permanently synced to allgood? Cloud
                   </p>
                   <p className="mt-0.5 text-muted-foreground">
                     Signing out and signing back in with the same phone number or email restores all

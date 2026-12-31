@@ -45,7 +45,7 @@ export default function StatusPage() {
       const json = (await resp.json()) as ReadinessPayload;
       setData(json);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach Relay status endpoint');
+      setError(err instanceof Error ? err.message : 'Unable to reach allgood? status endpoint');
       setData(null);
     } finally {
       setLoading(false);
@@ -64,14 +64,14 @@ export default function StatusPage() {
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <Link href="/" className="text-xs font-semibold text-primary hover:underline">
-              ← Back to Relay
+              ← Back to allgood?
             </Link>
             <h1 className="mt-2 flex items-center gap-2 text-2xl font-bold tracking-tight">
               <Activity className="size-6 text-primary" aria-hidden="true" />
               System Status
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Live readiness of Relay&apos;s API, MongoDB, Redis, and operator feature flags.
+              Live readiness of allgood?&apos;s API, MongoDB, Redis, and operator feature flags.
             </p>
           </div>
           <button

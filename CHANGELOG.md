@@ -28,7 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 - **Zero-Leak Vault**: Thumb-Spotlight Peek canvas, dynamic forensic watermark, view budgets, expiry timers, capture alerts with auto-lock, and anytime remote kill switch.
-- **Relay Live Dub**: 15-language bilingual call captions + TTS voice dubbing over `RTCDataChannel`/Socket.IO with Redis-cached translation.
+- **allgood? Live Dub**: 15-language bilingual call captions + TTS voice dubbing over `RTCDataChannel`/Socket.IO with Redis-cached translation.
 - **Family Scam Shield**: EN + Hinglish Digital Arrest/OTP/UPI/phishing analyzer, unknown-caller screen-share block, and Family Guardian alerts.
 
 ## [1.4.0] - 2026-12-28

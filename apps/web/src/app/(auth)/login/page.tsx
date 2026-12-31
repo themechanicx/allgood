@@ -198,7 +198,7 @@ export default function LoginPage() {
       <div className="mb-6 flex flex-col items-center text-center">
         <BrandMark size="md" className="mb-4" />
         <h1 className="text-2xl font-bold tracking-tight text-foreground">Welcome Back</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Sign in to continue to Relay</p>
+        <p className="mt-1 text-sm text-muted-foreground">Sign in to continue to allgood?</p>
       </div>
 
       {formError ? (
@@ -376,12 +376,12 @@ export default function LoginPage() {
       </div>
 
       <p className="mt-5 text-center text-[11px] leading-relaxed text-muted-foreground">
-        By continuing, you agree to Relay&apos;s Terms of Service and Privacy Policy.
+        By continuing, you agree to allgood?&apos;s Terms of Service and Privacy Policy.
       </p>
 
       <div className="mt-5 flex flex-col gap-2.5 border-t border-border pt-4 text-center text-sm">
         <p className="text-muted-foreground">
-          New to Relay?{' '}
+          New to allgood?{' '}
           <Link href="/signup" className="font-semibold text-primary hover:underline">
             Create an account
           </Link>

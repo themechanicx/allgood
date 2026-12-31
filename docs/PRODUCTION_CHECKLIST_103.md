@@ -1,6 +1,6 @@
 # 103-Item Production Readiness Checklist — Relay
 
-Audit of **Relay** against *103 Things Developers Should Know Before Shipping to Production* (VikasBuilds, reviewed 29 November 2026).
+Audit of **allgood?** against *103 Things Developers Should Know Before Shipping to Production* (VikasBuilds, reviewed 29 November 2026).
 
 Legend:
 - **PASS** — Implemented and verified by automated tests / live deployment checks.
@@ -106,7 +106,7 @@ Legend:
 | # | Check | Status | Relay Evidence / Location |
 | --- | --- | --- | --- |
 | 76 | Email SPF + DKIM | N/A | No transactional email sender configured (auth uses password/phone/Google/passkeys). |
-| 77 | Stripe Webhooks | N/A | Relay is currently free with no paid billing or Stripe integration. |
+| 77 | Stripe Webhooks | N/A | allgood? is currently free with no paid billing or Stripe integration. |
 | 78 | Failed Payments | N/A | No paid subscriptions yet. |
 | 79 | Refunds | N/A | No paid subscriptions yet. |
 | 80 | Proration | N/A | No paid subscriptions yet. |

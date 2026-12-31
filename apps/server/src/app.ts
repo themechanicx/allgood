@@ -9,6 +9,7 @@ import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import { createErrorHandler } from './lib/errors.js';
 import { createLogger, httpLogSerializers } from './lib/logger.js';
+import { getAllowedWebOrigins } from './lib/origins.js';
 import { rateLimit } from './lib/rateLimit.js';
 import { CircuitBreaker, getFeatureFlags, requireFeatureEnabled } from './lib/resilience.js';
 import { createStorageService, type StorageService } from './lib/storage.js';
@@ -200,9 +201,10 @@ export function createApp(deps: AppDeps): express.Express {
       hsts: isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
     }),
   );
+  const allowedOrigins = getAllowedWebOrigins(webOrigin);
   app.use(
     cors({
-      origin: webOrigin,
+      origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],

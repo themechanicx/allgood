@@ -152,7 +152,7 @@ function SignupFormInner() {
         <p className="mt-1 text-sm text-muted-foreground">
           {refParam
             ? 'Your friend invited you — sign up to connect right away.'
-            : 'Join Relay with your phone number in seconds.'}
+            : 'Join allgood? with your phone number in seconds.'}
         </p>
       </div>
 
@@ -311,7 +311,7 @@ function SignupFormInner() {
               className="mt-0.5 size-3.5 shrink-0 accent-primary"
             />
             <span>
-              I consent to Relay processing my account details for messaging and calling as described above.
+              I consent to allgood? processing my account details for messaging and calling as described above.
             </span>
           </label>
           <label className="flex cursor-pointer items-start gap-2 text-foreground">
@@ -383,7 +383,7 @@ function SignupFormInner() {
       </p>
 
       <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground">
-        By continuing, you agree to Relay&apos;s{' '}
+        By continuing, you agree to allgood?&apos;s{' '}
         <Link href="/terms" className="font-medium text-primary hover:underline">
           Terms of Service
         </Link>{' '}

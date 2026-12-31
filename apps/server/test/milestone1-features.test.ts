@@ -153,9 +153,9 @@ describe('Milestone 1: sessions, blocks, reports, forwarding, privacy, rich mess
     const patchRes = await request(app)
       .patch('/api/users/me')
       .set('Authorization', `Bearer ${bob.token}`)
-      .send({ bio: 'Building Relay', privacy: { showLastSeen: 'nobody', sendReadReceipts: false } })
+      .send({ bio: 'Building allgood?', privacy: { showLastSeen: 'nobody', sendReadReceipts: false } })
       .expect(200);
-    expect(patchRes.body.bio).toBe('Building Relay');
+    expect(patchRes.body.bio).toBe('Building allgood?');
     expect(patchRes.body.privacy.showLastSeen).toBe('nobody');
 
     const abRes = await request(app)

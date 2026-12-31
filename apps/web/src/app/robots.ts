@@ -1,6 +1,6 @@
 import type { MetadataRoute } from 'next';
 
-const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://relay-two-woad.vercel.app').replace(
+const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://allgood-chat.vercel.app').replace(
   /\/$/,
   '',
 );

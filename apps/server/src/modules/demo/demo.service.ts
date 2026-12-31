@@ -130,7 +130,7 @@ export function createDemoService({
       conversationId: directConvId,
       senderId: friendId,
       clientId: crypto.randomUUID(),
-      text: 'Hey! Welcome to Relay 👋',
+      text: 'Hey! Welcome to allgood? 👋',
       type: 'text',
     });
     await messageService.create({

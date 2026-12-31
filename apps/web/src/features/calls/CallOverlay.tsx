@@ -589,7 +589,7 @@ export function CallOverlay() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `relay-call-${Date.now()}.webm`;
+        a.download = `allgood-call-${Date.now()}.webm`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 3000);
         toast.success('Call recording downloaded');
@@ -1260,7 +1260,7 @@ export function CallOverlay() {
                     setMoreOpen(false);
                     setLiveDubOpen((v) => !v);
                   }}
-                  aria-label="Relay Live Dub translation"
+                  aria-label="allgood? Live Dub translation"
                   className={cn(
                     'flex flex-col items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-medium transition-colors',
                     liveDubActive || liveDubOpen
