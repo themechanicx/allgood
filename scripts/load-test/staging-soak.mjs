@@ -405,22 +405,30 @@ async function runReadOnlyPreflight() {
 }
 
 async function terminateChildGracefully(child) {
-  if (!child || child.exitCode !== null) return { exitCode: child?.exitCode ?? null, ms: 0 };
+  if (!child || child.exitCode !== null) {
+    return { exitCode: child?.exitCode ?? null, signal: child?.signalCode ?? null, ms: 0 };
+  }
   const t0 = performance.now();
-  const exitP = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
+  const exitP = new Promise((resolve) =>
+    child.once('exit', (code, signal) => resolve({ code, signal })),
+  );
   child.kill('SIGTERM');
-  const exitCode = await Promise.race([
+  const outcome = await Promise.race([
     exitP,
-    new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 10_000)),
+    new Promise((resolve) => setTimeout(() => resolve({ code: 'TIMEOUT', signal: null }), 10_000)),
   ]);
-  if (exitCode === 'TIMEOUT') {
+  if (outcome.code === 'TIMEOUT') {
     try {
       child.kill('SIGKILL');
     } catch {
       // ignore
     }
   }
-  return { exitCode, ms: Math.round((performance.now() - t0) * 100) / 100 };
+  return {
+    exitCode: outcome.code,
+    signal: outcome.signal,
+    ms: Math.round((performance.now() - t0) * 100) / 100,
+  };
 }
 
 async function runRedisRecoveryCheck(redisUrl, runId, proxy, nodeA, nodeB) {
@@ -928,11 +936,14 @@ async function main() {
         token: failPair.a.token,
         clientIp: failPair.a.ip,
       });
-      const peerOnline = Boolean(
-        (convListA.json?.conversations ?? [])
-          .find((c) => c.id === failPair.convId)
-          ?.members?.find((m) => m.id === failPair.b.id)?.online,
+      const convList = Array.isArray(convListA.json)
+        ? convListA.json
+        : (convListA.json?.conversations ?? []);
+      const targetConv = convList.find((c) => c.id === failPair.convId);
+      const targetMember = targetConv?.members?.find(
+        (m) => (m.user?.id ?? m.id) === failPair.b.id,
       );
+      const peerOnline = Boolean(targetMember?.user?.online ?? targetMember?.online);
 
       sockAFailover.emit('call:end', { callId: failoverCallId });
 
@@ -963,13 +974,22 @@ async function main() {
       });
       const postRestartDelivered = await postRestartMsgP;
 
+      const shutdownOk =
+        shutdownResult.exitCode === 0 ||
+        (process.platform === 'win32' && shutdownResult.signal === 'SIGTERM');
+
       checks.replicaRestartAndFailover = {
         ok:
-          shutdownResult.exitCode === 0 &&
+          shutdownOk &&
           survivingCall.json?.call?.callId === failoverCallId &&
           peerOnline &&
           postRestartDelivered === true,
+        terminationMode:
+          process.platform === 'win32'
+            ? 'win32-abrupt-terminate-sigterm'
+            : 'posix-graceful-sigterm',
         nodeAGracefulExitCode: shutdownResult.exitCode,
+        nodeASignal: shutdownResult.signal,
         nodeAGracefulShutdownMs: shutdownResult.ms,
         activeCallPreservedOnNodeB: survivingCall.json?.call?.callId === failoverCallId,
         siblingPresencePreservedOnNodeB: peerOnline,
