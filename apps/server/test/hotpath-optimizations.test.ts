@@ -7,6 +7,18 @@ import pino from 'pino';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as webpush from 'web-push';
+
+const { mockSendNotification } = vi.hoisted(() => ({
+  mockSendNotification: vi.fn().mockResolvedValue({ statusCode: 201, body: '', headers: {} }),
+}));
+vi.mock('web-push', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('web-push')>();
+  return {
+    ...actual,
+    sendNotification: mockSendNotification,
+  };
+});
 import { createApp } from '../src/app.js';
 import { connectDb, disconnectDb } from '../src/db.js';
 import { acquireRedisLease } from '../src/lib/resilience.js';
@@ -458,5 +470,441 @@ describe('Stage 6.5 Phase 1 hot-path optimizations regression tests', () => {
     const id2 = h2.headers['x-allgood-instance'] as string;
     expect(id2).toMatch(/^[0-9a-f]{8}$/);
     expect(id2).not.toBe(id1);
+
+    // Verify /api/status also returns X-AllGood-Instance & runtime.instanceId
+    const s1 = await request(app1).get('/api/status').expect(200);
+    expect(s1.headers['x-allgood-instance']).toBe(id1);
+    expect(s1.body.runtime.instanceId).toBe(id1);
+
+    // Verify degraded /api/health/ready (503 when redis.ping rejects) still exposes instanceId telemetry
+    const downRedis = Object.assign(Object.create(redis), {
+      ping: vi.fn().mockRejectedValue(new Error('redis unreachable')),
+    });
+    const degradedApp = createApp({
+      redis: downRedis as never,
+      jwtAccessSecret: ACCESS_SECRET,
+      jwtRefreshSecret: REFRESH_SECRET,
+      isProd: false,
+      instanceId: 'deadbeef',
+    });
+    const degRes = await request(degradedApp).get('/api/health/ready').expect(503);
+    expect(degRes.headers['x-allgood-instance']).toBe('deadbeef');
+    expect(degRes.body.runtime.instanceId).toBe('deadbeef');
+    expect(degRes.body.ok).toBe(false);
+    expect(degRes.body.status).toBe('degraded');
+  });
+
+  it('rolls back call state on Redis pipeline partial failures and still finalizes cleanly on delete errors', async () => {
+    const logger = pino({ level: 'silent' });
+    const presence = createPresenceService(redis as never);
+    const storage = createStorageService({ signingSecret: REFRESH_SECRET });
+    const emitted: Array<{ userId: string; event: string; payload: unknown }> = [];
+    const emitter: RealtimeEmitter = {
+      toUser(userId, event, payload) {
+        emitted.push({ userId, event, payload });
+      },
+      toConversation() {},
+      async joinConversation() {},
+      async leaveConversation() {},
+    };
+    const messageService = createMessageService({ storage, emitter });
+
+    let failNextPipelineError: Error | null = null;
+    const origPipeline = redis.pipeline.bind(redis);
+    const wrappedRedis = new Proxy(redis, {
+      get(target, prop, receiver) {
+        if (prop === 'pipeline') {
+          return (...args: unknown[]) => {
+            const pipe = origPipeline(...(args as []));
+            const origExec = pipe.exec.bind(pipe);
+            pipe.exec = async () => {
+              const results = await origExec();
+              if (failNextPipelineError) {
+                const err = failNextPipelineError;
+                failNextPipelineError = null;
+                if (results && results.length > 0) {
+                  results[results.length - 1] = [err, null];
+                  return results;
+                }
+                return [[err, null]];
+              }
+              return results;
+            };
+            return pipe;
+          };
+        }
+        const val = Reflect.get(target, prop, receiver);
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+    });
+
+    const callService = createCallService({
+      redis: wrappedRedis as never,
+      emitter,
+      messageService,
+      presence,
+      storage,
+    });
+    const app = createApp({
+      redis: redis as never,
+      emitter,
+      presence,
+      storage,
+      callService,
+      messageService,
+      logger,
+      jwtAccessSecret: ACCESS_SECRET,
+      jwtRefreshSecret: REFRESH_SECRET,
+      isProd: false,
+    });
+
+    try {
+      const suffix = `${Date.now().toString(36)}-pipe`;
+      const alice = await signup(app, `pipe-a-${suffix}@example.test`, 'Alice');
+      const bob = await signup(app, `pipe-b-${suffix}@example.test`, 'Bob');
+      const convRes = await request(app)
+        .post('/api/conversations/direct')
+        .set('Authorization', `Bearer ${alice.token}`)
+        .send({ userId: bob.user.id });
+      expect([200, 201]).toContain(convRes.status);
+      const convId = convRes.body.id as string;
+
+      // 1. Partial failure during persistNewCallState must roll back call:conv + call:data and emit no call:incoming
+      failNextPipelineError = new Error('READONLY You cannot write against a read only replica');
+      await expect(callService.inviteOrJoin(alice.user.id, convId, 'audio')).rejects.toThrow(
+        /READONLY/,
+      );
+      expect(emitted.filter((e) => e.event === 'call:incoming')).toHaveLength(0);
+      expect(await redis.get(`call:conv:${convId}`)).toBeNull();
+      expect(await redis.keys('call:data:*')).toHaveLength(0);
+
+      // Recovery: immediate retry succeeds cleanly
+      const inv = await callService.inviteOrJoin(alice.user.id, convId, 'audio');
+      expect(inv.ok).toBe(true);
+      if (!inv.ok) return;
+      const callId = inv.call.callId;
+      emitted.length = 0;
+
+      // 2. Partial failure during persistAcceptedCallState must reject without emitting joined/dismiss or corrupting call:data
+      const dataBeforeAccept = await redis.get(`call:data:${callId}`);
+      failNextPipelineError = new Error('READONLY accept failure');
+      await expect(callService.acceptOrJoin(bob.user.id, callId)).rejects.toThrow(/READONLY/);
+      expect(emitted.filter((e) => e.event === 'call:participant-joined')).toHaveLength(0);
+      expect(emitted.filter((e) => e.event === 'call:dismiss')).toHaveLength(0);
+      expect(await redis.get(`call:data:${callId}`)).toBe(dataBeforeAccept);
+
+      // Retry accept succeeds
+      const acc = await callService.acceptOrJoin(bob.user.id, callId);
+      expect(acc.ok).toBe(true);
+      emitted.length = 0;
+
+      // 3. Partial failure in deleteCallRecord during leave must still emit call:ended and persist 1 history message
+      failNextPipelineError = new Error('ECONNRESET');
+      await expect(callService.leave(alice.user.id, callId)).resolves.toBeUndefined();
+      expect(emitted.some((e) => e.event === 'call:ended')).toBe(true);
+      expect(await Message.countDocuments({ conversationId: convId, type: 'call' })).toBe(1);
+      expect(await redis.get(`call:conv:${convId}`)).toBeNull();
+      expect(await redis.get(`call:data:${callId}`)).toBeNull();
+    } finally {
+      callService.stopAllTimers();
+      await presence.cleanupInstance();
+    }
+  });
+
+  it('converges safely under concurrent invite, accept, leave, and expired ring sweep races', async () => {
+    const logger = pino({ level: 'silent' });
+    const presence = createPresenceService(redis as never);
+    const storage = createStorageService({ signingSecret: REFRESH_SECRET });
+    const emitter: RealtimeEmitter = {
+      toUser() {},
+      toConversation() {},
+      async joinConversation() {},
+      async leaveConversation() {},
+    };
+    const messageService = createMessageService({ storage, emitter });
+    const callService = createCallService({
+      redis: redis as never,
+      emitter,
+      messageService,
+      presence,
+      storage,
+    });
+    const app = createApp({
+      redis: redis as never,
+      emitter,
+      presence,
+      storage,
+      callService,
+      messageService,
+      logger,
+      jwtAccessSecret: ACCESS_SECRET,
+      jwtRefreshSecret: REFRESH_SECRET,
+      isProd: false,
+    });
+
+    try {
+      const suffix = `${Date.now().toString(36)}-race`;
+      const alice = await signup(app, `race-a-${suffix}@example.test`, 'Alice');
+      const bob = await signup(app, `race-b-${suffix}@example.test`, 'Bob');
+      const convRes = await request(app)
+        .post('/api/conversations/direct')
+        .set('Authorization', `Bearer ${alice.token}`)
+        .send({ userId: bob.user.id });
+      expect([200, 201]).toContain(convRes.status);
+      const convId = convRes.body.id as string;
+
+      // 1. Simultaneous inviteOrJoin from both peers must converge to a single shared callId
+      const [invA, invB] = await Promise.all([
+        callService.inviteOrJoin(alice.user.id, convId, 'audio'),
+        callService.inviteOrJoin(bob.user.id, convId, 'audio'),
+      ]);
+      expect(invA.ok).toBe(true);
+      expect(invB.ok).toBe(true);
+      if (!invA.ok || !invB.ok) return;
+      expect(invA.call.callId).toBe(invB.call.callId);
+      const joinedFlags = [invA.joinedExisting, invB.joinedExisting].sort();
+      expect(joinedFlags).toEqual([false, true]);
+      const sharedCallId = invA.call.callId;
+      const active = await callService.getActiveForConversation(convId);
+      expect(active?.participants.map((p) => p.userId).sort()).toEqual(
+        [alice.user.id, bob.user.id].sort(),
+      );
+
+      // Clean up first call
+      await callService.leave(alice.user.id, sharedCallId);
+      expect(await Message.countDocuments({ conversationId: convId, type: 'call' })).toBe(1);
+      expect(await redis.get(`call:conv:${convId}`)).toBeNull();
+
+      // 2. Simultaneous acceptOrJoin + leave + expired ring sweep finalizes at most once with zero orphaned keys
+      const inv2 = await callService.inviteOrJoin(alice.user.id, convId, 'audio');
+      expect(inv2.ok).toBe(true);
+      if (!inv2.ok) return;
+      const callId2 = inv2.call.callId;
+      await redis.zadd('call:ring_deadlines', Date.now() - 10_000, callId2);
+
+      await Promise.all([
+        callService.acceptOrJoin(bob.user.id, callId2),
+        callService.leave(alice.user.id, callId2),
+        callService.sweepExpiredRings(),
+      ]);
+
+      const callHistoryCount = await Message.countDocuments({
+        conversationId: convId,
+        type: 'call',
+      });
+      // First call = 1; second call produces exactly 1 history entry (total = 2)
+      expect(callHistoryCount).toBe(2);
+      expect(await redis.get(`call:conv:${convId}`)).toBeNull();
+      expect(await redis.get(`call:data:${callId2}`)).toBeNull();
+      expect(await redis.zscore('call:ring_deadlines', callId2)).toBeNull();
+    } finally {
+      callService.stopAllTimers();
+      await presence.cleanupInstance();
+    }
+  });
+
+  it('preserves markedUnread clearing and monotonic lastMessage.id under out-of-order concurrent message creation', async () => {
+    const logger = pino({ level: 'silent' });
+    const storage = createStorageService({ signingSecret: REFRESH_SECRET });
+    const emitter: RealtimeEmitter = {
+      toUser() {},
+      toConversation() {},
+      async joinConversation() {},
+      async leaveConversation() {},
+    };
+    const messageService = createMessageService({ storage, emitter });
+    const app = createApp({
+      redis: redis as never,
+      emitter,
+      storage,
+      messageService,
+      logger,
+      jwtAccessSecret: ACCESS_SECRET,
+      jwtRefreshSecret: REFRESH_SECRET,
+      isProd: false,
+    });
+
+    const suffix = `${Date.now().toString(36)}-ooo`;
+    const alice = await signup(app, `ooo-a-${suffix}@example.test`, 'Alice');
+    const bob = await signup(app, `ooo-b-${suffix}@example.test`, 'Bob');
+    const convRes = await request(app)
+      .post('/api/conversations/direct')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ userId: bob.user.id });
+    expect([200, 201]).toContain(convRes.status);
+    const convId = convRes.body.id as string;
+
+    // Set both members markedUnread: true
+    await Conversation.updateOne(
+      { _id: convId },
+      { $set: { 'members.$[].markedUnread': true } },
+    );
+
+    // Force msg1's Conversation.updateOne to wait until msg2 (higher _id) finishes updating lastMessage.id
+    let releaseMsg1!: () => void;
+    const msg1Gate = new Promise<void>((resolve) => {
+      releaseMsg1 = resolve;
+    });
+    let msg1UpdateStarted!: () => void;
+    const msg1StartedPromise = new Promise<void>((resolve) => {
+      msg1UpdateStarted = resolve;
+    });
+
+    const origUpdateOne = Conversation.updateOne.bind(Conversation);
+    let interceptedFirstLastMsgUpdate = false;
+    const updateSpy = vi.spyOn(Conversation, 'updateOne').mockImplementation(((
+      filter: unknown,
+      update: unknown,
+      options: unknown,
+    ) => {
+      const f = filter as Record<string, unknown>;
+      if (!interceptedFirstLastMsgUpdate && '$or' in f) {
+        interceptedFirstLastMsgUpdate = true;
+        msg1UpdateStarted();
+        return msg1Gate.then(() =>
+          origUpdateOne(filter as never, update as never, options as never),
+        ) as unknown as ReturnType<typeof Conversation.updateOne>;
+      }
+      return origUpdateOne(filter as never, update as never, options as never);
+    }) as typeof Conversation.updateOne);
+
+    let msg2Id = '';
+    try {
+      const p1 = messageService.create({
+        conversationId: convId,
+        senderId: alice.user.id,
+        clientId: crypto.randomUUID(),
+        text: 'older-msg-1',
+        type: 'text',
+      });
+      await msg1StartedPromise;
+
+      const msg2 = await messageService.create({
+        conversationId: convId,
+        senderId: bob.user.id,
+        clientId: crypto.randomUUID(),
+        text: 'newer-msg-2',
+        type: 'text',
+      });
+      msg2Id = msg2.message.id;
+
+      // Now release msg1's stale update (matchedCount === 0 on the lastMessage.id <= _id filter)
+      releaseMsg1();
+      await p1;
+    } finally {
+      updateSpy.mockRestore();
+    }
+
+    const convAfterOoo = await Conversation.findById(convId).lean();
+    expect(convAfterOoo?.lastMessage?.id?.toString()).toBe(msg2Id);
+    expect(
+      convAfterOoo?.members.find((m) => m.userId.toString() === alice.user.id)?.markedUnread,
+    ).toBe(false);
+    expect(
+      convAfterOoo?.members.find((m) => m.userId.toString() === bob.user.id)?.markedUnread,
+    ).toBe(false);
+
+    // Mixed-sender burst: lastMessage.id stays max _id and every sender's markedUnread is cleared
+    await Conversation.updateOne(
+      { _id: convId },
+      { $set: { 'members.$[].markedUnread': true } },
+    );
+    const created = await Promise.all([
+      messageService.create({
+        conversationId: convId,
+        senderId: alice.user.id,
+        clientId: crypto.randomUUID(),
+        text: 'burst-1',
+        type: 'text',
+      }),
+      messageService.create({
+        conversationId: convId,
+        senderId: bob.user.id,
+        clientId: crypto.randomUUID(),
+        text: 'burst-2',
+        type: 'text',
+      }),
+      messageService.create({
+        conversationId: convId,
+        senderId: alice.user.id,
+        clientId: crypto.randomUUID(),
+        text: 'burst-3',
+        type: 'text',
+      }),
+      messageService.create({
+        conversationId: convId,
+        senderId: bob.user.id,
+        clientId: crypto.randomUUID(),
+        text: 'burst-4',
+        type: 'text',
+      }),
+      messageService.create({
+        conversationId: convId,
+        senderId: alice.user.id,
+        clientId: crypto.randomUUID(),
+        text: 'burst-5',
+        type: 'text',
+      }),
+    ]);
+    const maxId = created
+      .map((r) => r.message.id)
+      .sort()
+      .at(-1);
+    const convAfterBurst = await Conversation.findById(convId).lean();
+    expect(convAfterBurst?.lastMessage?.id?.toString()).toBe(maxId);
+    expect(convAfterBurst?.members.every((m) => m.markedUnread === false)).toBe(true);
+  });
+
+  it('delivers both native SSE and Web Push when Web Push is enabled (skipDbLookupWhenDisabled never suppresses enabled providers)', async () => {
+    const logger = pino({ level: 'silent' });
+    const vapidKeys = webpush.generateVAPIDKeys();
+    mockSendNotification.mockClear();
+
+    const pushService = createPushService({
+      publicKey: vapidKeys.publicKey,
+      privateKey: vapidKeys.privateKey,
+      subject: 'mailto:audit@example.test',
+      redis: redis as never,
+      instanceId: 'push-on-1',
+      logger,
+    });
+    const app = createApp({
+      redis: redis as never,
+      pushService,
+      logger,
+      jwtAccessSecret: ACCESS_SECRET,
+      jwtRefreshSecret: REFRESH_SECRET,
+      isProd: false,
+    });
+
+    try {
+      expect(pushService.enabled).toBe(true);
+      const user = await signup(app, `sse-on-${Date.now().toString(36)}@example.test`, 'WebPushUser');
+      await pushService.saveSubscription(user.user.id, {
+        endpoint: 'https://push.example.com/enabled-sub-1',
+        keys: { p256dh: 'test-p256dh-enabled', auth: 'test-auth-enabled' },
+      });
+
+      const received: Array<Record<string, string>> = [];
+      const unsub = pushService.subscribeNativeStream(user.user.id, (data) => received.push(data));
+
+      const findSpy = vi.spyOn(User, 'findById');
+      try {
+        await pushService.notifyUser(user.user.id, {
+          type: 'message',
+          title: 'Dual delivery',
+          body: 'Both SSE and Web Push must fire',
+          url: '/chat/enabled',
+        });
+        expect(findSpy).toHaveBeenCalledTimes(1);
+        expect(mockSendNotification).toHaveBeenCalledTimes(1);
+        expect(received.some((e) => e.body === 'Both SSE and Web Push must fire')).toBe(true);
+      } finally {
+        findSpy.mockRestore();
+      }
+      unsub();
+    } finally {
+      await pushService.close?.();
+    }
   });
 });

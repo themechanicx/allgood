@@ -41,6 +41,14 @@ end
 return 0
 `;
 
+const CLAIM_CONV_AND_DATA_LUA = `
+if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
+  redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+  return 1
+end
+return 0
+`;
+
 interface PersistedCall {
   callId: string;
   conversationId: string;
@@ -172,13 +180,76 @@ export function createCallService({
     );
   }
 
+  function assertPipelineOk(
+    results: Array<[Error | null, unknown]> | null,
+    op: string,
+  ): void {
+    if (!results) {
+      throw new Error(`Redis pipeline returned null during ${op}`);
+    }
+    for (const [err] of results) {
+      if (err) {
+        throw err;
+      }
+    }
+  }
+
+  async function clearConvCallPointerIfMatch(
+    conversationId: string,
+    expectedCallId: string,
+  ): Promise<void> {
+    if (!redis) {
+      if (memCallIdByConv.get(conversationId) === expectedCallId) {
+        memCallIdByConv.delete(conversationId);
+      }
+      return;
+    }
+    const convKey = `${REDIS_CALL_CONV_PREFIX}${conversationId}`;
+    if (typeof redis.eval === 'function') {
+      await redis.eval(CLEAR_CONV_CALL_IF_MATCH_LUA, 1, convKey, expectedCallId);
+      return;
+    }
+    const cur = await redis.get(convKey);
+    if (cur === expectedCallId) {
+      await redis.del(convKey);
+    }
+  }
+
+  async function claimConvAndWriteCall(call: PersistedCall): Promise<boolean> {
+    if (!redis) {
+      if (memCallIdByConv.has(call.conversationId)) return false;
+      memCallIdByConv.set(call.conversationId, call.callId);
+      memCallsById.set(call.callId, call);
+      return true;
+    }
+    const convKey = `${REDIS_CALL_CONV_PREFIX}${call.conversationId}`;
+    const dataKey = `${REDIS_CALL_DATA_PREFIX}${call.callId}`;
+    const payload = JSON.stringify(call);
+    if (typeof redis.eval === 'function') {
+      const res = await redis.eval(
+        CLAIM_CONV_AND_DATA_LUA,
+        2,
+        convKey,
+        dataKey,
+        call.callId,
+        payload,
+        String(CALL_TTL_SECONDS),
+      );
+      return Number(res) === 1;
+    }
+    await saveCall(call);
+    const claimed = await claimConvCallId(call.conversationId, call.callId);
+    if (!claimed) {
+      await redis.del(dataKey).catch(() => undefined);
+    }
+    return claimed;
+  }
+
   async function deleteCallRecord(call: PersistedCall): Promise<void> {
     clearLocalRingTimer(call.callId);
     if (!redis) {
       memCallsById.delete(call.callId);
-      if (memCallIdByConv.get(call.conversationId) === call.callId) {
-        memCallIdByConv.delete(call.conversationId);
-      }
+      await clearConvCallPointerIfMatch(call.conversationId, call.callId);
       for (const uid of Object.keys(call.participants)) {
         const s = memCallIdsByUser.get(uid);
         if (s) {
@@ -196,7 +267,6 @@ export function createCallService({
       return;
     }
 
-    const convKey = `${REDIS_CALL_CONV_PREFIX}${call.conversationId}`;
     const pipe = redis.pipeline();
     pipe.del(`${REDIS_CALL_DATA_PREFIX}${call.callId}`);
     pipe.zrem(REDIS_CALL_RING_DEADLINES, call.callId);
@@ -206,12 +276,25 @@ export function createCallService({
     for (const uid of call.invitedIds) {
       pipe.srem(`${REDIS_CALL_PENDING_PREFIX}${uid}`, call.callId);
     }
-    const clearConvPointer =
-      typeof redis.eval === 'function'
-        ? redis.eval(CLEAR_CONV_CALL_IF_MATCH_LUA, 1, convKey, call.callId)
-        : redis.get(convKey).then((cur) => (cur === call.callId ? redis.del(convKey) : 0));
 
-    await Promise.all([clearConvPointer, pipe.exec()]);
+    const [convRes, pipeRes] = await Promise.allSettled([
+      clearConvCallPointerIfMatch(call.conversationId, call.callId),
+      pipe.exec(),
+    ]);
+
+    const pipeFailed =
+      pipeRes.status === 'rejected' ||
+      !pipeRes.value ||
+      pipeRes.value.some(([err]) => Boolean(err));
+    if (pipeFailed) {
+      await Promise.allSettled([
+        redis.del(`${REDIS_CALL_DATA_PREFIX}${call.callId}`).catch(() => undefined),
+        redis.zrem(REDIS_CALL_RING_DEADLINES, call.callId).catch(() => undefined),
+      ]);
+    }
+    if (convRes.status === 'rejected') {
+      await clearConvCallPointerIfMatch(call.conversationId, call.callId).catch(() => undefined);
+    }
   }
 
   async function persistNewCallState(
@@ -230,13 +313,8 @@ export function createCallService({
       return;
     }
 
+    // call:data:<callId> is already written atomically with call:conv by claimConvAndWriteCall.
     const pipe = redis.pipeline();
-    pipe.set(
-      `${REDIS_CALL_DATA_PREFIX}${call.callId}`,
-      JSON.stringify(call),
-      'EX',
-      CALL_TTL_SECONDS,
-    );
     const userKey = `${REDIS_CALL_USER_PREFIX}${actorId}`;
     pipe.sadd(userKey, call.callId);
     pipe.expire(userKey, CALL_TTL_SECONDS);
@@ -250,7 +328,12 @@ export function createCallService({
       pipe.zadd(REDIS_CALL_RING_DEADLINES, startedAtMs + RING_TIMEOUT_MS, call.callId);
     }
 
-    await pipe.exec();
+    try {
+      assertPipelineOk(await pipe.exec(), 'persistNewCallState');
+    } catch (err) {
+      await deleteCallRecord(call).catch(() => undefined);
+      throw err;
+    }
 
     if (!call.isLounge) {
       // Attach local timer as a fast path; Redis finalize guard guarantees exact-once execution.
@@ -266,34 +349,42 @@ export function createCallService({
 
   async function persistAcceptedCallState(
     call: PersistedCall,
+    previousCallJson: string,
     actorId: string,
     clearedRingTimeout: boolean,
   ): Promise<void> {
-    if (clearedRingTimeout) {
-      clearLocalRingTimer(call.callId);
-    }
     if (!redis) {
+      if (clearedRingTimeout) {
+        clearLocalRingTimer(call.callId);
+      }
       memCallsById.set(call.callId, call);
       await trackUser(actorId, call.callId);
       await removePendingInvite(actorId, call.callId);
       return;
     }
 
+    const dataKey = `${REDIS_CALL_DATA_PREFIX}${call.callId}`;
     const pipe = redis.pipeline();
     if (clearedRingTimeout) {
       pipe.zrem(REDIS_CALL_RING_DEADLINES, call.callId);
     }
-    pipe.set(
-      `${REDIS_CALL_DATA_PREFIX}${call.callId}`,
-      JSON.stringify(call),
-      'EX',
-      CALL_TTL_SECONDS,
-    );
+    pipe.set(dataKey, JSON.stringify(call), 'EX', CALL_TTL_SECONDS);
     const userKey = `${REDIS_CALL_USER_PREFIX}${actorId}`;
     pipe.sadd(userKey, call.callId);
     pipe.expire(userKey, CALL_TTL_SECONDS);
     pipe.srem(`${REDIS_CALL_PENDING_PREFIX}${actorId}`, call.callId);
-    await pipe.exec();
+    try {
+      assertPipelineOk(await pipe.exec(), 'persistAcceptedCallState');
+    } catch (err) {
+      // Best-effort rollback so a partial pipeline failure (where SET call:data committed
+      // before a later command failed) cannot suppress call:participant-joined on retry.
+      await redis.set(dataKey, previousCallJson, 'EX', CALL_TTL_SECONDS).catch(() => undefined);
+      throw err;
+    }
+
+    if (clearedRingTimeout) {
+      clearLocalRingTimer(call.callId);
+    }
   }
 
   async function getConvCallId(conversationId: string): Promise<string | null> {
@@ -641,15 +732,8 @@ export function createCallService({
       if (res.error !== 'CALL_ENDED') {
         return res;
       }
-      // Stale conv pointer whose call already expired/ended: clear it cleanly before creating a new call.
-      if (redis) {
-        const cur = await redis.get(`${REDIS_CALL_CONV_PREFIX}${conversationId}`);
-        if (cur === existingId) {
-          await redis.del(`${REDIS_CALL_CONV_PREFIX}${conversationId}`);
-        }
-      } else if (memCallIdByConv.get(conversationId) === existingId) {
-        memCallIdByConv.delete(conversationId);
-      }
+      // Stale conv pointer whose call already expired/ended: clear atomically if it still matches.
+      await clearConvCallPointerIfMatch(conversationId, existingId);
     }
 
     const conv = await Conversation.findById(conversationId, {
@@ -735,16 +819,6 @@ export function createCallService({
     }
 
     const callId = crypto.randomUUID();
-    const claimed = await claimConvCallId(conversationId, callId);
-    if (!claimed) {
-      const racedId = await getConvCallId(conversationId);
-      if (racedId) {
-        const res = await acceptOrJoin(actorId, racedId);
-        if (!res.ok) return res;
-        return { ok: true, call: res.call, joinedExisting: true };
-      }
-    }
-
     const isLounge = Boolean(opts?.lounge && conv.type === 'group');
     const now = new Date();
     const call: PersistedCall = {
@@ -764,6 +838,27 @@ export function createCallService({
       finalized: false,
       isLounge,
     };
+
+    let claimed = await claimConvAndWriteCall(call);
+    if (!claimed) {
+      const racedId = await getConvCallId(conversationId);
+      if (racedId) {
+        const res = await acceptOrJoin(actorId, racedId);
+        if (!res.ok) return res;
+        return { ok: true, call: res.call, joinedExisting: true };
+      }
+      // Competing call ended between claim and read; retry claim once before failing safely.
+      claimed = await claimConvAndWriteCall(call);
+      if (!claimed) {
+        const racedId2 = await getConvCallId(conversationId);
+        if (racedId2) {
+          const res = await acceptOrJoin(actorId, racedId2);
+          if (!res.ok) return res;
+          return { ok: true, call: res.call, joinedExisting: true };
+        }
+        return { ok: false, error: 'CALL_BUSY' };
+      }
+    }
 
     await persistNewCallState(call, actorId, otherIds, now.getTime());
 
@@ -836,6 +931,7 @@ export function createCallService({
         return { ok: false, error: 'CALL_FULL' } as const;
       }
 
+      const previousCallJson = JSON.stringify(call);
       call.participants[actorId] = participant;
       call.invitedIds = call.invitedIds.filter((id) => id !== actorId);
       delete call.ringingTargets[actorId];
@@ -848,7 +944,7 @@ export function createCallService({
         clearedRingTimeout = true;
       }
 
-      await persistAcceptedCallState(call, actorId, clearedRingTimeout);
+      await persistAcceptedCallState(call, previousCallJson, actorId, clearedRingTimeout);
 
       onCallResolved?.(call.callId, [actorId]);
       emitter.toUser(actorId, 'call:dismiss', {

@@ -562,8 +562,10 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       throw err;
     }
 
-    const clearSenderMarkedUnread = Boolean(senderOid && input.type !== 'system');
-    const [, [hydrated]] = await Promise.all([
+    const clearSenderMarkedUnread = Boolean(
+      senderOid && input.type !== 'system' && input.type !== 'call',
+    );
+    const [convUpdateRes, [hydrated]] = await Promise.all([
       Conversation.updateOne(
         {
           _id: convOid,
@@ -589,6 +591,22 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       // Brand-new message cannot already be starred; skip redundant User.findById(starredMessageIds) round trip.
       hydrateMessages([message], senderOid?.toString(), { skipStarredLookup: true }),
     ]);
+
+    if (convUpdateRes.matchedCount === 0 && (clearSenderMarkedUnread || input.type !== 'system')) {
+      await Conversation.updateOne(
+        { _id: convOid },
+        {
+          $set: {
+            ...(input.type !== 'system' ? { 'members.$[].hiddenAt': null } : {}),
+            ...(clearSenderMarkedUnread ? { 'members.$[senderMember].markedUnread': false } : {}),
+          },
+        },
+        {
+          timestamps: false,
+          ...(clearSenderMarkedUnread ? { arrayFilters: [{ 'senderMember.userId': senderOid }] } : {}),
+        },
+      );
+    }
 
     return { message: hydrated!, created: true };
   }
