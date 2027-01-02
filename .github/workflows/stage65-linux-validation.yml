@@ -1,0 +1,69 @@
+name: Stage 6.5 Linux Validation (Zero-Cost)
+
+on:
+  push:
+    branches: ['staging/stage6-5']
+  workflow_dispatch:
+
+jobs:
+  stage65-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd="mongosh --quiet --eval \"db.adminCommand('ping').ok\""
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+          --health-start-period=10s
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+          --health-start-period=5s
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared and server
+        run: pnpm -F @chat/shared build && pnpm -F server build
+
+      - name: Run Stage 6.5 co-located Linux 2-replica validation (RTT, soak, POSIX SIGTERM, rolling restart, c=16/50/100)
+        env:
+          STAGING_MONGO_URL: mongodb://127.0.0.1:27017/allgood_staging
+          STAGING_REDIS_URL: redis://127.0.0.1:6379
+        run: node scripts/load-test/stage65-linux-runner.mjs --out-dir stage65-reports
+
+      - name: Upload Stage 6.5 Linux validation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage65-linux-reports
+          path: stage65-reports/
+          if-no-files-found: warn
