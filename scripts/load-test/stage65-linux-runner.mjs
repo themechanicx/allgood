@@ -395,20 +395,27 @@ async function main() {
   fs.writeFileSync(path.join(outDir, 'stage65-linux-rtt.json'), JSON.stringify(rttReport, null, 2));
   console.log(JSON.stringify(rttReport, null, 2));
 
-  // 2. Full two-instance soak & POSIX SIGTERM failover
+  // 2. Full two-instance soak & POSIX SIGTERM failover (continue to Tests 3 & 4 even if soak fails, to collect complete evidence)
   console.log('\n--- Test 2: Full two-instance soak & POSIX SIGTERM failover ---');
   const soakPath = path.join(outDir, 'stage65-linux-soak.json');
-  await runNodeScript(
-    path.join(__dirname, 'staging-soak.mjs'),
-    ['--spawn-two-local', '--pairs', '6', '--out', soakPath],
-    {
-      STAGING_MONGO_URL: mongoUrl,
-      STAGING_REDIS_URL: redisUrl,
-      STAGING_JWT_ACCESS_SECRET: jwtAccessSecret,
-      STAGING_JWT_REFRESH_SECRET: jwtRefreshSecret,
-    },
-  );
-  const soakReport = JSON.parse(fs.readFileSync(soakPath, 'utf8'));
+  let soakReport = { allPassed: false, error: null };
+  try {
+    await runNodeScript(
+      path.join(__dirname, 'staging-soak.mjs'),
+      ['--spawn-two-local', '--pairs', '6', '--out', soakPath],
+      {
+        STAGING_MONGO_URL: mongoUrl,
+        STAGING_REDIS_URL: redisUrl,
+        STAGING_JWT_ACCESS_SECRET: jwtAccessSecret,
+        STAGING_JWT_REFRESH_SECRET: jwtRefreshSecret,
+      },
+    );
+    soakReport = JSON.parse(fs.readFileSync(soakPath, 'utf8'));
+  } catch (err) {
+    soakReport = { allPassed: false, error: err instanceof Error ? err.message : String(err) };
+    fs.writeFileSync(soakPath, JSON.stringify(soakReport, null, 2));
+    console.error('[Test 2 failed, continuing to Tests 3 & 4 for diagnostics]:', soakReport.error.split('\n')[0]);
+  }
 
   // 3. Zero-downtime Linux rolling restart (A+B -> A+B+C -> SIGTERM A -> B+C)
   console.log('\n--- Test 3: Zero-downtime Linux rolling restart + LB check ---');
@@ -466,6 +473,16 @@ async function main() {
     });
     const convId = convRes.json.id;
 
+    // Debug Redis pubsub channels across replicas
+    const dbgRedis = new Redis(redisUrl, { maxRetriesPerRequest: 2 });
+    try {
+      const ch = await dbgRedis.pubsub('CHANNELS');
+      const numpat = await dbgRedis.pubsub('NUMPAT');
+      console.log('[Debug Redis PubSub]', { channels: ch, numpat });
+    } finally {
+      await dbgRedis.quit().catch(() => undefined);
+    }
+
     // Pin Alice to A (4211) and Bob to B (4212) explicitly so SIGTERM on A exercises live cross-replica call survival
     const sockA = await connectSocket('http://127.0.0.1:4211', regA.json.accessToken, '198.51.100.11');
     const sockB = await connectSocket('http://127.0.0.1:4212', regB.json.accessToken, '198.51.100.12');
@@ -504,8 +521,20 @@ async function main() {
     // Cross-replica message after rolling restart — assert exactly 1 delivery
     const msgCid = crypto.randomUUID();
     let msgCount = 0;
+    const seenEvents = [];
+    sockB.onAny((ev, payload) => {
+      seenEvents.push({ ev, hasCid: Boolean(payload?.clientId), cid: payload?.clientId ?? null });
+    });
     const deliveredP = new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('Rolling post-cutover message timeout')), 8_000);
+      const t = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `Rolling post-cutover message timeout (sockAConn=${sockAReconn.connected}, sockBConn=${sockB.connected}, seen=${JSON.stringify(seenEvents)})`,
+            ),
+          ),
+        8_000,
+      );
       sockB.on('message:new', (msg) => {
         if (msg?.clientId === msgCid) {
           msgCount += 1;
