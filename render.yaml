@@ -1,5 +1,24 @@
 # Render Blueprint for the allgood? API & Socket.IO server.
-# Free tier note: sleeps after 15 minutes of inactivity (~50s cold start).
+# Free tier note: sleeps after 15 minutes of inactivity (~50s cold start) and runs 1 instance.
+#
+# Horizontal Scaling Upgrade Path (codebase is multi-instance ready via Redis):
+#   - Stage A (Eliminate cold starts, 1 always-on node): change `plan: starter`, keep `numInstances: 1`.
+#   - Stage B (Multi-instance HA + horizontal WebSocket/call/SSE scaling):
+#       plan: standard
+#       numInstances: 2   # or configure autoscaling (min: 2, max: 6, targetCPUPercent: 70)
+#     Prerequisites verified in code:
+#       1. Socket.IO uses @socket.io/redis-adapter (pub/sub across all replicas).
+#       2. Active call state, locks, ring deadlines, and exact-once history guards live in Redis.
+#       3. Native SSE push routing uses Redis Pub/Sub (`push:native:events`) + Redis pending-call replay.
+#       4. Background sweeps (ephemerals, scheduled, reminders) use Redis SET NX PX leases.
+#       5. Graceful shutdown drains replica-scoped presence counts & SSE streams without affecting peers.
+#     Infrastructure requirements for Stage B:
+#       - Redis (Upstash/Render Key Value) with persistent pub/sub connections enabled.
+#       - MongoDB Atlas M10+ with continuous backups and connection pool headroom (maxPoolSize=25/replica).
+#       - Enable session affinity (sticky cookies) only if HTTP long-polling fallback is used; WebSocket
+#         transport (`transports: ['websocket']`) works statelessly across replicas with zero stickiness.
+#       - Keep `healthCheckPath: /api/health` for liveness and monitor `/api/health/ready` externally.
+#   See docs/SCALING_AND_OPERATIONS.md for full deployment, backup/recovery, and cost analysis.
 services:
   - type: web
     name: allgood-server
