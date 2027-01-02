@@ -48,6 +48,13 @@ const BLOCKED_PRODUCTION_HOSTS = new Set([
 
 const BLOCKED_PROD_DB_NAMES = new Set(['', 'allgood', 'relay', 'prod', 'production', 'test', 'admin', 'local']);
 
+const ALLOWED_STAGING_ENV_KEYS = new Set([
+  'STAGING_MONGO_URL',
+  'STAGING_REDIS_URL',
+  'STAGING_JWT_ACCESS_SECRET',
+  'STAGING_JWT_REFRESH_SECRET',
+]);
+
 function loadDotEnvStagingIfPresent() {
   const envPath = path.join(repoRoot, '.env.staging');
   if (!fs.existsSync(envPath)) return false;
@@ -58,6 +65,7 @@ function loadDotEnvStagingIfPresent() {
     const eq = line.indexOf('=');
     if (eq <= 0) continue;
     const key = line.slice(0, eq).trim();
+    if (!ALLOWED_STAGING_ENV_KEYS.has(key)) continue;
     let val = line.slice(eq + 1).trim();
     if (
       (val.startsWith('"') && val.endsWith('"')) ||
@@ -77,6 +85,7 @@ function parseArgs(argv) {
     nodeA: null,
     nodeB: null,
     spawnTwoLocal: false,
+    preflight: false,
     pairs: 6,
     out: null,
   };
@@ -85,6 +94,7 @@ function parseArgs(argv) {
     if (a === '--node-a' && argv[i + 1]) args.nodeA = argv[++i].replace(/\/$/, '');
     else if (a === '--node-b' && argv[i + 1]) args.nodeB = argv[++i].replace(/\/$/, '');
     else if (a === '--spawn-two-local') args.spawnTwoLocal = true;
+    else if (a === '--preflight') args.preflight = true;
     else if (a === '--pairs' && argv[i + 1]) {
       args.pairs = Math.max(3, Number.parseInt(argv[++i], 10) || 6);
     } else if (a === '--out' && argv[i + 1]) {
@@ -290,29 +300,108 @@ function createInterruptibleTcpProxy(targetHost, targetPort) {
 }
 
 function spawnCompiledReplica(port, mongoUrl, redisUrl) {
+  // Strict allowlisted environment so no production MONGO_URL, REDIS_URL, R2_*, VAPID_*,
+  // FIREBASE_*, or GOOGLE_CLIENT_ID shell variables can ever leak into staging replicas.
+  const isolatedEnv = {
+    PATH: process.env.PATH ?? '',
+    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    ...(process.env.COMSPEC ? { COMSPEC: process.env.COMSPEC } : {}),
+    ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
+    ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
+    ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+    ...(process.env.USERPROFILE ? { USERPROFILE: process.env.USERPROFILE } : {}),
+    NODE_ENV: 'production',
+    PORT: String(port),
+    USE_IN_MEMORY_DB: 'false',
+    MONGO_URL: mongoUrl,
+    REDIS_URL: redisUrl,
+    TRUST_PROXY: '1',
+    DEMO_BOT_ENABLED: 'false',
+    WEB_ORIGIN: 'http://localhost:3000',
+    JWT_ACCESS_SECRET:
+      process.env.STAGING_JWT_ACCESS_SECRET ||
+      'staging-soak-access-secret-at-least-32-chars-non-prod!!',
+    JWT_REFRESH_SECRET:
+      process.env.STAGING_JWT_REFRESH_SECRET ||
+      'staging-soak-refresh-secret-at-least-32-chars-non-prod!!',
+    UV_THREADPOOL_SIZE: '8',
+  };
   const child = spawn(process.execPath, ['dist/index.js'], {
     cwd: serverDir,
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      PORT: String(port),
-      USE_IN_MEMORY_DB: 'false',
-      MONGO_URL: mongoUrl,
-      REDIS_URL: redisUrl,
-      TRUST_PROXY: '1',
-      DEMO_BOT_ENABLED: 'false',
-      WEB_ORIGIN: 'http://localhost:3000',
-      JWT_ACCESS_SECRET:
-        process.env.STAGING_JWT_ACCESS_SECRET ||
-        'staging-soak-access-secret-at-least-32-chars-non-prod!!',
-      JWT_REFRESH_SECRET:
-        process.env.STAGING_JWT_REFRESH_SECRET ||
-        'staging-soak-refresh-secret-at-least-32-chars-non-prod!!',
-      UV_THREADPOOL_SIZE: '8',
-    },
+    env: isolatedEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   return child;
+}
+
+async function runReadOnlyPreflight() {
+  const mongoUrl = process.env.STAGING_MONGO_URL;
+  const redisUrl = process.env.STAGING_REDIS_URL;
+  const infra = validateStagingInfraUrls(mongoUrl, redisUrl);
+
+  // 1. Read-only MongoDB Atlas ping + database-name confirmation (0 writes)
+  const mongoConn = mongoose.createConnection();
+  let mongoOk = false;
+  let mongoLatencyMs = null;
+  let activeDbName = null;
+  let mongoError = null;
+  try {
+    const t0 = performance.now();
+    await mongoConn.openUri(mongoUrl, { maxPoolSize: 2, serverSelectionTimeoutMS: 10_000 });
+    const ping = await mongoConn.db.admin().ping();
+    mongoLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
+    activeDbName = mongoConn.name;
+    mongoOk = Boolean(ping?.ok === 1 && activeDbName.toLowerCase() === infra.mongoDbName);
+  } catch (err) {
+    mongoError = err instanceof Error ? err.message : 'MongoDB connection failed';
+  } finally {
+    await mongoConn.close().catch(() => undefined);
+  }
+
+  // 2. Read-only Redis PING confirmation (0 writes)
+  const redis = new Redis(redisUrl, {
+    maxRetriesPerRequest: 1,
+    connectTimeout: 10_000,
+    enableReadyCheck: true,
+    retryStrategy: () => null,
+  });
+  redis.on('error', () => undefined);
+  let redisOk = false;
+  let redisLatencyMs = null;
+  let redisError = null;
+  try {
+    const t0 = performance.now();
+    const pong = await redis.ping();
+    redisLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
+    redisOk = typeof pong === 'string' && pong.toUpperCase() === 'PONG';
+  } catch (err) {
+    redisError = err instanceof Error ? err.message : 'Redis connection failed';
+  } finally {
+    await redis.quit().catch(() => redis.disconnect());
+  }
+
+  const report = {
+    mode: 'read-only-preflight',
+    preflightPassed: mongoOk && redisOk,
+    writesPerformed: 0,
+    deletesPerformed: 0,
+    mongodb: {
+      ok: mongoOk,
+      host: infra.mongoHostRedacted,
+      database: activeDbName ?? infra.mongoDbName,
+      latencyMs: mongoLatencyMs,
+      ...(mongoError ? { error: mongoError } : {}),
+    },
+    redis: {
+      ok: redisOk,
+      host: infra.redisHostRedacted,
+      tls: infra.redisTls,
+      latencyMs: redisLatencyMs,
+      ...(redisError ? { error: redisError } : {}),
+    },
+  };
+  console.log(JSON.stringify(report, null, 2));
+  if (!report.preflightPassed) process.exitCode = 1;
 }
 
 async function terminateChildGracefully(child) {
@@ -434,6 +523,10 @@ async function runMongoRecoveryCheck(mongoUrl) {
 async function main() {
   loadDotEnvStagingIfPresent();
   const args = parseArgs(process.argv);
+  if (args.preflight) {
+    await runReadOnlyPreflight();
+    return;
+  }
   const runId = crypto.randomBytes(4).toString('hex');
   const password = 'StagingSoak!Password123';
   const wallStart = performance.now();
@@ -937,11 +1030,14 @@ async function main() {
       }
     }
 
-    // 6. Cleanup ALL synthetic accounts & verify erasure
+    // 6. Cleanup ALL synthetic accounts & verify erasure (strictly scoped to this runId's @example.test accounts)
     let deletedAccounts = 0;
     let cleanupErrors = 0;
     await Promise.all(
       createdUsers.map(async (u) => {
+        if (!u.email.startsWith(`soak-${runId}-`) || !u.email.endsWith('@example.test')) {
+          throw new Error(`SAFETY BLOCK: Refusing to delete non-synthetic account "${u.email}".`);
+        }
         const del = await apiJson(nodeB, '/api/users/me', {
           method: 'DELETE',
           token: u.token,
