@@ -331,6 +331,13 @@ function spawnCompiledReplica(port, mongoUrl, redisUrl) {
     env: isolatedEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let logTail = '';
+  const appendLog = (chunk) => {
+    logTail = (logTail + chunk.toString()).slice(-8000);
+  };
+  child.stdout?.on('data', appendLog);
+  child.stderr?.on('data', appendLog);
+  child.getLogTail = () => logTail;
   return child;
 }
 
@@ -677,10 +684,19 @@ async function main() {
         // Node A -> Node B
         (async () => {
           let count = 0;
+          let ackSnapshot = 'pending';
           const clientId = crypto.randomUUID();
           const t0 = performance.now();
           const deliveredP = new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error('cross-node A->B timeout')), 8_000);
+            const timer = setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    `cross-node A->B timeout (pair=${idx}, conv=${p.convId}, sockAConn=${p.sockA.connected}, sockBConn=${p.sockB.connected}, ack=${ackSnapshot})`,
+                  ),
+                ),
+              8_000,
+            );
             p.sockB.on('message:new', (msg) => {
               if (msg?.clientId === clientId) {
                 count += 1;
@@ -698,6 +714,7 @@ async function main() {
               resolve,
             );
           });
+          ackSnapshot = JSON.stringify({ ok: ack?.ok, err: ack?.error ?? null, id: ack?.message?.id ?? null });
           if (!ack?.ok) throw new Error(`A->B message:send ack failed on pair ${idx}`);
           fanoutLatencies.push(await deliveredP);
           await new Promise((r) => setTimeout(r, 200));
@@ -1107,6 +1124,10 @@ async function main() {
     }
     console.log(JSON.stringify(report, null, 2));
     if (!report.allPassed) process.exitCode = 1;
+  } catch (err) {
+    if (childA?.getLogTail) console.error('\n--- Node A logs ---\n' + childA.getLogTail());
+    if (childB?.getLogTail) console.error('\n--- Node B logs ---\n' + childB.getLogTail());
+    throw err;
   } finally {
     for (const s of sockets) {
       try {
