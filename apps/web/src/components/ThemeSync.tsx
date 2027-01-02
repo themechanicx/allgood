@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useTheme } from 'next-themes';
 import { APP_THEME_OPTIONS, usePreferencesStore } from '@/stores/preferences';
 
 export function ThemeSync() {
@@ -9,7 +8,6 @@ export function ThemeSync() {
   const hydrated = usePreferencesStore((s) => s.hydrated);
   const appTheme = usePreferencesStore((s) => s.appTheme);
   const hasExplicitTheme = usePreferencesStore((s) => s.hasExplicitTheme);
-  const { resolvedTheme } = useTheme();
 
   useEffect(() => {
     hydrate();
@@ -19,7 +17,9 @@ export function ThemeSync() {
     if (!hydrated || typeof document === 'undefined') return;
     const root = document.documentElement;
     if (hasExplicitTheme) {
-      root.dataset.relayTheme = appTheme;
+      if (root.dataset.relayTheme !== appTheme) {
+        root.dataset.relayTheme = appTheme;
+      }
       const meta = APP_THEME_OPTIONS.find((t) => t.id === appTheme);
       if (meta?.mode === 'dark') {
         root.classList.add('dark');
@@ -30,8 +30,12 @@ export function ThemeSync() {
       }
       return;
     }
-    root.dataset.relayTheme = resolvedTheme === 'dark' ? 'executive-dark' : 'executive-charcoal';
-  }, [hydrated, hasExplicitTheme, appTheme, resolvedTheme]);
+    // :root and .dark in globals.css already define the default executive palettes;
+    // avoid mutating data-relay-theme on fresh loads so we skip a redundant full-document style recalc.
+    if (root.dataset.relayTheme) {
+      delete root.dataset.relayTheme;
+    }
+  }, [hydrated, hasExplicitTheme, appTheme]);
 
   return null;
 }

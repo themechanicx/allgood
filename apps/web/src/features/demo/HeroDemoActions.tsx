@@ -1,14 +1,17 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { CreateRoomDialog } from '@/features/rooms/CreateRoomDialog';
-import { resetClientSessionState } from '@/lib/resetSession';
-import { getDemoErrorMessage, startFreshDemo } from './demoApi';
+
+const CreateRoomDialog = dynamic(
+  () => import('@/features/rooms/CreateRoomDialog').then((m) => m.CreateRoomDialog),
+  { ssr: false },
+);
 
 export function HeroDemoActions() {
   const router = useRouter();
@@ -23,10 +26,15 @@ export function HeroDemoActions() {
     setStarting(true);
 
     try {
+      const [{ startFreshDemo }, { resetClientSessionState }] = await Promise.all([
+        import('./demoApi'),
+        import('@/lib/resetSession'),
+      ]);
       await startFreshDemo();
       resetClientSessionState(queryClient);
       router.push('/chat');
     } catch (err) {
+      const { getDemoErrorMessage } = await import('./demoApi');
       setError(getDemoErrorMessage(err));
       setStarting(false);
     }
@@ -61,7 +69,7 @@ export function HeroDemoActions() {
           size="lg"
           className="min-h-11 rounded-full border-border bg-card px-6 text-sm font-medium text-foreground hover:bg-accent hover:text-foreground"
         >
-          <Link href="/signup">
+          <Link href="/signup" prefetch={false}>
             Get Started
             <ArrowRight className="size-4" aria-hidden="true" />
           </Link>
@@ -84,6 +92,7 @@ export function HeroDemoActions() {
           Have an account?{' '}
           <Link
             href="/login"
+            prefetch={false}
             className="font-semibold text-foreground underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             Sign in
@@ -91,7 +100,7 @@ export function HeroDemoActions() {
         </span>
       </p>
 
-      <CreateRoomDialog open={roomOpen} onOpenChange={setRoomOpen} />
+      {roomOpen ? <CreateRoomDialog open={roomOpen} onOpenChange={setRoomOpen} /> : null}
 
       {error ? (
         <div

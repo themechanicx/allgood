@@ -86,13 +86,13 @@ export default function HomePage() {
           </Link>
 
           <div className="hidden items-center gap-6 text-sm font-medium text-muted-foreground md:flex">
-            <Link href="/download" className="transition-colors hover:text-foreground">
+            <Link href="/download" prefetch={false} className="transition-colors hover:text-foreground">
               Download
             </Link>
             <a href="#features" className="transition-colors hover:text-foreground">
               Features
             </a>
-            <Link href="/status" className="transition-colors hover:text-foreground">
+            <Link href="/status" prefetch={false} className="transition-colors hover:text-foreground">
               Status
             </Link>
           </div>
@@ -101,12 +101,14 @@ export default function HomePage() {
             <ThemeToggle />
             <Link
               href="/login"
+              prefetch={false}
               className="inline-flex h-9 items-center rounded-full px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               Sign in
             </Link>
             <Link
               href="/download"
+              prefetch={false}
               className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <Download className="size-3.5 shrink-0" aria-hidden="true" />
@@ -152,6 +154,7 @@ export default function HomePage() {
             </a>
             <Link
               href="/download"
+              prefetch={false}
               className="inline-flex h-10 items-center rounded-full px-3 text-xs font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               All platforms
@@ -165,7 +168,7 @@ export default function HomePage() {
         <section
           id="download"
           aria-labelledby="download-heading"
-          className="w-full max-w-5xl scroll-mt-24 border-t border-border/70 py-14 sm:py-16"
+          className="w-full max-w-5xl scroll-mt-24 border-t border-border/70 py-14 sm:py-16 [content-visibility:auto] [contain-intrinsic-size:auto_560px]"
         >
           <div className="mb-8 flex flex-col items-center text-center">
             <h2
@@ -184,7 +187,7 @@ export default function HomePage() {
         {/* Refined 3-Column Product Preview */}
         <section
           aria-hidden="true"
-          className="w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-card shadow-lg"
+          className="w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-card shadow-lg [content-visibility:auto] [contain-intrinsic-size:auto_520px]"
         >
           <div className="flex h-9 items-center justify-between border-b border-border/70 bg-muted/60 px-4">
             <div className="flex items-center gap-1.5">
@@ -419,7 +422,7 @@ export default function HomePage() {
         <section
           id="features"
           aria-labelledby="features-heading"
-          className="w-full max-w-5xl scroll-mt-24 py-16 sm:py-20"
+          className="w-full max-w-5xl scroll-mt-24 py-16 sm:py-20 [content-visibility:auto] [contain-intrinsic-size:auto_520px]"
         >
           <div className="mb-10 flex flex-col items-center text-center">
             <h2
@@ -457,16 +460,16 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 text-center text-xs text-muted-foreground sm:flex-row sm:text-left">
           <p className="font-medium text-foreground">allgood? · The Communication Network</p>
           <nav aria-label="Footer links" className="flex flex-wrap items-center justify-center gap-5">
-            <Link href="/download" className="transition-colors hover:text-foreground">
+            <Link href="/download" prefetch={false} className="transition-colors hover:text-foreground">
               Download
             </Link>
-            <Link href="/status" className="transition-colors hover:text-foreground">
+            <Link href="/status" prefetch={false} className="transition-colors hover:text-foreground">
               Status
             </Link>
-            <Link href="/privacy" className="transition-colors hover:text-foreground">
+            <Link href="/privacy" prefetch={false} className="transition-colors hover:text-foreground">
               Privacy
             </Link>
-            <Link href="/terms" className="transition-colors hover:text-foreground">
+            <Link href="/terms" prefetch={false} className="transition-colors hover:text-foreground">
               Terms
             </Link>
             <a

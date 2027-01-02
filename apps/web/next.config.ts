@@ -66,10 +66,6 @@ const nextConfig: NextConfig = {
               ]
             : []),
           {
-            key: 'Cross-Origin-Opener-Policy',
-            value: 'same-origin-allow-popups',
-          },
-          {
             key: 'X-Content-Type-Options',
             value: 'nosniff',
           },
@@ -79,6 +75,17 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // Scope COOP popup isolation to interactive/auth routes that use Google Identity popups,
+      // avoiding unnecessary cross-origin browsing-context swaps on public landing pages.
+      ...['/login', '/signup', '/auth/:path*', '/chat/:path*'].map((source) => ({
+        source,
+        headers: [
+          {
+            key: 'Cross-Origin-Opener-Policy',
+            value: 'same-origin-allow-popups',
+          },
+        ],
+      })),
       {
         source: '/sw.js',
         headers: [

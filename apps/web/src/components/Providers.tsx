@@ -1,19 +1,34 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
+import { usePathname } from 'next/navigation';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from 'next-themes';
-import { Toaster } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { ServerWaking } from '@/components/ServerWaking';
-import { PwaUpdateWatcher } from '@/components/PwaUpdateWatcher';
 import { ThemeSync } from '@/components/ThemeSync';
+
+const Toaster = dynamic(() => import('sonner').then((m) => m.Toaster), { ssr: false });
+const ServerWaking = dynamic(
+  () => import('@/components/ServerWaking').then((m) => m.ServerWaking),
+  { ssr: false },
+);
+const PwaUpdateWatcher = dynamic(
+  () => import('@/components/PwaUpdateWatcher').then((m) => m.PwaUpdateWatcher),
+  { ssr: false },
+);
+
+const PUBLIC_STATIC_PATHS = new Set(['/', '/download', '/privacy', '/terms', '/status']);
 
 interface ProvidersProps {
   children: ReactNode;
 }
 
 export function Providers({ children }: ProvidersProps) {
+  const pathname = usePathname();
+  const isStaticPage = pathname !== null && PUBLIC_STATIC_PATHS.has(pathname);
+  const [interactiveReady, setInteractiveReady] = useState(!isStaticPage);
+  const [pwaWatcherReady, setPwaWatcherReady] = useState(false);
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -27,6 +42,28 @@ export function Providers({ children }: ProvidersProps) {
       }),
   );
 
+  useEffect(() => {
+    if (!isStaticPage) {
+      setInteractiveReady(true);
+      return;
+    }
+    const enable = () => setInteractiveReady(true);
+    const timer = window.setTimeout(enable, 8_000);
+    window.addEventListener('pointerdown', enable, { once: true, passive: true });
+    window.addEventListener('keydown', enable, { once: true, passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', enable);
+      window.removeEventListener('keydown', enable);
+    };
+  }, [isStaticPage]);
+
+  useEffect(() => {
+    // PwaUpdateWatcher waits 15s before its first network check; load its chunk lazily after idle.
+    const timer = window.setTimeout(() => setPwaWatcherReady(true), 8_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   return (
     <ThemeProvider
       attribute="class"
@@ -36,11 +73,15 @@ export function Providers({ children }: ProvidersProps) {
     >
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={300}>
-          <ServerWaking />
-          <PwaUpdateWatcher />
           <ThemeSync />
           {children}
-          <Toaster position="top-center" richColors closeButton />
+          {interactiveReady ? (
+            <>
+              <ServerWaking />
+              <Toaster position="top-center" richColors closeButton />
+            </>
+          ) : null}
+          {pwaWatcherReady ? <PwaUpdateWatcher /> : null}
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>
