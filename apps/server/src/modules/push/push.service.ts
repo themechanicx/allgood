@@ -508,9 +508,24 @@ export function createPushService(config: PushConfig): PushService {
   async function sendPayloadToUser(
     userId: string,
     payload: PushPayload,
+    options?: { skipDbLookupWhenDisabled?: boolean },
   ): Promise<PushTestResult> {
     const fcmData = toFcmData(payload);
     const nativeSent = emitToNative(userId, fcmData);
+
+    if (!anyEnabled && options?.skipDbLookupWhenDisabled) {
+      return {
+        enabled: false,
+        fcmEnabled: false,
+        subscriptionCount: 0,
+        fcmTokenCount: 0,
+        sent: 0,
+        fcmSent: 0,
+        nativeSent,
+        failed: 0,
+        lastError: null,
+      };
+    }
 
     const user = await User.findById(userId, { pushSubscriptions: 1, fcmTokens: 1 }).lean();
     const subs = user?.pushSubscriptions ?? [];
@@ -630,7 +645,7 @@ export function createPushService(config: PushConfig): PushService {
         return;
       }
     }
-    await sendPayloadToUser(userId, payload);
+    await sendPayloadToUser(userId, payload, { skipDbLookupWhenDisabled: true });
   }
 
   async function sendTestPush(userId: string): Promise<PushTestResult> {

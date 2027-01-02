@@ -287,6 +287,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
   async function hydrateMessages(
     docs: MessageDocument[],
     viewerUserId?: string,
+    options?: { skipStarredLookup?: boolean },
   ): Promise<MessageDTO[]> {
     if (docs.length === 0) return [];
 
@@ -296,7 +297,7 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
 
     const [urlMap, starredSet] = await Promise.all([
       storage && keys.length > 0 ? storage.getDownloadUrls(keys) : Promise.resolve(new Map<string, string>()),
-      viewerUserId && HEX_OBJECT_ID.test(viewerUserId)
+      !options?.skipStarredLookup && viewerUserId && HEX_OBJECT_ID.test(viewerUserId)
         ? User.findById(viewerUserId, { starredMessageIds: 1 })
             .lean()
             .then((u) => new Set((u?.starredMessageIds ?? []).map((id) => id.toString())))
@@ -561,26 +562,35 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       throw err;
     }
 
-    await Conversation.updateOne(
-      {
-        _id: convOid,
-        $or: [
-          { lastMessage: null },
-          { lastMessage: { $exists: false } },
-          { 'lastMessage.id': { $lte: message._id } },
-        ],
-      },
-      {
-        $set: {
-          lastMessage: buildLastMessageSnapshot(message),
-          updatedAt: message.createdAt,
-          ...(input.type !== 'system' ? { 'members.$[].hiddenAt': null } : {}),
+    const clearSenderMarkedUnread = Boolean(senderOid && input.type !== 'system');
+    const [, [hydrated]] = await Promise.all([
+      Conversation.updateOne(
+        {
+          _id: convOid,
+          $or: [
+            { lastMessage: null },
+            { lastMessage: { $exists: false } },
+            { 'lastMessage.id': { $lte: message._id } },
+          ],
         },
-      },
-      { timestamps: false },
-    );
+        {
+          $set: {
+            lastMessage: buildLastMessageSnapshot(message),
+            updatedAt: message.createdAt,
+            ...(input.type !== 'system' ? { 'members.$[].hiddenAt': null } : {}),
+            ...(clearSenderMarkedUnread ? { 'members.$[senderMember].markedUnread': false } : {}),
+          },
+        },
+        {
+          timestamps: false,
+          ...(clearSenderMarkedUnread ? { arrayFilters: [{ 'senderMember.userId': senderOid }] } : {}),
+        },
+      ),
+      // Brand-new message cannot already be starred; skip redundant User.findById(starredMessageIds) round trip.
+      hydrateMessages([message], senderOid?.toString(), { skipStarredLookup: true }),
+    ]);
 
-    return { message: await hydrateMessage(message, senderOid?.toString()), created: true };
+    return { message: hydrated!, created: true };
   }
 
   async function addSystemMessage(conversationId: string, text: string): Promise<MessageDTO> {

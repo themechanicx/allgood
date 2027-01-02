@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import type { MessageDTO } from '@chat/shared';
 import type { Redis } from 'ioredis';
@@ -156,6 +157,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     logger.info('Connected to MongoDB');
 
     const isProd = config.NODE_ENV === 'production';
+    const instanceId = crypto.randomBytes(4).toString('hex');
     presence = createPresenceService(redis);
     storage = createStorageService({
       r2Endpoint: config.R2_ENDPOINT,
@@ -182,6 +184,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       subject: config.VAPID_SUBJECT,
       firebaseServiceAccountJson: config.FIREBASE_SERVICE_ACCOUNT_JSON,
       redis,
+      instanceId,
       logger,
     });
     const activePushService = pushService;
@@ -422,6 +425,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       jwtRefreshSecret: config.JWT_REFRESH_SECRET,
       isProd,
       trustProxy: config.TRUST_PROXY,
+      instanceId,
     });
 
     httpServer = http.createServer(app);

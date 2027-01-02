@@ -82,10 +82,12 @@ export interface AppDeps {
   jwtRefreshSecret: string;
   isProd?: boolean;
   trustProxy?: number;
+  instanceId?: string;
 }
 
 export function createApp(deps: AppDeps): express.Express {
   const app = express();
+  const instanceId = deps.instanceId ?? crypto.randomBytes(4).toString('hex');
   const webOrigin = deps.webOrigin ?? 'http://localhost:3000';
   const isProd = deps.isProd ?? process.env.NODE_ENV === 'production';
   const trustProxy = deps.trustProxy ?? 0;
@@ -223,6 +225,7 @@ export function createApp(deps: AppDeps): express.Express {
   // body/cookie parsing, JWT scanning, and per-probe structured log flooding under load.
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-AllGood-Instance', instanceId);
     res.status(200).json({ ok: true });
   });
   app.use((req, res, next) => {
@@ -321,6 +324,7 @@ export function createApp(deps: AppDeps): express.Express {
         ? Math.round((eventLoopMonitor.percentile(99) / 1e6) * 100) / 100
         : 0;
       const allOk = mongoOk && redisOk && !flags.maintenance;
+      res.setHeader('X-AllGood-Instance', instanceId);
       res.status(allOk ? 200 : 503).json({
         ok: allOk,
         status: allOk ? 'operational' : 'degraded',
@@ -329,6 +333,7 @@ export function createApp(deps: AppDeps): express.Express {
           redis: { ok: redisOk, latencyMs: redisLatencyMs },
         },
         runtime: {
+          instanceId,
           rssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
           heapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
           cpuUserMs: Math.round(cpu.user / 1000),

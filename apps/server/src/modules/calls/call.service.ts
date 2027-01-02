@@ -34,6 +34,13 @@ const REDIS_CALL_FINALIZE_PREFIX = 'call:finalize:';
 const REDIS_CALL_DISCONNECT_PREFIX = 'call:disconnect:';
 const REDIS_CALL_RING_DEADLINES = 'call:ring_deadlines';
 
+const CLEAR_CONV_CALL_IF_MATCH_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+
 interface PersistedCall {
   callId: string;
   conversationId: string;
@@ -166,6 +173,7 @@ export function createCallService({
   }
 
   async function deleteCallRecord(call: PersistedCall): Promise<void> {
+    clearLocalRingTimer(call.callId);
     if (!redis) {
       memCallsById.delete(call.callId);
       if (memCallIdByConv.get(call.conversationId) === call.callId) {
@@ -189,12 +197,8 @@ export function createCallService({
     }
 
     const convKey = `${REDIS_CALL_CONV_PREFIX}${call.conversationId}`;
-    const existingConvCall = await redis.get(convKey);
     const pipe = redis.pipeline();
     pipe.del(`${REDIS_CALL_DATA_PREFIX}${call.callId}`);
-    if (existingConvCall === call.callId) {
-      pipe.del(convKey);
-    }
     pipe.zrem(REDIS_CALL_RING_DEADLINES, call.callId);
     for (const uid of Object.keys(call.participants)) {
       pipe.srem(`${REDIS_CALL_USER_PREFIX}${uid}`, call.callId);
@@ -202,6 +206,93 @@ export function createCallService({
     for (const uid of call.invitedIds) {
       pipe.srem(`${REDIS_CALL_PENDING_PREFIX}${uid}`, call.callId);
     }
+    const clearConvPointer =
+      typeof redis.eval === 'function'
+        ? redis.eval(CLEAR_CONV_CALL_IF_MATCH_LUA, 1, convKey, call.callId)
+        : redis.get(convKey).then((cur) => (cur === call.callId ? redis.del(convKey) : 0));
+
+    await Promise.all([clearConvPointer, pipe.exec()]);
+  }
+
+  async function persistNewCallState(
+    call: PersistedCall,
+    actorId: string,
+    otherIds: string[],
+    startedAtMs: number,
+  ): Promise<void> {
+    if (!redis) {
+      memCallsById.set(call.callId, call);
+      await trackUser(actorId, call.callId);
+      if (!call.isLounge) {
+        await addPendingInvite(otherIds, call.callId);
+        await scheduleRingTimeout(call.callId, startedAtMs);
+      }
+      return;
+    }
+
+    const pipe = redis.pipeline();
+    pipe.set(
+      `${REDIS_CALL_DATA_PREFIX}${call.callId}`,
+      JSON.stringify(call),
+      'EX',
+      CALL_TTL_SECONDS,
+    );
+    const userKey = `${REDIS_CALL_USER_PREFIX}${actorId}`;
+    pipe.sadd(userKey, call.callId);
+    pipe.expire(userKey, CALL_TTL_SECONDS);
+
+    if (!call.isLounge) {
+      for (const uid of otherIds) {
+        const pendingKey = `${REDIS_CALL_PENDING_PREFIX}${uid}`;
+        pipe.sadd(pendingKey, call.callId);
+        pipe.expire(pendingKey, PENDING_TTL_SECONDS);
+      }
+      pipe.zadd(REDIS_CALL_RING_DEADLINES, startedAtMs + RING_TIMEOUT_MS, call.callId);
+    }
+
+    await pipe.exec();
+
+    if (!call.isLounge) {
+      // Attach local timer as a fast path; Redis finalize guard guarantees exact-once execution.
+      clearLocalRingTimer(call.callId);
+      const timer = setTimeout(() => {
+        memRingTimers.delete(call.callId);
+        void expireRingingCallIfUnconnected(call.callId);
+      }, RING_TIMEOUT_MS);
+      timer.unref?.();
+      memRingTimers.set(call.callId, timer);
+    }
+  }
+
+  async function persistAcceptedCallState(
+    call: PersistedCall,
+    actorId: string,
+    clearedRingTimeout: boolean,
+  ): Promise<void> {
+    if (clearedRingTimeout) {
+      clearLocalRingTimer(call.callId);
+    }
+    if (!redis) {
+      memCallsById.set(call.callId, call);
+      await trackUser(actorId, call.callId);
+      await removePendingInvite(actorId, call.callId);
+      return;
+    }
+
+    const pipe = redis.pipeline();
+    if (clearedRingTimeout) {
+      pipe.zrem(REDIS_CALL_RING_DEADLINES, call.callId);
+    }
+    pipe.set(
+      `${REDIS_CALL_DATA_PREFIX}${call.callId}`,
+      JSON.stringify(call),
+      'EX',
+      CALL_TTL_SECONDS,
+    );
+    const userKey = `${REDIS_CALL_USER_PREFIX}${actorId}`;
+    pipe.sadd(userKey, call.callId);
+    pipe.expire(userKey, CALL_TTL_SECONDS);
+    pipe.srem(`${REDIS_CALL_PENDING_PREFIX}${actorId}`, call.callId);
     await pipe.exec();
   }
 
@@ -373,7 +464,7 @@ export function createCallService({
     if (call.finalized) return;
     if (!(await claimFinalizeOnce(call.callId))) return;
     call.finalized = true;
-    await clearRingTimeout(call.callId);
+    clearLocalRingTimer(call.callId);
 
     const missedRecipientIds = [...call.invitedIds];
     const finalParticipants = Object.values(call.participants);
@@ -576,38 +667,39 @@ export function createCallService({
     const memberIds = conv.members.map((m) => m.userId.toString());
     if (!memberIds.includes(actorId)) return { ok: false, error: 'FORBIDDEN' };
 
-    const rawOtherIds = memberIds.filter((id) => id !== actorId);
-    const otherUsers =
-      rawOtherIds.length > 0
-        ? await User.find(
-            { _id: { $in: rawOtherIds } },
-            { name: 1, avatarKey: 1, isBot: 1, isDemo: 1, contactUserIds: 1, 'privacy.silenceUnknownCallers': 1 },
-          ).lean()
-        : [];
-    const humanUsers = otherUsers.filter((u) => !u.isBot);
+    // Fetch actor and peer users in a single MongoDB round trip (eliminates separate loadParticipant lookup).
+    const allMemberUsers = await User.find(
+      { _id: { $in: memberIds } },
+      { name: 1, avatarKey: 1, isBot: 1, isDemo: 1, contactUserIds: 1, 'privacy.silenceUnknownCallers': 1 },
+    ).lean();
+    const actorUser = allMemberUsers.find((u) => u._id.toString() === actorId);
+    const humanUsers = allMemberUsers.filter((u) => u._id.toString() !== actorId && !u.isBot);
+
     if (conv.type === 'direct' && humanUsers.length === 0) {
       return { ok: false, error: 'CANNOT_CALL_BOT' };
     }
-    if (conv.type === 'direct' && humanUsers[0]) {
-      if (await areUsersBlocked(actorId, humanUsers[0]._id.toString())) {
-        return { ok: false, error: 'BLOCKED' };
-      }
-      if (
-        !humanUsers[0].isDemo &&
-        humanUsers[0].privacy?.silenceUnknownCallers &&
-        !(humanUsers[0].contactUserIds ?? []).some((id) => id.toString() === actorId)
-      ) {
-        return { ok: false, error: 'This user silences calls from unknown callers' };
-      }
+    if (
+      conv.type === 'direct' &&
+      humanUsers[0] &&
+      !humanUsers[0].isDemo &&
+      humanUsers[0].privacy?.silenceUnknownCallers &&
+      !(humanUsers[0].contactUserIds ?? []).some((id) => id.toString() === actorId)
+    ) {
+      return { ok: false, error: 'This user silences calls from unknown callers' };
     }
 
     const otherIds = humanUsers.map((u) => u._id.toString());
-    const avatarKeys = humanUsers
-      .map((u) => u.avatarKey)
-      .filter((key): key is string => Boolean(key));
+    const avatarKeys = Array.from(
+      new Set(
+        [actorUser?.avatarKey, ...humanUsers.map((u) => u.avatarKey)].filter(
+          (key): key is string => Boolean(key),
+        ),
+      ),
+    );
+    const directPeerId = conv.type === 'direct' && humanUsers[0] ? humanUsers[0]._id.toString() : null;
 
-    const [participant, onlineMap, avatarUrlMap] = await Promise.all([
-      loadParticipant(actorId, kind),
+    const [blocked, onlineMap, avatarUrlMap] = await Promise.all([
+      directPeerId ? areUsersBlocked(actorId, directPeerId) : Promise.resolve(false),
       presence && otherIds.length > 0
         ? presence.isOnline(otherIds)
         : Promise.resolve({} as Record<string, boolean>),
@@ -615,6 +707,21 @@ export function createCallService({
         ? storage.getDownloadUrls(avatarKeys)
         : Promise.resolve(new Map<string, string>()),
     ]);
+
+    if (blocked) {
+      return { ok: false, error: 'BLOCKED' };
+    }
+
+    const participant: CallParticipantDTO = {
+      userId: actorId,
+      name: actorUser?.name ?? 'User',
+      avatarUrl: actorUser?.avatarKey ? (avatarUrlMap.get(actorUser.avatarKey) ?? null) : null,
+      mediaState: {
+        audioEnabled: true,
+        videoEnabled: kind === 'video',
+        screenSharing: false,
+      },
+    };
 
     const ringingTargets: Record<string, CallCalleeDTO> = {};
     for (const user of humanUsers) {
@@ -658,12 +765,7 @@ export function createCallService({
       isLounge,
     };
 
-    await saveCall(call);
-    await trackUser(actorId, callId);
-    if (!isLounge) {
-      await addPendingInvite(otherIds, callId);
-      await scheduleRingTimeout(callId, now.getTime());
-    }
+    await persistNewCallState(call, actorId, otherIds, now.getTime());
 
     const callerDto = toDTO(call, actorId);
     if (isLounge) {
@@ -695,21 +797,24 @@ export function createCallService({
       return { ok: false, error: 'CALL_ENDED' };
     }
 
-    const allowed = await isActiveMember(initial.conversationId, actorId);
+    const peerId =
+      initial.conversationType === 'direct'
+        ? initial.initiatorId !== actorId
+          ? initial.initiatorId
+          : Object.keys(initial.participants).find((id) => id !== actorId)
+        : undefined;
+
+    const [allowed, blocked, participant] = await Promise.all([
+      isActiveMember(initial.conversationId, actorId),
+      peerId ? areUsersBlocked(actorId, peerId) : Promise.resolve(false),
+      loadParticipant(actorId, initial.kind),
+    ]);
     if (!allowed) {
       return { ok: false, error: 'FORBIDDEN' };
     }
-    if (initial.conversationType === 'direct') {
-      const peerId =
-        initial.initiatorId !== actorId
-          ? initial.initiatorId
-          : Object.keys(initial.participants).find((id) => id !== actorId);
-      if (peerId && (await areUsersBlocked(actorId, peerId))) {
-        return { ok: false, error: 'BLOCKED' };
-      }
+    if (blocked) {
+      return { ok: false, error: 'BLOCKED' };
     }
-
-    const participant = await loadParticipant(actorId, initial.kind);
 
     return withCallLock(callId, async () => {
       const call = await readCall(callId);
@@ -736,15 +841,14 @@ export function createCallService({
       delete call.ringingTargets[actorId];
 
       const nextCount = Object.keys(call.participants).length;
+      let clearedRingTimeout = false;
       if (nextCount >= 2 && !call.everConnected) {
         call.everConnected = true;
         call.connectedAt = new Date().toISOString();
-        await clearRingTimeout(call.callId);
+        clearedRingTimeout = true;
       }
 
-      await saveCall(call);
-      await trackUser(actorId, call.callId);
-      await removePendingInvite(actorId, call.callId);
+      await persistAcceptedCallState(call, actorId, clearedRingTimeout);
 
       onCallResolved?.(call.callId, [actorId]);
       emitter.toUser(actorId, 'call:dismiss', {

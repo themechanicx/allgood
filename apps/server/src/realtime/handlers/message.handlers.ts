@@ -72,17 +72,6 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
           return;
         }
 
-        const rate = await consumeRateLimit(
-          redis,
-          `rl:msg:${userId}`,
-          MESSAGE_RATE_LIMIT_POINTS,
-          MESSAGE_RATE_LIMIT_DURATION_SEC,
-        );
-        if (!rate.allowed) {
-          safeAck({ ok: false, error: 'RATE_LIMITED' });
-          return;
-        }
-
         const convOid = tryParseObjectId(parsed.data.conversationId);
         if (!convOid) {
           safeAck({ ok: false, error: 'INVALID_ID' });
@@ -90,24 +79,40 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
         }
         const convId = convOid.toString();
 
-        try {
-          const convDoc = await conversationService.assertMember(convId, userId);
-          if (convDoc.type === 'direct') {
-            const other = convDoc.members.find((m) => m.userId.toString() !== userId);
-            if (other && (await areUsersBlocked(userId, other.userId.toString()))) {
-              safeAck({ ok: false, error: 'BLOCKED' });
-              return;
-            }
-          } else if (convDoc.onlyAdminsCanPost) {
-            const member = convDoc.members.find((m) => m.userId.toString() === userId);
-            if (!member || member.role !== 'admin') {
-              safeAck({ ok: false, error: 'ADMINS_ONLY' });
-              return;
-            }
-          }
-        } catch (err) {
-          safeAck({ ok: false, error: mapMembershipError(err) });
+        // Execute rate-limit check (Redis) and membership validation (MongoDB) concurrently.
+        const [rate, memberCheck] = await Promise.all([
+          consumeRateLimit(
+            redis,
+            `rl:msg:${userId}`,
+            MESSAGE_RATE_LIMIT_POINTS,
+            MESSAGE_RATE_LIMIT_DURATION_SEC,
+          ),
+          conversationService
+            .assertMember(convId, userId)
+            .then((convDoc) => ({ ok: true as const, convDoc }))
+            .catch((err: unknown) => ({ ok: false as const, err })),
+        ]);
+        if (!rate.allowed) {
+          safeAck({ ok: false, error: 'RATE_LIMITED' });
           return;
+        }
+        if (!memberCheck.ok) {
+          safeAck({ ok: false, error: mapMembershipError(memberCheck.err) });
+          return;
+        }
+        const { convDoc } = memberCheck;
+        if (convDoc.type === 'direct') {
+          const other = convDoc.members.find((m) => m.userId.toString() !== userId);
+          if (other && (await areUsersBlocked(userId, other.userId.toString()))) {
+            safeAck({ ok: false, error: 'BLOCKED' });
+            return;
+          }
+        } else if (convDoc.onlyAdminsCanPost) {
+          const member = convDoc.members.find((m) => m.userId.toString() === userId);
+          if (!member || member.role !== 'admin') {
+            safeAck({ ok: false, error: 'ADMINS_ONLY' });
+            return;
+          }
         }
 
         let created: boolean;
@@ -146,21 +151,14 @@ export function registerMessageHandlers(socket: AppSocket, ctx: MessageHandlerCo
         safeAck({ ok: true, message });
 
         if (created) {
-          void Conversation.updateOne(
-            { _id: convOid, 'members.userId': userId },
-            { $set: { 'members.$.markedUnread': false } },
-            { timestamps: false },
-          ).catch(() => undefined);
           if (message.ephemeral && !message.ephemeral.expiresAt) {
             const redacted = redactUnrevealedWhisper(message);
-            const conv = await Conversation.findById(convId, { 'members.userId': 1 }).lean();
-            for (const m of conv?.members ?? []) {
+            for (const m of convDoc.members) {
               const mid = m.userId.toString();
               emitter.toUser(mid, 'message:new', mid === userId ? message : redacted);
             }
           } else if (message.viewOnce) {
-            const conv = await Conversation.findById(convId, { 'members.userId': 1 }).lean();
-            for (const m of conv?.members ?? []) {
+            for (const m of convDoc.members) {
               const mid = m.userId.toString();
               emitter.toUser(mid, 'message:new', {
                 ...message,
