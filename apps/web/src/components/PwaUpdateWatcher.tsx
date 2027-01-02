@@ -92,7 +92,7 @@ export function PwaUpdateWatcher() {
 
     const initialTimer = window.setTimeout(() => {
       void checkForUpdates(true);
-    }, 2_000);
+    }, 15_000);
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {

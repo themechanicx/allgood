@@ -13,28 +13,47 @@ export interface RateLimitOptions {
   skip?: (req: Request) => boolean;
 }
 
+// Atomically increments the counter and guarantees TTL is set on window creation in 1 round-trip.
+const RATE_LIMIT_LUA = `
+local current = redis.call('INCR', KEYS[1])
+local ttl = redis.call('TTL', KEYS[1])
+if current == 1 or ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return { current, ttl }
+`;
+
 export async function consumeRateLimit(
   redis: Redis,
   key: string,
   points: number,
   durationSec: number,
 ): Promise<RateLimitResult> {
-  const results = await redis.multi().incr(key).ttl(key).exec();
-  if (!results) {
-    throw new Error('Redis rate limit transaction returned null');
-  }
+  let count: number;
+  let ttl: number;
 
-  const [incrErr, rawCount] = results[0] ?? [];
-  if (incrErr) throw incrErr;
-
-  const [ttlErr, rawTtl] = results[1] ?? [];
-  if (ttlErr) throw ttlErr;
-
-  const count = Number(rawCount);
-  const ttl = Number(rawTtl);
-
-  if (count === 1 || ttl < 0) {
-    await redis.expire(key, durationSec);
+  if (typeof redis.eval === 'function') {
+    const raw = (await redis.eval(RATE_LIMIT_LUA, 1, key, String(durationSec))) as [
+      number | string,
+      number | string,
+    ];
+    count = Number(raw?.[0] ?? 1);
+    ttl = Number(raw?.[1] ?? durationSec);
+  } else {
+    const results = await redis.multi().incr(key).ttl(key).exec();
+    if (!results) {
+      throw new Error('Redis rate limit transaction returned null');
+    }
+    const [incrErr, rawCount] = results[0] ?? [];
+    if (incrErr) throw incrErr;
+    const [ttlErr, rawTtl] = results[1] ?? [];
+    if (ttlErr) throw ttlErr;
+    count = Number(rawCount);
+    ttl = Number(rawTtl);
+    if (count === 1 || ttl < 0) {
+      await redis.expire(key, durationSec);
+    }
   }
 
   const retryAfterSec = ttl > 0 ? ttl : durationSec;

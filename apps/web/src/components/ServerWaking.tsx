@@ -1,14 +1,38 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 
 const SLOW_THRESHOLD_MS = 3000;
+const INTERACTIVE_ROUTE_PREFIXES = [
+  '/chat',
+  '/login',
+  '/signup',
+  '/room',
+  '/demo',
+  '/channels',
+  '/communities',
+  '/auth',
+];
+
+function shouldProbeBackend(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return INTERACTIVE_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
 
 export function ServerWaking() {
+  const pathname = usePathname();
   const [waking, setWaking] = useState(false);
 
   useEffect(() => {
+    if (!shouldProbeBackend(pathname)) {
+      setWaking(false);
+      return;
+    }
+
     let active = true;
     const controller = new AbortController();
 
@@ -39,7 +63,7 @@ export function ServerWaking() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, []);
+  }, [pathname]);
 
   if (!waking) {
     return null;

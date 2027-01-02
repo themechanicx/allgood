@@ -36,6 +36,8 @@ export function getSocket(): ChatSocket {
     reconnectionAttempts: Infinity,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 10_000,
+    randomizationFactor: 0.5,
+    timeout: 20_000,
     auth: (cb) => {
       cb({ token: useAuth.getState().accessToken ?? '' });
     },

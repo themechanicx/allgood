@@ -51,6 +51,12 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
   const allowedOrigins = getAllowedWebOrigins(deps.webOrigin);
   const io: AppServer = new Server(httpServer, {
     maxHttpBufferSize: 128 * 1024,
+    pingInterval: 20_000,
+    pingTimeout: 25_000,
+    connectionStateRecovery: {
+      maxDisconnectionDuration: 2 * 60 * 1000,
+      skipMiddlewares: false,
+    },
     cors: {
       origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
       credentials: true,

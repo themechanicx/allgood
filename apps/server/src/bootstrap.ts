@@ -410,6 +410,10 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     });
 
     httpServer = http.createServer(app);
+    // Keep upstream keep-alive longer than Render/Cloudflare proxy idle timeouts (~60s)
+    // to prevent premature connection reset races under concurrent load.
+    httpServer.keepAliveTimeout = 65_000;
+    httpServer.headersTimeout = 66_000;
     io = createIO(httpServer, {
       redis,
       tokenService,

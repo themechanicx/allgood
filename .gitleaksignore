@@ -1,0 +1,2 @@
+# Verified false positive: dummy E2EE unit test plaintext string ("ULTRA_PRIVATE_OTP_984211")
+676238e8a8523a78e92541a37af08786f3a0e944:apps/server/test/milestone3-e2ee.test.ts:generic-api-key:92

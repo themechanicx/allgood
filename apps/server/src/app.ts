@@ -217,6 +217,12 @@ export function createApp(deps: AppDeps): express.Express {
       ],
     }),
   );
+  // Fast-path liveness endpoint: preserves Helmet + CORS headers while skipping
+  // body/cookie parsing, JWT scanning, and per-probe structured log flooding under load.
+  app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ ok: true });
+  });
   app.use((req, res, next) => {
     const incoming = req.headers['x-request-id'];
     const requestId =
@@ -230,6 +236,9 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(
     pinoHttp({
       logger,
+      autoLogging: {
+        ignore: (req) => req.method === 'GET' && req.url === '/api/health',
+      },
       genReqId: (req) => {
         const rid = req.headers['x-request-id'];
         return typeof rid === 'string' ? rid : crypto.randomUUID();
@@ -261,11 +270,8 @@ export function createApp(deps: AppDeps): express.Express {
     }),
   );
 
-  app.get('/api/health', (_req, res) => {
-    res.status(200).json({ ok: true });
-  });
-
   const handleReadiness: express.RequestHandler = (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     void (async () => {
       const checkWithTimeout = async <T>(p: Promise<T>, ms = 2500): Promise<T> => {
         let timer: ReturnType<typeof setTimeout> | undefined;

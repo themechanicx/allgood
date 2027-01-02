@@ -219,6 +219,56 @@ export function createConversationService({
     return conv;
   }
 
+  async function computeUnreadCountsBatch(
+    convs: ConversationDocument[],
+    viewerUserId: string,
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (convs.length === 0) return counts;
+
+    const viewerOid = parseObjectId(viewerUserId, 'user ID');
+    const viewerHex = viewerOid.toString();
+    const convClauses: Record<string, unknown>[] = [];
+
+    for (const conv of convs) {
+      const member = conv.members.find((m) => m.userId.toString() === viewerHex);
+      if (!member) continue;
+      const clause: Record<string, unknown> = { conversationId: conv._id };
+      if (member.lastReadMessageId) {
+        clause._id = { $gt: member.lastReadMessageId };
+      }
+      if (member.clearedBefore) {
+        clause.createdAt = { $gt: member.clearedBefore };
+      }
+      convClauses.push(clause);
+    }
+
+    if (convClauses.length === 0) return counts;
+
+    const rows = await Message.aggregate<{ _id: Types.ObjectId; count: number }>([
+      {
+        $match: {
+          $or: convClauses,
+          type: { $in: UNREAD_MESSAGE_TYPES },
+          deletedAt: null,
+          deletedFor: { $ne: viewerOid },
+          senderId: { $ne: viewerOid },
+        },
+      },
+      {
+        $group: {
+          _id: '$conversationId',
+          count: { $sum: 1 },
+        },
+      },
+    ]).exec();
+
+    for (const row of rows) {
+      counts.set(row._id.toString(), row.count);
+    }
+    return counts;
+  }
+
   async function computeUnreadCount(
     conv: ConversationDocument,
     viewerUserId: string,
@@ -421,10 +471,10 @@ export function createConversationService({
     }
 
     const userIdList = Array.from(uniqueUserIds);
-    const [users, onlineMap, unreadCounts, pinnedMap] = await Promise.all([
+    const [users, onlineMap, unreadCountMap, pinnedMap] = await Promise.all([
       User.find({ _id: { $in: userIdList } }).exec(),
       presence.isOnline(userIdList),
-      Promise.all(convs.map((conv) => computeUnreadCount(conv, viewerUserId))),
+      computeUnreadCountsBatch(convs, viewerUserId),
       resolvePinnedMap(convs),
     ]);
     const avatarUrls = await resolveAvatarUrls(convs, users);
@@ -434,14 +484,14 @@ export function createConversationService({
       usersMap.set(user._id.toString(), user);
     }
 
-    return convs.map((conv, index) =>
+    return convs.map((conv) =>
       buildDTO(
         conv,
         usersMap,
         onlineMap,
         avatarUrls,
         pinnedMap,
-        unreadCounts[index] ?? 0,
+        unreadCountMap.get(conv._id.toString()) ?? 0,
         viewerUserId,
       ),
     );
