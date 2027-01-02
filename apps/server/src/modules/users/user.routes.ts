@@ -23,7 +23,7 @@ import {
   type UpdateFoldersInput,
   type UpdateProfileInput,
 } from '@chat/shared';
-import bcrypt from 'bcryptjs';
+import { hashPassword, verifyPassword } from '../../lib/password.js';
 import { Router, type RequestHandler, type Response } from 'express';
 import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
@@ -901,9 +901,9 @@ export function createUserRouter({
       const body = req.body as TwoStepEnableInput;
       const user = await User.findById(parseObjectId(req.userId, 'user ID')).exec();
       if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
-      const ok = await bcrypt.compare(body.currentPassword, user.passwordHash);
+      const ok = await verifyPassword(body.currentPassword, user.passwordHash);
       if (!ok) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
-      user.twoStepPinHash = await bcrypt.hash(body.pin, 10);
+      user.twoStepPinHash = await hashPassword(body.pin);
       await user.save();
       recordSecurityAudit({ actorId: req.userId, action: 'two_step_enabled', ip: req.ip, outcome: 'success', log: req.log });
       const avatarUrl =
@@ -922,7 +922,7 @@ export function createUserRouter({
       const body = req.body as TwoStepDisableInput;
       const user = await User.findById(parseObjectId(req.userId, 'user ID')).exec();
       if (!user) throw new HttpError(404, 'NOT_FOUND', 'User not found');
-      const ok = await bcrypt.compare(body.currentPassword, user.passwordHash);
+      const ok = await verifyPassword(body.currentPassword, user.passwordHash);
       if (!ok) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
       user.twoStepPinHash = null;
       await user.save();
@@ -1073,7 +1073,7 @@ export function createUserRouter({
             'Current password is required to delete your account',
           );
         }
-        const ok = await bcrypt.compare(currentPassword, user.passwordHash);
+        const ok = await verifyPassword(currentPassword, user.passwordHash);
         if (!ok) {
           recordSecurityAudit({ actorId: req.userId, action: 'account_delete_failed', ip: req.ip, outcome: 'failure', log: req.log });
           throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect current password');
@@ -1083,7 +1083,7 @@ export function createUserRouter({
         if (!twoStepPin) {
           throw new HttpError(403, 'TWO_STEP_REQUIRED', 'Enter your 6-digit two-step verification PIN to delete your account');
         }
-        const pinOk = await bcrypt.compare(twoStepPin, user.twoStepPinHash);
+        const pinOk = await verifyPassword(twoStepPin, user.twoStepPinHash);
         if (!pinOk) {
           recordSecurityAudit({ actorId: req.userId, action: 'account_delete_failed', ip: req.ip, outcome: 'failure', log: req.log });
           throw new HttpError(401, 'INVALID_TWO_STEP_PIN', 'Incorrect two-step verification PIN');

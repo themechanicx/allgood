@@ -13,12 +13,17 @@ import {
   type PublicUser,
   type RegisterInput,
 } from '@chat/shared';
-import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
 import { recordSecurityAudit } from '../../lib/audit.js';
 import { getAllowedWebOrigins } from '../../lib/origins.js';
+import {
+  hashPassword,
+  needsRehash,
+  verifyDummyPassword,
+  verifyPassword,
+} from '../../lib/password.js';
 import type { StorageService } from '../../lib/storage.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
@@ -33,9 +38,6 @@ import {
   type IssueRefreshOptions,
   type TokenService,
 } from './tokens.js';
-
-const BCRYPT_COST = 10;
-const dummyPasswordHashPromise = bcrypt.hash('relay-dummy-password-never-matches', BCRYPT_COST);
 
 function isDuplicateKeyError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === 11000;
@@ -155,7 +157,7 @@ export function createAuthService(
       }
     }
 
-    const passwordHash = await bcrypt.hash(input.password, BCRYPT_COST);
+    const passwordHash = await hashPassword(input.password);
 
     let user: UserDocument;
     try {
@@ -238,13 +240,12 @@ export function createAuthService(
     }
 
     if (!user || user.isBot) {
-      const dummyHash = await dummyPasswordHashPromise;
-      await bcrypt.compare(input.password, dummyHash);
+      await verifyDummyPassword(input.password);
       recordSecurityAudit({ action: 'login', ip: req?.ip, outcome: 'failure', log: req?.log });
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
 
-    const valid = await bcrypt.compare(input.password, user.passwordHash);
+    const valid = await verifyPassword(input.password, user.passwordHash);
     if (!valid) {
       recordSecurityAudit({ actorId: user._id.toString(), action: 'login', ip: req?.ip, outcome: 'failure', log: req?.log });
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
@@ -254,7 +255,7 @@ export function createAuthService(
       if (!input.twoStepPin) {
         throw new HttpError(403, 'TWO_STEP_REQUIRED', 'Enter your 6-digit two-step verification PIN');
       }
-      const pinOk = await bcrypt.compare(input.twoStepPin, user.twoStepPinHash);
+      const pinOk = await verifyPassword(input.twoStepPin, user.twoStepPinHash);
       if (!pinOk) {
         recordSecurityAudit({ actorId: user._id.toString(), action: 'login_two_step', ip: req?.ip, outcome: 'failure', log: req?.log });
         throw new HttpError(401, 'INVALID_TWO_STEP_PIN', 'Incorrect two-step verification PIN');
@@ -263,7 +264,18 @@ export function createAuthService(
 
     const userId = user._id.toString();
     await tokens.issueRefresh(res, userId, { req });
-    void User.updateOne({ _id: user._id }, { $set: { lastActiveAt: new Date() } }).catch(() => undefined);
+
+    // Transparently upgrade legacy bcrypt hashes to off-main-thread scrypt on successful login.
+    const upgradeFields: Record<string, unknown> = { lastActiveAt: new Date() };
+    if (needsRehash(user.passwordHash)) {
+      upgradeFields.passwordHash = await hashPassword(input.password).catch(() => undefined);
+      if (upgradeFields.passwordHash === undefined) delete upgradeFields.passwordHash;
+    }
+    if (user.twoStepPinHash && input.twoStepPin && needsRehash(user.twoStepPinHash)) {
+      upgradeFields.twoStepPinHash = await hashPassword(input.twoStepPin).catch(() => undefined);
+      if (upgradeFields.twoStepPinHash === undefined) delete upgradeFields.twoStepPinHash;
+    }
+    void User.updateOne({ _id: user._id }, { $set: upgradeFields }).catch(() => undefined);
     recordSecurityAudit({ actorId: userId, action: 'login', ip: req?.ip, outcome: 'success', log: req?.log });
 
     return {
@@ -346,7 +358,7 @@ export function createAuthService(
       }
     } else {
       const randomPassword = crypto.randomBytes(32).toString('hex');
-      const passwordHash = await bcrypt.hash(randomPassword, BCRYPT_COST);
+      const passwordHash = await hashPassword(randomPassword);
       const displayName = (payload.name?.trim() || normalizedEmail.split('@')[0] || 'allgood? User').slice(0, 50);
       user = await User.create({
         email: normalizedEmail,
@@ -411,11 +423,10 @@ export function createAuthService(
     } else if (input.identifier && input.password) {
       source = await findUserByIdentifier(input.identifier);
       if (!source || source.isBot) {
-        const dummyHash = await dummyPasswordHashPromise;
-        await bcrypt.compare(input.password, dummyHash);
+        await verifyDummyPassword(input.password);
         throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email/phone or password for the other account');
       }
-      const valid = await bcrypt.compare(input.password, source.passwordHash);
+      const valid = await verifyPassword(input.password, source.passwordHash);
       if (!valid) {
         recordSecurityAudit({ actorId: targetUserId, targetId: source._id.toString(), action: 'account_merge_attempt', outcome: 'failure' });
         throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email/phone or password for the other account');
@@ -424,7 +435,7 @@ export function createAuthService(
         if (!input.twoStepPin) {
           throw new HttpError(403, 'TWO_STEP_REQUIRED', 'Enter the 6-digit two-step verification PIN for the other account');
         }
-        const pinOk = await bcrypt.compare(input.twoStepPin, source.twoStepPinHash);
+        const pinOk = await verifyPassword(input.twoStepPin, source.twoStepPinHash);
         if (!pinOk) {
           recordSecurityAudit({ actorId: targetUserId, targetId: source._id.toString(), action: 'account_merge_attempt', outcome: 'failure' });
           throw new HttpError(401, 'INVALID_TWO_STEP_PIN', 'Incorrect two-step verification PIN for the other account');

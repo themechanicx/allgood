@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { CreateBotInput, InlineButtonDTO, UpdateBotInput } from '@chat/shared';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../../lib/password.js';
 import { HttpError } from '../../lib/errors.js';
 import { assertSafePublicUrl, pinnedRequest } from '../../lib/ssrf.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
@@ -91,7 +91,7 @@ export function createBotService({
     }
     const { rawToken, tokenHash } = await generateBotCredentials();
     const webhookSecret = crypto.randomBytes(20).toString('hex');
-    const pwHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 8);
+    const pwHash = await hashPassword(crypto.randomBytes(24).toString('hex'));
     const botUser = await User.create({
       email: `bot+${input.username}.${crypto.randomBytes(3).toString('hex')}@bots.relay.local`,
       passwordHash: pwHash,

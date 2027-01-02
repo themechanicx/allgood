@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import type { DemoJoinInput, PublicUser } from '@chat/shared';
-import bcrypt from 'bcryptjs';
 import type { Response } from 'express';
 import type { Redis } from 'ioredis';
 import mongoose from 'mongoose';
 import { HttpError } from '../../lib/errors.js';
+import { hashPassword } from '../../lib/password.js';
 import type { TokenService } from '../auth/tokens.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { MessageService } from '../messages/message.service.js';
@@ -13,7 +13,6 @@ import { User } from '../users/user.model.js';
 export const DEMO_TTL_SEC = 24 * 60 * 60;
 export const DEMO_TTL_MS = DEMO_TTL_SEC * 1000;
 export const DEMO_LOGIN_KEY_PREFIX = 'demo:login:';
-const DEMO_BCRYPT_COST = 10;
 
 // Atomically reads and deletes a single-use demo join token on both Redis and ioredis-mock.
 const GETDEL_SCRIPT = `
@@ -53,7 +52,7 @@ function buildDirectKey(a: string, b: string): string {
 }
 
 async function hashRandomPassword(): Promise<string> {
-  return bcrypt.hash(crypto.randomBytes(24).toString('hex'), DEMO_BCRYPT_COST);
+  return hashPassword(crypto.randomBytes(24).toString('hex'));
 }
 
 async function consumeLoginToken(redis: Redis, token: string): Promise<string | null> {

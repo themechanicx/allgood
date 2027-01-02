@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import type { ConversationDTO, MessageDTO } from '@chat/shared';
+import { isScryptHash, verifyPassword } from '../src/lib/password.js';
 import { RefreshToken } from '../src/modules/auth/refreshToken.model.js';
 import { Conversation } from '../src/modules/conversations/conversation.model.js';
 import { createDemoBot } from '../src/modules/demo/bot.js';
@@ -104,8 +105,8 @@ describe('try demo', () => {
       expect(u.expiresAt).toBeInstanceOf(Date);
       expect(u.expiresAt!.getTime()).toBeGreaterThanOrEqual(expectedMinExpiry);
       expect(u.expiresAt!.getTime()).toBeLessThanOrEqual(expectedMaxExpiry);
-      expect(u.passwordHash).toMatch(/^\$2[aby]\$/);
-      expect(await bcrypt.compare('', u.passwordHash)).toBe(false);
+      expect(isScryptHash(u.passwordHash)).toBe(true);
+      expect(await verifyPassword('', u.passwordHash)).toBe(false);
     }
 
     const friendDoc = pairUsers.find((u) => u.name === 'Demo Friend');

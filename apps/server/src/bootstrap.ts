@@ -6,6 +6,7 @@ import { createApp } from './app.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { connectDb as defaultConnectDb, disconnectDb as defaultDisconnectDb } from './db.js';
 import { createLogger } from './lib/logger.js';
+import { closePasswordWorkers } from './lib/password.js';
 import { acquireRedisLease } from './lib/resilience.js';
 import { createStorageService, type StorageService } from './lib/storage.js';
 import { createTokenService } from './modules/auth/tokens.js';
@@ -552,6 +553,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       }
       await pushService?.close?.();
       await presence?.cleanupInstance();
+      await closePasswordWorkers();
       await cleanupResources();
       logger.info('Shutdown complete');
       process.exit(0);

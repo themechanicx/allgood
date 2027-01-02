@@ -6,9 +6,9 @@ import type {
   PublicUser,
   RoomInfoDTO,
 } from '@chat/shared';
-import bcrypt from 'bcryptjs';
 import type { Response } from 'express';
 import { HttpError } from '../../lib/errors.js';
+import { hashPassword, verifyPassword } from '../../lib/password.js';
 import type { RealtimeEmitter } from '../../realtime/types.js';
 import type { TokenService } from '../auth/tokens.js';
 import { Conversation } from '../conversations/conversation.model.js';
@@ -17,7 +17,6 @@ import type { MessageService } from '../messages/message.service.js';
 import { User } from '../users/user.model.js';
 
 const ROOM_CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
-const ROOM_BCRYPT_COST = 10;
 
 function generateRoomCode(): string {
   const bytes = crypto.randomBytes(8);
@@ -78,7 +77,7 @@ export function createRoomService({
 
   async function createGuestUser(name: string, roomCode: string, expiresAt: Date) {
     const id = crypto.randomBytes(6).toString('hex');
-    const passwordHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), ROOM_BCRYPT_COST);
+    const passwordHash = await hashPassword(crypto.randomBytes(24).toString('hex'));
     return User.create({
       email: `guest-${roomCode}-${id}@room.local`,
       passwordHash,
@@ -100,7 +99,7 @@ export function createRoomService({
     const now = new Date();
     const expiresAt = new Date(now.getTime() + input.ttlHours * 60 * 60 * 1000);
     const passcodeHash = input.passcode
-      ? await bcrypt.hash(input.passcode, ROOM_BCRYPT_COST)
+      ? await hashPassword(input.passcode)
       : undefined;
 
     let ownerUser = actorUserId ? await User.findById(actorUserId).exec() : null;
@@ -191,7 +190,7 @@ export function createRoomService({
 
     if (conv.roomPasscodeHash) {
       const ok = input.passcode
-        ? await bcrypt.compare(input.passcode, conv.roomPasscodeHash)
+        ? await verifyPassword(input.passcode, conv.roomPasscodeHash)
         : false;
       if (!ok) {
         if (onPasscodeFailure) await onPasscodeFailure(conv.roomCode!);

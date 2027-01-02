@@ -6,6 +6,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { createLogger } from '../src/lib/logger.js';
+import { isScryptHash, verifyPassword } from '../src/lib/password.js';
 import { RefreshToken } from '../src/modules/auth/refreshToken.model.js';
 import { User } from '../src/modules/users/user.model.js';
 import { makeApp, TEST_JWT_ACCESS_SECRET, TEST_JWT_REFRESH_SECRET } from './setup.js';
@@ -92,7 +93,8 @@ describe('auth routes', () => {
     expect(storedUser).not.toBeNull();
     expect(storedUser?.expiresAt).toBeUndefined();
     expect(storedUser?.passwordHash).not.toBe('strong-password-123');
-    expect(await bcrypt.compare('strong-password-123', storedUser!.passwordHash)).toBe(true);
+    expect(isScryptHash(storedUser!.passwordHash)).toBe(true);
+    expect(await verifyPassword('strong-password-123', storedUser!.passwordHash)).toBe(true);
 
     const accessPayload = jwt.decode(res.body.accessToken) as { sub?: string; exp?: number; iat?: number };
     expect(accessPayload.sub).toBe(res.body.user.id);
