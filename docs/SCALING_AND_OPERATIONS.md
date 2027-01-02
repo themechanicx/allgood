@@ -12,7 +12,8 @@ AllGood's backend (`apps/server`) is stateless across HTTP, WebSocket, call sign
 | Presence tracking | Redis hash (`presence:counts`) with atomic Lua decrement/subtract | Replica tracks local socket counts and runs `cleanupInstance()` on `SIGTERM`/`SIGINT` without disturbing sibling replicas |
 | Background sweeps | Redis leases (`acquireRedisLease`: `sweep:ephemeral`, `sweep:scheduled`, `sweep:reminders`) | Single-leader execution per interval across all replicas |
 | Rate limiting | Atomic Lua sliding counter in Redis (`lib/rateLimit.ts`) | Shared across all replicas; standard `X-RateLimit-*` and `Retry-After` headers |
-| Operational telemetry | `GET /api/health` (fast liveness) + `GET /api/health/ready` (deep readiness) | Exposes MongoDB ping ms, Redis ping ms, RSS MB, Heap MB, Event-Loop p99 lag ms, Redis status, kill-switch flags |
+| Password & PIN hashing | `node:crypto` `scrypt` (`N=16384, r=8, p=1`, 16 B salt, 64 B key) on libuv C++ threadpool + lazy `worker_threads` `bcryptjs` legacy verifier (`lib/password.ts`) | Bounded concurrency (<= 64 MiB peak RAM), zero main-thread event-loop blocking, transparent rehash-on-login from legacy `$2a$/$2b$` to `$scrypt$`, clean worker termination on `SIGTERM` |
+| Operational telemetry | `GET /api/health` (fast liveness) + `GET /api/health/ready` (deep readiness) | Exposes MongoDB ping ms, Redis ping ms, RSS MB, Heap MB, CPU user/system ms, Event-Loop p99 lag ms, Redis status, kill-switch flags |
 
 ---
 
@@ -31,7 +32,7 @@ AllGood's backend (`apps/server`) is stateless across HTTP, WebSocket, call sign
 - **MongoDB Atlas:** Each replica uses `maxPoolSize: 25` (`apps/server/src/db.ts`). Ensure Atlas tier connection limit exceeds `(numInstances × 25) + 50` overhead (M0 free = 500 max connections → comfortably supports up to 10 replicas; move to **M10+** for production continuous backups and dedicated IOPS).
 - **Redis:** Each replica opens **4 persistent connections** (`main`, Socket.IO `pub`, Socket.IO `sub`, Push SSE `sub`). For `N` replicas, budget `4N` persistent connections plus burst headroom. Use a persistent TCP Redis endpoint (Render Key Value or Upstash with TCP TLS) rather than REST-only Redis.
 - **WebSockets on Render:** Render's proxy natively supports WebSockets and HTTP/2. Because AllGood's Socket.IO client prefers `transports: ['websocket']` (`apps/web/src/lib/socket.ts`), replicas work without sticky sessions; if HTTP long-polling fallback is needed behind multiple replicas, enable sticky cookies on the load balancer.
-- **Next known CPU bottleneck (observed in Stage 4 load tests):** Pure-JS `bcryptjs` (cost 12) runs on the main Node.js event loop (`p50 ~14–16s` and `eventLoopLagP99Ms ~2.9s` under 30 simultaneous registrations/logins on a single laptop core). Before scaling past 50+ simultaneous auth bursts/sec, offload password hashing to a worker thread pool or native `bcrypt` / async `crypto.scrypt` (libuv threadpool) with transparent hash upgrade on login.
+- **Off-main-thread password hashing (Stage 5 verified):** Set `UV_THREADPOOL_SIZE=8` on multi-instance Render deployments (`render.staging.yaml`) so concurrent `crypto.scrypt` operations scale cleanly across libuv C++ worker threads without stalling the main event loop. Legacy `$2a$/$2b$` hashes automatically verify in bounded `worker_threads` and transparently upgrade to `$scrypt$` on successful login.
 
 ---
 
@@ -58,16 +59,25 @@ Set in Render Environment Variables to shed load or isolate incidents immediatel
 
 ---
 
-## 4. Running the Controlled Load-Test Suite
+## 4. Running the Controlled Load-Test & Staging Soak Suites
 
-Never run load tests against real production user accounts or real private messages.
+Never run load tests or failover tests against production (`relay-server-dq37.onrender.com`, `allgood-chat.vercel.app`) — both scripts enforce a hardcoded production host blocklist even when `LOAD_TEST_ALLOW_REMOTE=1` is set.
 
 ```bash
-# Against a local server instance (safe default):
+# 1. Single-instance local load test (safe default):
 node scripts/load-test/run-suite.mjs --url http://127.0.0.1:4100 --steps 6,16,30 --out load-report.json
 
-# Against an authorized staging environment (requires explicit opt-in):
-LOAD_TEST_ALLOW_REMOTE=1 node scripts/load-test/run-suite.mjs --url https://staging.example.com --steps 6,16 --out staging-report.json
+# 2. Dedicated remote staging load test (requires explicit opt-in):
+LOAD_TEST_ALLOW_REMOTE=1 node scripts/load-test/run-suite.mjs --url https://allgood-server-staging.onrender.com --steps 6,16,30 --out staging-report.json
+
+# 3a. Two-instance staging soak against two deployed staging URLs:
+LOAD_TEST_ALLOW_REMOTE=1 node scripts/load-test/staging-soak.mjs \
+  --node-a https://staging-a.example.com --node-b https://staging-b.example.com --out staging-soak.json
+
+# 3b. Two-instance real-infrastructure soak + graceful replica-failover test (real Atlas + real Redis):
+STAGING_MONGO_URL="mongodb+srv://..." STAGING_REDIS_URL="rediss://..." \
+  node scripts/load-test/staging-soak.mjs --spawn-two-local --out staging-soak.json
 ```
 
-All synthetic test users use `loadtest-<runId>-*@example.test` and are deleted via `DELETE /api/users/me` (`confirmText: 'DELETE'`) at the end of every step.
+All synthetic test users use `loadtest-<runId>-*@example.test` / `soak-<runId>-*@example.test` and are deleted via `DELETE /api/users/me` (`confirmText: 'DELETE'`) on exit.
+Use `render.staging.yaml` to deploy a dedicated 2-instance Render Standard staging environment without modifying production `render.yaml` (`plan: free`).

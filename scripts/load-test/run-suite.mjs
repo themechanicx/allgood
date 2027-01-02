@@ -55,16 +55,30 @@ function parseArgs(argv) {
   return args;
 }
 
+const BLOCKED_PRODUCTION_HOSTS = new Set([
+  'relay-server-dq37.onrender.com',
+  'allgood-chat.vercel.app',
+  'allgood.chat',
+  'www.allgood.chat',
+]);
+
 function assertSafeTarget(targetUrl) {
   const parsed = new URL(targetUrl);
   const host = parsed.hostname.toLowerCase();
+  if (BLOCKED_PRODUCTION_HOSTS.has(host)) {
+    throw new Error(
+      `SAFETY BLOCK: Refusing to run load test against production host "${host}". ` +
+        `Use a dedicated staging service or localhost.`,
+    );
+  }
   const isLocal = host === '127.0.0.1' || host === 'localhost' || host === '::1';
   if (!isLocal && process.env.LOAD_TEST_ALLOW_REMOTE !== '1') {
     throw new Error(
       `Refusing to run load test against non-localhost target "${targetUrl}". ` +
-        `Set LOAD_TEST_ALLOW_REMOTE=1 explicitly if authorized against a staging environment.`,
+        `Set LOAD_TEST_ALLOW_REMOTE=1 explicitly if authorized against a dedicated staging environment.`,
     );
   }
+  return isLocal ? 'local' : 'staging-remote';
 }
 
 function percentile(sorted, p) {
@@ -224,6 +238,7 @@ async function runStep(baseUrl, concurrency, runId, syntheticIps) {
   const ipFor = (idx) =>
     syntheticIps ? `198.51.100.${(idx % 250) + 1}` : undefined;
 
+  const stepStartWall = performance.now();
   const telemetryBefore = await sampleTelemetry(baseUrl);
 
   // 1. Register synthetic accounts
@@ -517,6 +532,19 @@ async function runStep(baseUrl, concurrency, runId, syntheticIps) {
   }
 
   const telemetryAfter = await sampleTelemetry(baseUrl);
+  const stepWallMs = performance.now() - stepStartWall;
+  let cpuPctEstimate = null;
+  if (
+    typeof telemetryBefore.runtime?.cpuUserMs === 'number' &&
+    typeof telemetryAfter.runtime?.cpuUserMs === 'number' &&
+    stepWallMs > 0
+  ) {
+    const cpuDeltaMs =
+      telemetryAfter.runtime.cpuUserMs -
+      telemetryBefore.runtime.cpuUserMs +
+      (telemetryAfter.runtime.cpuSystemMs - telemetryBefore.runtime.cpuSystemMs);
+    cpuPctEstimate = Math.round((cpuDeltaMs / stepWallMs) * 1000) / 10;
+  }
 
   // Cleanup synthetic accounts so zero test users remain
   let deletedAccounts = 0;
@@ -540,6 +568,8 @@ async function runStep(baseUrl, concurrency, runId, syntheticIps) {
     concurrency,
     syntheticUsers: users.length,
     activePairs: activePairs.length,
+    stepWallMs: Math.round(stepWallMs),
+    cpuPctEstimate,
     telemetryBefore,
     telemetryAfter,
     operations: {
@@ -560,7 +590,7 @@ async function runStep(baseUrl, concurrency, runId, syntheticIps) {
 const args = parseArgs(process.argv);
 
 async function main() {
-  assertSafeTarget(args.url);
+  const environment = assertSafeTarget(args.url);
   const runId = crypto.randomBytes(4).toString('hex');
   const startedAt = new Date().toISOString();
 
@@ -586,6 +616,7 @@ async function main() {
 
   const report = {
     runId,
+    environment,
     targetUrl: args.url,
     startedAt,
     completedAt: new Date().toISOString(),

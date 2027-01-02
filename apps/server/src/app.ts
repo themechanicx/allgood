@@ -316,6 +316,7 @@ export function createApp(deps: AppDeps): express.Express {
 
       const flags = getFeatureFlags();
       const mem = process.memoryUsage();
+      const cpu = process.cpuUsage();
       const eventLoopLagP99Ms = Number.isFinite(eventLoopMonitor.percentile(99))
         ? Math.round((eventLoopMonitor.percentile(99) / 1e6) * 100) / 100
         : 0;
@@ -330,6 +331,8 @@ export function createApp(deps: AppDeps): express.Express {
         runtime: {
           rssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
           heapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+          cpuUserMs: Math.round(cpu.user / 1000),
+          cpuSystemMs: Math.round(cpu.system / 1000),
           eventLoopLagP99Ms,
           redisStatus: deps.redis.status ?? 'unknown',
         },

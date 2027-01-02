@@ -1,0 +1,40 @@
+# Render Staging Blueprint for Two-Instance Horizontal Scaling Validation.
+# NOTE: Production `render.yaml` remains on `plan: free` untouched until you explicitly approve
+# any billing or production infrastructure upgrade.
+#
+# Use this blueprint ONLY with dedicated non-production STAGING MongoDB Atlas and STAGING Redis.
+services:
+  - type: web
+    name: allgood-server-staging
+    runtime: node
+    plan: standard # 2 GB RAM, 1 CPU per instance; supports multi-instance horizontal scaling
+    numInstances: 2
+    region: oregon
+    rootDir: .
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm -F @chat/shared build && pnpm -F server build
+    startCommand: node apps/server/dist/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: USE_IN_MEMORY_DB
+        value: 'false'
+      - key: DEMO_BOT_ENABLED
+        value: 'false'
+      # 1 proxy hop for direct Render HTTPS ingress; set to 2 if fronted by Vercel rewrites.
+      - key: TRUST_PROXY
+        value: '1'
+      # Expand libuv C++ threadpool for concurrent off-main-thread crypto.scrypt auth + DNS/TLS I/O.
+      - key: UV_THREADPOOL_SIZE
+        value: '8'
+      # Staging secrets — configure in Render Dashboard (NEVER reuse production MongoDB or Redis).
+      - key: MONGO_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
