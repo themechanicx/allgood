@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -271,6 +272,9 @@ export function createApp(deps: AppDeps): express.Express {
     }),
   );
 
+  const eventLoopMonitor = monitorEventLoopDelay({ resolution: 20 });
+  eventLoopMonitor.enable();
+
   const handleReadiness: express.RequestHandler = (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     void (async () => {
@@ -311,6 +315,10 @@ export function createApp(deps: AppDeps): express.Express {
       const redisLatencyMs = Date.now() - redisStart;
 
       const flags = getFeatureFlags();
+      const mem = process.memoryUsage();
+      const eventLoopLagP99Ms = Number.isFinite(eventLoopMonitor.percentile(99))
+        ? Math.round((eventLoopMonitor.percentile(99) / 1e6) * 100) / 100
+        : 0;
       const allOk = mongoOk && redisOk && !flags.maintenance;
       res.status(allOk ? 200 : 503).json({
         ok: allOk,
@@ -318,6 +326,12 @@ export function createApp(deps: AppDeps): express.Express {
         checks: {
           mongodb: { ok: mongoOk, latencyMs: mongoLatencyMs },
           redis: { ok: redisOk, latencyMs: redisLatencyMs },
+        },
+        runtime: {
+          rssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+          heapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+          eventLoopLagP99Ms,
+          redisStatus: deps.redis.status ?? 'unknown',
         },
         flags,
         breachNotice: (process.env.DPDP_BREACH_NOTICE || '').trim() || null,

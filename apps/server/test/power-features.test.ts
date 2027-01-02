@@ -429,7 +429,7 @@ describe('Power & Background-Call Upgrade integration tests', () => {
       .post(`/api/calls/${inv.call.callId}/reject`)
       .set('Authorization', `Bearer ${b.token}`);
     expect(rej.status).toBe(200);
-    expect(callService.getPendingIncomingForUser(b.user.id)).toHaveLength(0);
+    expect(await callService.getPendingIncomingForUser(b.user.id)).toHaveLength(0);
 
     // 3. HMAC reject-push rejects invalid tokens (401) and accepts valid signed token (200)
     const invPush = await callService.inviteOrJoin(a.user.id, convId, 'video');
@@ -449,7 +449,7 @@ describe('Power & Background-Call Upgrade integration tests', () => {
       .post(`/api/calls/${invPush.call.callId}/reject-push`)
       .send({ userId: b.user.id, rejectToken: validToken });
     expect(okPushRej.status).toBe(200);
-    expect(callService.getPendingIncomingForUser(b.user.id)).toHaveLength(0);
+    expect(await callService.getPendingIncomingForUser(b.user.id)).toHaveLength(0);
 
     // 4. Caller cancel before answer fires onCallEnded hook for missed notification replacement
     const inv2 = await callService.inviteOrJoin(a.user.id, convId, 'audio');

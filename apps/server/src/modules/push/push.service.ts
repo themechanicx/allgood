@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import type { PushSubscriptionInput } from '@chat/shared';
+import type { Redis } from 'ioredis';
 import type { Logger } from 'pino';
 import * as webpush from 'web-push';
 import { User } from '../users/user.model.js';
@@ -9,6 +11,8 @@ export interface PushConfig {
   privateKey?: string;
   subject?: string;
   firebaseServiceAccountJson?: string;
+  redis?: Redis;
+  instanceId?: string;
   logger?: Logger;
 }
 
@@ -46,6 +50,7 @@ export interface PushService {
   readonly enabled: boolean;
   readonly fcmEnabled: boolean;
   readonly publicKey: string | null;
+  readonly isClusterRoutingEnabled?: boolean;
   saveSubscription(userId: string, sub: PushSubscriptionInput): Promise<void>;
   removeSubscription(userId: string, endpoint: string): Promise<void>;
   saveFcmToken(userId: string, token: string, platform: 'android' | 'ios'): Promise<void>;
@@ -59,18 +64,43 @@ export interface PushService {
   getNativeStreamCount(userId: string): number;
   sendTestPush(userId: string): Promise<PushTestResult>;
   notifyUser(userId: string, payload: PushPayload): Promise<void>;
+  close?(): Promise<void>;
 }
 
 const MAX_SUBSCRIPTIONS_PER_USER = 10;
 const MAX_FCM_TOKENS_PER_USER = 10;
 const MAX_NATIVE_STREAMS_PER_USER = 5;
 const PENDING_CALL_TTL_MS = 45_000;
+const PENDING_CALL_TTL_SEC = 45;
+
+export const NATIVE_PUSH_CHANNEL = 'push:native:events';
+export const NATIVE_COUNTS_KEY = 'push:native:counts';
+const PENDING_CALL_KEY_PREFIX = 'push:pending_call:';
+
+const SAFE_DECR_STREAM_LUA = `
+local cur = tonumber(redis.call('HGET', KEYS[1], ARGV[1]))
+local delta = tonumber(ARGV[2]) or 1
+if not cur or cur <= delta then
+  redis.call('HDEL', KEYS[1], ARGV[1])
+  return 0
+end
+return redis.call('HINCRBY', KEYS[1], ARGV[1], -delta)
+`;
+
+type ClusterNativeEvent =
+  | { kind: 'emit'; origin: string; userId: string; data: Record<string, string> }
+  | { kind: 'dismiss'; origin: string; callId: string; userIds: string[] }
+  | { kind: 'disconnect'; origin: string; userId: string };
 
 export function createPushService(config: PushConfig): PushService {
   let webEnabled = Boolean(config.publicKey && config.privateKey && config.subject);
+  const redis = config.redis;
+  const instanceId = config.instanceId ?? crypto.randomUUID();
   const nativeListeners = new Map<string, Set<NativePushListener>>();
   const nativeDisconnects = new Map<string, Set<() => void>>();
   const pendingCalls = new Map<string, { data: Record<string, string>; expiresAt: number }>();
+  let closed = false;
+  let subClient: Redis | undefined;
 
   if (webEnabled) {
     try {
@@ -83,6 +113,144 @@ export function createPushService(config: PushConfig): PushService {
 
   const fcm = createFcmClient(config.firebaseServiceAccountJson, config.logger);
   const anyEnabled = webEnabled || fcm.enabled;
+
+  function pendingCallKey(userId: string): string {
+    return `${PENDING_CALL_KEY_PREFIX}${userId}`;
+  }
+
+  function decrementClusterStreamCount(userId: string, delta: number): void {
+    if (!redis || delta <= 0) return;
+    if (typeof redis.eval === 'function') {
+      void redis.eval(SAFE_DECR_STREAM_LUA, 1, NATIVE_COUNTS_KEY, userId, String(delta)).catch((err: unknown) => {
+        config.logger?.warn({ err, userId }, 'Failed to decrement native push stream count in Redis');
+      });
+    } else {
+      void redis.hincrby(NATIVE_COUNTS_KEY, userId, -delta).catch(() => undefined);
+    }
+  }
+
+  function publishClusterEvent(event: ClusterNativeEvent): void {
+    if (!redis || closed) return;
+    void redis.publish(NATIVE_PUSH_CHANNEL, JSON.stringify(event)).catch((err: unknown) => {
+      config.logger?.warn({ err, kind: event.kind }, 'Failed to publish native push event to Redis');
+    });
+  }
+
+  function deliverToLocalListeners(userId: string, data: Record<string, string>): number {
+    if (data.type === 'call_invite' && data.callId) {
+      pendingCalls.set(userId, { data, expiresAt: Date.now() + PENDING_CALL_TTL_MS });
+    } else if (data.type === 'call_ended') {
+      const pending = pendingCalls.get(userId);
+      if (!data.callId || pending?.data.callId === data.callId) {
+        pendingCalls.delete(userId);
+      }
+    }
+    const set = nativeListeners.get(userId);
+    if (!set || set.size === 0) return 0;
+    let delivered = 0;
+    let dropped = 0;
+    for (const listener of Array.from(set)) {
+      try {
+        listener(data);
+        delivered += 1;
+      } catch {
+        set.delete(listener);
+        dropped += 1;
+      }
+    }
+    if (dropped > 0) {
+      decrementClusterStreamCount(userId, dropped);
+    }
+    if (set.size === 0) nativeListeners.delete(userId);
+    return delivered;
+  }
+
+  function clearLocalPendingCall(callId: string, userIds: string[]): void {
+    const dismissPayload: Record<string, string> = {
+      type: 'call_dismiss',
+      callId,
+    };
+    for (const userId of userIds) {
+      if (!userId) continue;
+      const pending = pendingCalls.get(userId);
+      if (pending && (!callId || pending.data.callId === callId)) {
+        pendingCalls.delete(userId);
+      }
+      const set = nativeListeners.get(userId);
+      if (!set || set.size === 0) continue;
+      let dropped = 0;
+      for (const listener of Array.from(set)) {
+        try {
+          listener(dismissPayload);
+        } catch {
+          set.delete(listener);
+          dropped += 1;
+        }
+      }
+      if (dropped > 0) {
+        decrementClusterStreamCount(userId, dropped);
+      }
+      if (set.size === 0) nativeListeners.delete(userId);
+    }
+  }
+
+  function disconnectLocalNativeStreams(userId: string): void {
+    pendingCalls.delete(userId);
+    const removedCount = nativeListeners.get(userId)?.size ?? 0;
+    const disc = nativeDisconnects.get(userId);
+    if (disc) {
+      for (const fn of Array.from(disc)) {
+        try {
+          fn();
+        } catch {
+          // Ignore close errors.
+        }
+      }
+      nativeDisconnects.delete(userId);
+    }
+    nativeListeners.delete(userId);
+    if (removedCount > 0) {
+      decrementClusterStreamCount(userId, removedCount);
+    }
+  }
+
+  if (redis && typeof redis.duplicate === 'function') {
+    try {
+      subClient = redis.duplicate();
+      const subscribeChannel = () => {
+        if (closed || !subClient) return;
+        void subClient.subscribe(NATIVE_PUSH_CHANNEL).catch((err: unknown) => {
+          config.logger?.warn({ err }, 'Push Pub/Sub subscribe failed');
+        });
+      };
+      subClient.on('error', (err) => {
+        config.logger?.warn({ err }, 'Push Pub/Sub subscriber error');
+      });
+      subClient.on('ready', () => {
+        subscribeChannel();
+      });
+      subClient.on('message', (channel: string, raw: string) => {
+        if (channel !== NATIVE_PUSH_CHANNEL || closed) return;
+        try {
+          const event = JSON.parse(raw) as ClusterNativeEvent;
+          if (!event || event.origin === instanceId) return;
+          if (event.kind === 'emit') {
+            deliverToLocalListeners(event.userId, event.data);
+          } else if (event.kind === 'dismiss') {
+            clearLocalPendingCall(event.callId, event.userIds);
+          } else if (event.kind === 'disconnect') {
+            disconnectLocalNativeStreams(event.userId);
+          }
+        } catch (err) {
+          config.logger?.warn({ err }, 'Invalid Push Pub/Sub payload received');
+        }
+      });
+      subscribeChannel();
+    } catch (err) {
+      config.logger?.warn({ err }, 'Unable to initialize Redis Push Pub/Sub; using local-only SSE');
+      subClient = undefined;
+    }
+  }
 
   async function saveSubscription(userId: string, sub: PushSubscriptionInput): Promise<void> {
     const entry = {
@@ -174,11 +342,21 @@ export function createPushService(config: PushConfig): PushService {
       set = new Set();
       nativeListeners.set(userId, set);
     }
+    let evicted = 0;
     if (set.size >= MAX_NATIVE_STREAMS_PER_USER) {
       const oldest = set.values().next().value;
-      if (oldest) set.delete(oldest);
+      if (oldest) {
+        set.delete(oldest);
+        evicted = 1;
+      }
     }
     set.add(onEvent);
+
+    if (redis && evicted === 0) {
+      void redis.hincrby(NATIVE_COUNTS_KEY, userId, 1).catch((err: unknown) => {
+        config.logger?.warn({ err, userId }, 'Failed to increment native push stream count in Redis');
+      });
+    }
 
     if (onDisconnect) {
       let discSet = nativeDisconnects.get(userId);
@@ -189,6 +367,7 @@ export function createPushService(config: PushConfig): PushService {
       discSet.add(onDisconnect);
     }
 
+    let removed = false;
     const pending = prunePendingCall(userId);
     if (pending) {
       try {
@@ -196,16 +375,34 @@ export function createPushService(config: PushConfig): PushService {
       } catch {
         // Ignore write errors on immediately closed streams.
       }
+    } else if (redis) {
+      void redis
+        .get(pendingCallKey(userId))
+        .then((raw) => {
+          if (!raw || removed) return;
+          const parsed = JSON.parse(raw) as { data?: Record<string, string>; expiresAt?: number };
+          if (!parsed?.data || (parsed.expiresAt && parsed.expiresAt <= Date.now())) return;
+          if (!nativeListeners.get(userId)?.has(onEvent)) return;
+          try {
+            onEvent(parsed.data);
+          } catch {
+            // Ignore write errors on immediately closed streams.
+          }
+        })
+        .catch(() => undefined);
     }
 
-    let removed = false;
     return () => {
       if (removed) return;
       removed = true;
       const cur = nativeListeners.get(userId);
+      let deleted = false;
       if (cur) {
-        cur.delete(onEvent);
+        deleted = cur.delete(onEvent);
         if (cur.size === 0) nativeListeners.delete(userId);
+      }
+      if (deleted) {
+        decrementClusterStreamCount(userId, 1);
       }
       if (onDisconnect) {
         const disc = nativeDisconnects.get(userId);
@@ -218,42 +415,34 @@ export function createPushService(config: PushConfig): PushService {
   }
 
   function disconnectNativeStreams(userId: string): void {
-    pendingCalls.delete(userId);
-    const disc = nativeDisconnects.get(userId);
-    if (disc) {
-      for (const fn of Array.from(disc)) {
-        try {
-          fn();
-        } catch {
-          // Ignore close errors.
-        }
-      }
-      nativeDisconnects.delete(userId);
+    disconnectLocalNativeStreams(userId);
+    if (redis) {
+      void redis.del(pendingCallKey(userId)).catch(() => undefined);
+      publishClusterEvent({ kind: 'disconnect', origin: instanceId, userId });
     }
-    nativeListeners.delete(userId);
   }
 
   function clearPendingCall(callId: string, userIds: string[]): void {
-    const dismissPayload: Record<string, string> = {
-      type: 'call_dismiss',
-      callId,
-    };
-    for (const userId of userIds) {
-      if (!userId) continue;
-      const pending = pendingCalls.get(userId);
-      if (pending && (!callId || pending.data.callId === callId)) {
-        pendingCalls.delete(userId);
+    clearLocalPendingCall(callId, userIds);
+    if (redis && userIds.length > 0) {
+      for (const userId of userIds) {
+        if (!userId) continue;
+        void redis
+          .get(pendingCallKey(userId))
+          .then((raw) => {
+            if (!raw) return;
+            try {
+              const parsed = JSON.parse(raw) as { data?: Record<string, string> };
+              if (!callId || parsed.data?.callId === callId) {
+                return redis.del(pendingCallKey(userId));
+              }
+            } catch {
+              return redis.del(pendingCallKey(userId));
+            }
+          })
+          .catch(() => undefined);
       }
-      const set = nativeListeners.get(userId);
-      if (!set || set.size === 0) continue;
-      for (const listener of Array.from(set)) {
-        try {
-          listener(dismissPayload);
-        } catch {
-          set.delete(listener);
-        }
-      }
-      if (set.size === 0) nativeListeners.delete(userId);
+      publishClusterEvent({ kind: 'dismiss', origin: instanceId, callId, userIds });
     }
   }
 
@@ -267,26 +456,29 @@ export function createPushService(config: PushConfig): PushService {
   }
 
   function emitToNative(userId: string, data: Record<string, string>): number {
-    if (data.type === 'call_invite' && data.callId) {
-      pendingCalls.set(userId, { data, expiresAt: Date.now() + PENDING_CALL_TTL_MS });
-    } else if (data.type === 'call_ended') {
-      const pending = pendingCalls.get(userId);
-      if (!data.callId || pending?.data.callId === data.callId) {
-        pendingCalls.delete(userId);
+    const delivered = deliverToLocalListeners(userId, data);
+    if (redis) {
+      if (data.type === 'call_invite' && data.callId) {
+        const record = JSON.stringify({ data, expiresAt: Date.now() + PENDING_CALL_TTL_MS });
+        void redis.set(pendingCallKey(userId), record, 'EX', PENDING_CALL_TTL_SEC).catch(() => undefined);
+      } else if (data.type === 'call_ended') {
+        void redis
+          .get(pendingCallKey(userId))
+          .then((raw) => {
+            if (!raw) return;
+            try {
+              const parsed = JSON.parse(raw) as { data?: Record<string, string> };
+              if (!data.callId || parsed.data?.callId === data.callId) {
+                return redis.del(pendingCallKey(userId));
+              }
+            } catch {
+              return redis.del(pendingCallKey(userId));
+            }
+          })
+          .catch(() => undefined);
       }
+      publishClusterEvent({ kind: 'emit', origin: instanceId, userId, data });
     }
-    const set = nativeListeners.get(userId);
-    if (!set || set.size === 0) return 0;
-    let delivered = 0;
-    for (const listener of Array.from(set)) {
-      try {
-        listener(data);
-        delivered += 1;
-      } catch {
-        set.delete(listener);
-      }
-    }
-    if (set.size === 0) nativeListeners.delete(userId);
     return delivered;
   }
 
@@ -430,7 +622,13 @@ export function createPushService(config: PushConfig): PushService {
       payload.type !== 'call_invite' &&
       payload.type !== 'call_ended'
     ) {
-      return;
+      if (!redis) return;
+      try {
+        const remoteCount = Number(await redis.hget(NATIVE_COUNTS_KEY, userId));
+        if (!(remoteCount > 0)) return;
+      } catch {
+        return;
+      }
     }
     await sendPayloadToUser(userId, payload);
   }
@@ -447,10 +645,38 @@ export function createPushService(config: PushConfig): PushService {
     });
   }
 
+  async function close(): Promise<void> {
+    if (closed) return;
+    closed = true;
+    for (const userId of Array.from(nativeListeners.keys())) {
+      disconnectLocalNativeStreams(userId);
+    }
+    pendingCalls.clear();
+    if (subClient) {
+      const client = subClient;
+      subClient = undefined;
+      try {
+        await client.unsubscribe(NATIVE_PUSH_CHANNEL);
+      } catch {
+        // Ignore unsubscribe failures during shutdown.
+      }
+      try {
+        await client.quit();
+      } catch {
+        try {
+          client.disconnect();
+        } catch {
+          // Ignore disconnect errors.
+        }
+      }
+    }
+  }
+
   return {
     enabled: anyEnabled,
     fcmEnabled: fcm.enabled,
     publicKey: webEnabled ? (config.publicKey ?? null) : null,
+    isClusterRoutingEnabled: Boolean(redis && subClient),
     saveSubscription,
     removeSubscription,
     saveFcmToken,
@@ -464,5 +690,6 @@ export function createPushService(config: PushConfig): PushService {
     getNativeStreamCount,
     sendTestPush,
     notifyUser,
+    close,
   };
 }

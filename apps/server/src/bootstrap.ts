@@ -6,6 +6,7 @@ import { createApp } from './app.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { connectDb as defaultConnectDb, disconnectDb as defaultDisconnectDb } from './db.js';
 import { createLogger } from './lib/logger.js';
+import { acquireRedisLease } from './lib/resilience.js';
 import { createStorageService, type StorageService } from './lib/storage.js';
 import { createTokenService } from './modules/auth/tokens.js';
 import { signCallRejectToken } from './modules/calls/call.routes.js';
@@ -16,12 +17,12 @@ import { createConversationService } from './modules/conversations/conversation.
 import { createDemoBot, type DemoBot } from './modules/demo/bot.js';
 import { runCleanup, scheduleCleanup } from './modules/demo/cleanup.js';
 import { createMessageService } from './modules/messages/message.service.js';
-import { createPushService } from './modules/push/push.service.js';
+import { createPushService, type PushService } from './modules/push/push.service.js';
 import { User } from './modules/users/user.model.js';
 import { createSocketEmitter } from './realtime/emitter.js';
 import { registerRealtimeHandlers } from './realtime/handlers/index.js';
 import { closeIO, createIO } from './realtime/io.js';
-import { createPresenceService } from './realtime/presence.js';
+import { createPresenceService, type RedisPresenceService } from './realtime/presence.js';
 import type { AppServer, RealtimeEmitter } from './realtime/types.js';
 import {
   createRedisClient as defaultCreateRedisClient,
@@ -141,6 +142,8 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   let io: AppServer | undefined;
   let bot: DemoBot | undefined;
   let callService: CallService | undefined;
+  let pushService: PushService | undefined;
+  let presence: RedisPresenceService | undefined;
   let stopCleanup: (() => void) | undefined;
   let ephemeralTimer: ReturnType<typeof setInterval> | undefined;
   let scheduledTimer: ReturnType<typeof setInterval> | undefined;
@@ -152,7 +155,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     logger.info('Connected to MongoDB');
 
     const isProd = config.NODE_ENV === 'production';
-    const presence = createPresenceService(redis);
+    presence = createPresenceService(redis);
     storage = createStorageService({
       r2Endpoint: config.R2_ENDPOINT,
       r2AccessKeyId: config.R2_ACCESS_KEY_ID,
@@ -172,13 +175,15 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       logger,
     });
 
-    const pushService = createPushService({
+    pushService = createPushService({
       publicKey: config.VAPID_PUBLIC_KEY,
       privateKey: config.VAPID_PRIVATE_KEY,
       subject: config.VAPID_SUBJECT,
       firebaseServiceAccountJson: config.FIREBASE_SERVICE_ACCOUNT_JSON,
+      redis,
       logger,
     });
+    const activePushService = pushService;
 
     const tokenService = createTokenService({
       accessSecret: config.JWT_ACCESS_SECRET,
@@ -202,7 +207,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       },
     };
 
-    const messageService = createMessageService({ storage, emitter, pushService });
+    const messageService = createMessageService({ storage, emitter, pushService: activePushService });
 
     const conversationService = createConversationService({
       messageService,
@@ -218,7 +223,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       messageService,
       presence,
       storage,
-      onCallResolved: (callId, userIds) => pushService.clearPendingCall(callId, userIds),
+      onCallResolved: (callId, userIds) => activePushService.clearPendingCall(callId, userIds),
       onCallInvite: async (call, recipientIds) => {
         const initiator = call.participants.find((p) => p.userId === call.initiatorId);
         const expSec = Math.floor(Date.now() / 1000) + 120;
@@ -226,7 +231,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         // WebSocket hasn't timed out yet still ring reliably when data is active.
         await Promise.allSettled(
           recipientIds.map((recipientId) =>
-            pushService.notifyUser(recipientId, {
+            activePushService.notifyUser(recipientId, {
               type: 'call_invite',
               title: `Incoming ${call.kind} call`,
               body: `${initiator?.name ?? 'Someone'} is calling you on allgood?`,
@@ -253,7 +258,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
         const initiator = call.participants.find((p) => p.userId === call.initiatorId);
         await Promise.allSettled(
           missedRecipientIds.map((recipientId) =>
-            pushService.notifyUser(recipientId, {
+            activePushService.notifyUser(recipientId, {
               type: 'call_ended',
               title: 'Missed call',
               body: `Missed ${call.kind} call from ${initiator?.name ?? 'Someone'}`,
@@ -280,7 +285,15 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
 
     const onMessage = async (conversationId: string, message: MessageDTO) => {
       await bot?.onMessage(conversationId, message);
-      if ((!pushService.enabled && !pushService.hasNativeListeners()) || message.silent || !message.senderId) return;
+      if (
+        (!activePushService.enabled &&
+          !activePushService.hasNativeListeners() &&
+          !activePushService.isClusterRoutingEnabled) ||
+        message.silent ||
+        !message.senderId
+      ) {
+        return;
+      }
 
       const conv = await Conversation.findById(conversationId, { members: 1, name: 1, type: 1 }).lean();
       if (!conv) return;
@@ -369,7 +382,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
           }
           const isLocked = meta?.locked === true;
           const hidePreview = isLocked || hidePreviewMap.get(recipientId) === true;
-          await pushService.notifyUser(recipientId, {
+          await activePushService.notifyUser(recipientId, {
             type: 'message',
             title: isLocked
               ? 'allgood?'
@@ -398,7 +411,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       storage,
       iceService,
       callService,
-      pushService,
+      pushService: activePushService,
       conversationService,
       messageService,
       webOrigin: config.WEB_ORIGIN,
@@ -459,21 +472,30 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     stopCleanup = scheduleCleanup({ logger, storage });
 
     ephemeralTimer = setInterval(() => {
-      void messageService.burnExpiredEphemerals().catch((err: unknown) => {
+      void (async () => {
+        if (!(await acquireRedisLease(redis, 'sweep:ephemeral', 4_500))) return;
+        await messageService.burnExpiredEphemerals();
+      })().catch((err: unknown) => {
         logger.error({ err }, 'Whisper burn sweep failed');
       });
     }, 5_000);
     ephemeralTimer.unref?.();
 
     scheduledTimer = setInterval(() => {
-      void messageService.processDueScheduled().catch((err: unknown) => {
+      void (async () => {
+        if (!(await acquireRedisLease(redis, 'sweep:scheduled', 9_000))) return;
+        await messageService.processDueScheduled();
+      })().catch((err: unknown) => {
         logger.error({ err }, 'Scheduled message sweep failed');
       });
     }, 10_000);
     scheduledTimer.unref?.();
 
     reminderTimer = setInterval(() => {
-      void messageService.processDueReminders().catch((err: unknown) => {
+      void (async () => {
+        if (!(await acquireRedisLease(redis, 'sweep:reminders', 14_000))) return;
+        await messageService.processDueReminders();
+      })().catch((err: unknown) => {
         logger.error({ err }, 'Reminder sweep failed');
       });
     }, 15_000);
@@ -487,6 +509,12 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     if (ephemeralTimer) clearInterval(ephemeralTimer);
     if (scheduledTimer) clearInterval(scheduledTimer);
     if (reminderTimer) clearInterval(reminderTimer);
+    await pushService?.close?.().catch((closeErr: unknown) => {
+      logger.error({ err: closeErr }, 'Error closing push service after startup failure');
+    });
+    await presence?.cleanupInstance().catch((cleanErr: unknown) => {
+      logger.error({ err: cleanErr }, 'Error cleaning up presence after startup failure');
+    });
     if (io) {
       await closeIO(io).catch((closeErr: unknown) => {
         logger.error({ err: closeErr }, 'Error closing Socket.IO after startup failure');
@@ -522,6 +550,8 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
           httpServer.close((err) => (err ? reject(err) : resolve()));
         });
       }
+      await pushService?.close?.();
+      await presence?.cleanupInstance();
       await cleanupResources();
       logger.info('Shutdown complete');
       process.exit(0);
