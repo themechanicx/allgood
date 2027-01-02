@@ -34,7 +34,12 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
-import { primeSpeechSynthesis, speakTranslated, translateText } from '@/lib/translate';
+import {
+  primeSpeechSynthesis,
+  speakTranslated,
+  stopSpeakingTranslated,
+  translateText,
+} from '@/lib/translate';
 import {
   Dialog,
   DialogContent,
@@ -332,6 +337,7 @@ export function CallOverlay() {
       setScamAlertExcerpt('');
       setGuardianSent(false);
       translatedIdsRef.current.clear();
+      stopSpeakingTranslated();
       try {
         dubRecogRef.current?.stop();
       } catch {
@@ -389,9 +395,9 @@ export function CallOverlay() {
     };
   }, [activeCall?.callId, me?.isDemo, me?.isGuest]);
 
-  // Run Web SpeechRecognition, Android native SpeechRecognizer, or graceful manual Type-to-Dub.
+  // Run Web SpeechRecognition, Android/Desktop native speech bridge, or graceful manual Type-to-Dub.
   useEffect(() => {
-    if (!activeCall?.connectedAt || !liveDubActive) {
+    if (!activeCall || !liveDubActive) {
       try {
         dubRecogRef.current?.stop();
       } catch {
@@ -409,8 +415,10 @@ export function CallOverlay() {
     const langMeta = LIVE_DUB_LANGUAGES.find((l) => l.code === speakLang);
     const bcp47 = langMeta?.bcp47 ?? 'en-US';
     let stopped = false;
+    const isElectronDesktop =
+      typeof navigator !== 'undefined' && navigator.userAgent.includes('AllGoodDesktop');
 
-    const startAndroidFallback = (): boolean => {
+    const startNativeSpeechFallback = (): boolean => {
       if (typeof window === 'undefined' || !window.RelayNative?.startSpeechRecognition) {
         return false;
       }
@@ -476,8 +484,9 @@ export function CallOverlay() {
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
 
-    if (!SR) {
-      if (!startAndroidFallback()) {
+    // On Electron Desktop or WebViews without Web SpeechRecognition, prefer the native OS bridge directly.
+    if (isElectronDesktop || !SR) {
+      if (!startNativeSpeechFallback()) {
         setDubStatus('manual');
         setDubError('Mic speech capture unavailable here — type below to dub live');
       }
@@ -513,7 +522,7 @@ export function CallOverlay() {
       } catch {
         // Ignore stop errors.
       }
-      if (!startAndroidFallback()) {
+      if (!startNativeSpeechFallback()) {
         setDubStatus('manual');
         setDubError(msg);
       }
@@ -589,7 +598,7 @@ export function CallOverlay() {
       }
       dubRecogRef.current = null;
     };
-  }, [activeCall?.connectedAt, liveDubActive, speakLang]);
+  }, [activeCall, liveDubActive, speakLang]);
 
   // Translate all final captions automatically + run Family Scam Shield analysis on remote final captions.
   useEffect(() => {
@@ -630,17 +639,31 @@ export function CallOverlay() {
       if (!shouldTranslateSelf && !shouldTranslateRemote) continue;
 
       translatedIdsRef.current.add(dedupeKey);
-      // Use auto-detect so Romanized/Hinglish speech and mismatched Speak dropdowns always translate.
-      void translateText(item.text, targetLang, 'auto').then((res) => {
+      // Use auto-detect first; if unchanged and sender declared a different source language, retry with explicit source.
+      void translateText(item.text, targetLang, 'auto').then(async (firstRes) => {
+        let res = firstRes;
+        if (
+          !res.unavailable &&
+          res.result.trim().toLowerCase() === item.text.trim().toLowerCase() &&
+          item.lang &&
+          item.lang !== 'auto' &&
+          item.lang !== targetLang
+        ) {
+          const explicitRes = await translateText(item.text, targetLang, item.lang);
+          if (!explicitRes.unavailable && explicitRes.result) {
+            res = explicitRes;
+          }
+        }
         if (res.unavailable) {
           setDubError('Translation temporarily unreachable — retrying on next caption');
           return;
         }
         if (res.result) {
+          setDubError((prev) => (prev.startsWith('Translation') ? '' : prev));
           updateCaptionTranslation(item.id, res.result, targetLang);
           if (
             !isMine &&
-            liveDubActive &&
+            (liveDubActive || liveDubOpen) &&
             dubAudioEnabled &&
             res.result !== item.text
           ) {
@@ -1409,7 +1432,9 @@ export function CallOverlay() {
                       {dubStatus === 'listening'
                         ? 'Listening'
                         : dubStatus === 'native'
-                          ? 'Android Mic'
+                          ? typeof navigator !== 'undefined' && navigator.userAgent.includes('AllGoodDesktop')
+                            ? 'Desktop Mic'
+                            : 'Android Mic'
                           : dubStatus === 'manual'
                             ? 'Type to Dub'
                             : 'Ready'}

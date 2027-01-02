@@ -41,4 +41,11 @@ contextBridge.exposeInMainWorld('RelayNative', {
   installUpdate: () => {
     ipcRenderer.send('relay:install-update');
   },
+  isSpeechRecognitionAvailable: () => Boolean(ipcRenderer.sendSync('relay:speech-available')),
+  startSpeechRecognition: (bcp47Lang) => {
+    ipcRenderer.send('relay:speech-start', String(bcp47Lang || 'en-US'));
+  },
+  stopSpeechRecognition: () => {
+    ipcRenderer.send('relay:speech-stop');
+  },
 });

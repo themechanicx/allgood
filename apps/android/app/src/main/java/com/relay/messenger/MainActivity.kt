@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +19,7 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
@@ -44,6 +46,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -55,6 +58,10 @@ class MainActivity : AppCompatActivity() {
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechActive: Boolean = false
     private var speechLang: String = "en-US"
+    private var tts: TextToSpeech? = null
+    private var ttsReady: Boolean = false
+    private var pendingTts: Pair<String, String>? = null
+    private var lastAutoUpdateCheckMs: Long = 0L
     @Volatile
     private var currentPageOrigin: String = ""
 
@@ -136,6 +143,7 @@ class MainActivity : AppCompatActivity() {
                     currentPageOrigin = extractOrigin(url)
                     deliverPendingShareToJs()
                     deliverPendingGoogleAuthToJs()
+                    deliverUpdateStateToJs(AppUpdater.getStateJson())
                 }
             }
 
@@ -219,12 +227,21 @@ class MainActivity : AppCompatActivity() {
         AppUpdater.cleanupObsoleteCache(applicationContext)
         AppUpdater.setListener { json -> deliverUpdateStateToJs(json) }
         Handler(Looper.getMainLooper()).postDelayed({
+            lastAutoUpdateCheckMs = System.currentTimeMillis()
             AppUpdater.checkForUpdates(applicationContext, manual = false)
-        }, 8_000L)
+        }, 4_000L)
     }
 
     override fun onDestroy() {
         stopNativeSpeech()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Throwable) {
+        }
+        tts = null
+        ttsReady = false
+        pendingTts = null
         AppUpdater.setListener(null)
         super.onDestroy()
     }
@@ -459,6 +476,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isInForeground = true
+        val now = System.currentTimeMillis()
+        if (lastAutoUpdateCheckMs > 0L && now - lastAutoUpdateCheckMs > 300_000L) {
+            lastAutoUpdateCheckMs = now
+            AppUpdater.checkForUpdates(applicationContext, manual = false)
+        }
     }
 
     override fun onPause() {
@@ -506,9 +528,65 @@ class MainActivity : AppCompatActivity() {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, bcp47)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, bcp47)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
+
+    private fun speakNativeText(text: String, bcp47: String) {
+        val clean = text.trim().take(500)
+        if (clean.isBlank()) return
+        val langTag = bcp47.ifBlank { "en-US" }
+        runOnUiThread {
+            val engine = tts
+            if (engine != null && ttsReady) {
+                try {
+                    engine.language = Locale.forLanguageTag(langTag)
+                    engine.setSpeechRate(1.05f)
+                    engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "dub-${System.currentTimeMillis()}")
+                } catch (_: Throwable) {
+                }
+                return@runOnUiThread
+            }
+            pendingTts = clean to langTag
+            if (engine == null) {
+                try {
+                    tts = TextToSpeech(applicationContext) { status ->
+                        if (status == TextToSpeech.SUCCESS) {
+                            ttsReady = true
+                            try {
+                                tts?.setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .build()
+                                )
+                            } catch (_: Throwable) {
+                            }
+                            val queued = pendingTts
+                            pendingTts = null
+                            if (queued != null) {
+                                speakNativeText(queued.first, queued.second)
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    tts = null
+                    ttsReady = false
+                }
+            }
+        }
+    }
+
+    private fun stopNativeSpeaking() {
+        pendingTts = null
+        runOnUiThread {
+            try {
+                tts?.stop()
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     private fun startNativeSpeech(bcp47: String) {
         runOnUiThread {
@@ -859,6 +937,18 @@ class MainActivity : AppCompatActivity() {
         fun stopSpeechRecognition() {
             if (!isTrustedRelayOrigin()) return
             stopNativeSpeech()
+        }
+
+        @JavascriptInterface
+        fun speakText(text: String, bcp47Lang: String) {
+            if (!isTrustedRelayOrigin()) return
+            speakNativeText(text, bcp47Lang)
+        }
+
+        @JavascriptInterface
+        fun stopSpeaking() {
+            if (!isTrustedRelayOrigin()) return
+            stopNativeSpeaking()
         }
     }
 

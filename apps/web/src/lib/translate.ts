@@ -154,10 +154,40 @@ export function primeSpeechSynthesis(): void {
   }
 }
 
+export function stopSpeakingTranslated(): void {
+  if (pendingSpeakTimer) {
+    clearTimeout(pendingSpeakTimer);
+    pendingSpeakTimer = null;
+  }
+  if (typeof window === 'undefined') return;
+  try {
+    window.RelayNative?.stopSpeaking?.();
+  } catch {
+    // Ignore native TTS cleanup errors.
+  }
+  if ('speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore browser TTS cleanup errors.
+    }
+  }
+}
+
 export function speakTranslated(text: string, bcp47Lang: string): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  if (typeof window === 'undefined') return;
   const trimmed = text.trim();
   if (!trimmed) return;
+  // Android WebView does not expose window.speechSynthesis — use native Android TextToSpeech bridge.
+  if (typeof window.RelayNative?.speakText === 'function') {
+    try {
+      window.RelayNative.speakText(trimmed, bcp47Lang);
+      return;
+    } catch {
+      // Fall through to Web SpeechSynthesis if available.
+    }
+  }
+  if (!('speechSynthesis' in window)) return;
   try {
     const synth = window.speechSynthesis;
     if (pendingSpeakTimer) {

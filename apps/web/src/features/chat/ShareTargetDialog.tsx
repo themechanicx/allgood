@@ -59,6 +59,8 @@ declare global {
       isSpeechRecognitionAvailable?: () => boolean;
       startSpeechRecognition?: (bcp47Lang: string) => void;
       stopSpeechRecognition?: () => void;
+      speakText?: (text: string, bcp47Lang: string) => void;
+      stopSpeaking?: () => void;
       startGoogleSignIn?: (mode: string) => void;
       consumePendingGoogleAuth?: () => string;
       getAppVersion?: () => string;

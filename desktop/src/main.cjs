@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const https = require('node:https');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const {
   app,
   BrowserWindow,
@@ -50,6 +51,8 @@ let lastConnectedAt = 0;
 let currentPopupCallId = '';
 let callAutoCloseTimer = null;
 let pendingGoogleAuth = null;
+let speechProc = null;
+let speechStopping = false;
 
 let autoUpdater = null;
 try {
@@ -1098,6 +1101,127 @@ function isFromCallPopup(event) {
   );
 }
 
+function stopDesktopSpeech() {
+  speechStopping = true;
+  if (speechProc) {
+    try {
+      speechProc.kill();
+    } catch {
+      // Ignore process cleanup race.
+    }
+    speechProc = null;
+  }
+}
+
+function emitSpeechToRenderer(fnName, ...args) {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    mainWindow.webContents.isLoading() ||
+    !isExactRelayOrigin(mainWindow.webContents.getURL())
+  ) {
+    return;
+  }
+  const serializedArgs = args.map((a) => JSON.stringify(a)).join(', ');
+  mainWindow.webContents
+    .executeJavaScript(`if (typeof window.${fnName} === 'function') { window.${fnName}(${serializedArgs}); }`)
+    .catch(() => {});
+}
+
+function startDesktopSpeech(rawLang) {
+  stopDesktopSpeech();
+  if (process.platform !== 'win32') {
+    emitSpeechToRenderer('__relayNativeSpeechError', 'unsupported_platform');
+    return;
+  }
+  const cleaned = String(rawLang || 'en-US').trim();
+  const safeLang = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(cleaned) ? cleaned : 'en-US';
+  speechStopping = false;
+
+  const psScript = [
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    'Add-Type -AssemblyName System.Speech',
+    '$req = $env:ALLGOOD_SPEECH_LANG',
+    '$all = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()',
+    'if (-not $all -or $all.Count -eq 0) { [Console]::Out.WriteLine(\'{"error":"no_recognizer"}\'); [Console]::Out.Flush(); exit 1 }',
+    '$prefix = ($req -split "-")[0]',
+    '$pick = $all | Where-Object { $_.Culture.Name -ieq $req } | Select-Object -First 1',
+    'if (-not $pick) { $pick = $all | Where-Object { $_.Culture.TwoLetterISOLanguageName -ieq $prefix } | Select-Object -First 1 }',
+    'if (-not $pick) { $pick = $all[0] }',
+    '$engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine($pick.Culture)',
+    '$engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))',
+    '$engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(650)',
+    '$engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(850)',
+    'try { $engine.SetInputToDefaultAudioDevice() } catch { [Console]::Out.WriteLine(\'{"error":"audio"}\'); [Console]::Out.Flush(); exit 1 }',
+    '$null = Register-ObjectEvent -InputObject $engine -EventName SpeechHypothesized -Action {',
+    '  $t = $EventArgs.Result.Text',
+    '  if ($t) { [Console]::Out.WriteLine((@{ text = $t; isFinal = $false } | ConvertTo-Json -Compress)); [Console]::Out.Flush() }',
+    '}',
+    '$null = Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -Action {',
+    '  if ($EventArgs.Result.Confidence -ge 0.25 -and $EventArgs.Result.Text) {',
+    '    [Console]::Out.WriteLine((@{ text = $EventArgs.Result.Text; isFinal = $true } | ConvertTo-Json -Compress)); [Console]::Out.Flush()',
+    '  }',
+    '}',
+    '$engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)',
+    '[Console]::Out.WriteLine((@{ ready = $pick.Culture.Name } | ConvertTo-Json -Compress))',
+    '[Console]::Out.Flush()',
+    'while ($true) { Start-Sleep -Milliseconds 300 }',
+  ].join('\n');
+
+  try {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, ALLGOOD_SPEECH_LANG: safeLang },
+      },
+    );
+    speechProc = child;
+    let buf = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      if (speechProc !== child) return;
+      buf += chunk;
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('{')) continue;
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (typeof parsed.error === 'string' && parsed.error) {
+            stopDesktopSpeech();
+            emitSpeechToRenderer('__relayNativeSpeechError', parsed.error);
+            return;
+          }
+          if (typeof parsed.text === 'string' && parsed.text.trim()) {
+            emitSpeechToRenderer('__relayNativeSpeechResult', parsed.text.trim(), Boolean(parsed.isFinal));
+          }
+        } catch {
+          // Ignore non-JSON lines.
+        }
+      }
+    });
+    child.on('error', () => {
+      if (speechProc !== child) return;
+      speechProc = null;
+      if (!speechStopping) emitSpeechToRenderer('__relayNativeSpeechError', 'spawn_failed');
+    });
+    child.on('exit', (code) => {
+      if (speechProc !== child) return;
+      speechProc = null;
+      if (!speechStopping && code && code !== 0) {
+        emitSpeechToRenderer('__relayNativeSpeechError', 'speech_exited');
+      }
+    });
+  } catch {
+    speechProc = null;
+    emitSpeechToRenderer('__relayNativeSpeechError', 'init_failed');
+  }
+}
+
 function registerIpcHandlers() {
   ipcMain.on('relay:start-bg', (event, streamToken) => {
     if (!isFromMainRelayFrame(event)) return;
@@ -1215,6 +1339,20 @@ function registerIpcHandlers() {
     installPendingUpdate();
   });
 
+  ipcMain.on('relay:speech-available', (event) => {
+    event.returnValue = isFromMainRelayFrame(event) && process.platform === 'win32';
+  });
+
+  ipcMain.on('relay:speech-start', (event, bcp47Lang) => {
+    if (!isFromMainRelayFrame(event)) return;
+    startDesktopSpeech(bcp47Lang);
+  });
+
+  ipcMain.on('relay:speech-stop', (event) => {
+    if (!isFromMainRelayFrame(event)) return;
+    stopDesktopSpeech();
+  });
+
   ipcMain.on('call:answer', (event, payload) => {
     if (!isFromCallPopup(event)) return;
     const callId = String(payload?.callId || '').trim();
@@ -1276,6 +1414,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    stopDesktopSpeech();
     stopSseStreamWithoutClearingToken();
   });
 
