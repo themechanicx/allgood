@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import type { RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
 import { HttpError } from './errors.js';
 
 export type CircuitState = 'closed' | 'open' | 'half-open';
@@ -145,4 +147,69 @@ export function requireFeatureEnabled(flag: FeatureFlagName): RequestHandler {
     }
     next();
   };
+}
+
+const RELEASE_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+
+export async function acquireRedisLease(
+  redis: Redis | undefined,
+  key: string,
+  ttlMs: number,
+  ownerToken: string = crypto.randomUUID(),
+): Promise<boolean> {
+  if (!redis) return true;
+  try {
+    const res = await redis.set(key, ownerToken, 'PX', ttlMs, 'NX');
+    return res === 'OK';
+  } catch {
+    return false;
+  }
+}
+
+export async function withRedisLock<T>(
+  redis: Redis | undefined,
+  key: string,
+  ttlMs: number,
+  fn: () => Promise<T>,
+  options?: { waitMs?: number; retryDelayMs?: number },
+): Promise<T> {
+  if (!redis) return fn();
+  const token = crypto.randomUUID();
+  const deadline = Date.now() + (options?.waitMs ?? 2000);
+  const baseRetry = options?.retryDelayMs ?? 25;
+  let acquired = false;
+
+  while (Date.now() <= deadline) {
+    const res = await redis.set(key, token, 'PX', ttlMs, 'NX');
+    if (res === 'OK') {
+      acquired = true;
+      break;
+    }
+    const jitter = Math.floor(Math.random() * baseRetry);
+    await new Promise((resolve) => setTimeout(resolve, baseRetry + jitter));
+  }
+
+  if (!acquired) {
+    throw new HttpError(503, 'LOCK_CONTENTION', 'Resource is busy; please retry shortly');
+  }
+
+  try {
+    return await fn();
+  } finally {
+    try {
+      if (typeof redis.eval === 'function') {
+        await redis.eval(RELEASE_LOCK_LUA, 1, key, token);
+      } else {
+        const cur = await redis.get(key);
+        if (cur === token) await redis.del(key);
+      }
+    } catch {
+      // Lock expires automatically via TTL on transient Redis errors.
+    }
+  }
 }

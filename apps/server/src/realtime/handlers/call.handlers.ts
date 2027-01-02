@@ -111,8 +111,8 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
       if (!(await allow('sdp', 40, 10))) return;
       const parsed = callSdpSchema.safeParse(payload);
       if (!parsed.success) return;
-      const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
-      if (!call) return;
+      const allowed = await callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
+      if (!allowed) return;
       emitter.toUser(parsed.data.toUserId, 'call:offer', {
         callId: parsed.data.callId,
         fromUserId: userId,
@@ -126,8 +126,8 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
       if (!(await allow('sdp', 40, 10))) return;
       const parsed = callSdpSchema.safeParse(payload);
       if (!parsed.success) return;
-      const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
-      if (!call) return;
+      const allowed = await callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
+      if (!allowed) return;
       emitter.toUser(parsed.data.toUserId, 'call:answer', {
         callId: parsed.data.callId,
         fromUserId: userId,
@@ -141,8 +141,8 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
       if (!(await allow('ice', 160, 10))) return;
       const parsed = callIceSchema.safeParse(payload);
       if (!parsed.success) return;
-      const call = callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
-      if (!call) return;
+      const allowed = await callService.assertParticipant(parsed.data.callId, userId, parsed.data.toUserId);
+      if (!allowed) return;
       emitter.toUser(parsed.data.toUserId, 'call:ice', {
         callId: parsed.data.callId,
         fromUserId: userId,
@@ -161,7 +161,7 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
         videoEnabled: parsed.data.videoEnabled,
         screenSharing: parsed.data.screenSharing,
       };
-      const updated = callService.updateMediaState(userId, parsed.data.callId, mediaState);
+      const updated = await callService.updateMediaState(userId, parsed.data.callId, mediaState);
       if (!updated) return;
       for (const peerId of updated.recipients) {
         emitter.toUser(peerId, 'call:media-state', {
@@ -178,7 +178,7 @@ export function registerCallHandlers(socket: AppSocket, ctx: CallHandlerContext)
       if (!(await allow('collab', 80, 10))) return;
       const parsed = callCollabSchema.safeParse(payload);
       if (!parsed.success) return;
-      const recipients = callService.getCallRecipients(parsed.data.callId, userId);
+      const recipients = await callService.getCallRecipients(parsed.data.callId, userId);
       for (const peerId of recipients) {
         emitter.toUser(peerId, 'call:collab', {
           callId: parsed.data.callId,

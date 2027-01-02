@@ -252,7 +252,7 @@ export function createCallRouter({
       if (!req.userId) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Authentication required');
       }
-      const calls = callService.getPendingIncomingForUser(req.userId);
+      const calls = await callService.getPendingIncomingForUser(req.userId);
       res.status(200).json({ calls });
     }),
   );
@@ -381,7 +381,7 @@ export function createCallRouter({
       }
       const conversationId = req.params.conversationId ?? '';
       await conversationService.assertMember(conversationId, req.userId);
-      const call = callService.getActiveForConversation(conversationId);
+      const call = await callService.getActiveForConversation(conversationId);
       res.status(200).json({ call });
     }),
   );

@@ -213,6 +213,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     });
 
     callService = createCallService({
+      redis,
       emitter,
       messageService,
       presence,
@@ -423,9 +424,9 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       subClient,
       webOrigin: config.WEB_ORIGIN,
       logger,
-      onUserConnected: (userId) => {
-        callService?.handleUserReconnect(userId);
-        const pending = callService?.getPendingIncomingForUser(userId) ?? [];
+      onUserConnected: async (userId) => {
+        await callService?.handleUserReconnect(userId);
+        const pending = (await callService?.getPendingIncomingForUser(userId)) ?? [];
         for (const call of pending) {
           emitter.toUser(userId, 'call:incoming', call);
         }

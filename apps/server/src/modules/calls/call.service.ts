@@ -7,6 +7,8 @@ import type {
   CallParticipantDTO,
   ConversationType,
 } from '@chat/shared';
+import type { Redis } from 'ioredis';
+import { withRedisLock } from '../../lib/resilience.js';
 import type { StorageService } from '../../lib/storage.js';
 import type { PresenceService, RealtimeEmitter } from '../../realtime/types.js';
 import { Conversation } from '../conversations/conversation.model.js';
@@ -16,8 +18,23 @@ import { User } from '../users/user.model.js';
 
 export const MAX_CALL_PARTICIPANTS = 4;
 const RING_TIMEOUT_MS = 60_000;
+const CALL_TTL_SECONDS = 4 * 60 * 60; // 4h hard safety cap for orphaned calls
+const PENDING_TTL_SECONDS = 120;
+const FINALIZE_GUARD_TTL_SECONDS = 120;
+const DISCONNECT_GRACE_MS = 15_000;
+const DISCONNECT_KEY_TTL_SECONDS = 30;
+const RING_SWEEP_INTERVAL_MS = 5_000;
 
-interface InternalCall {
+const REDIS_CALL_DATA_PREFIX = 'call:data:';
+const REDIS_CALL_CONV_PREFIX = 'call:conv:';
+const REDIS_CALL_USER_PREFIX = 'call:user:';
+const REDIS_CALL_PENDING_PREFIX = 'call:pending:';
+const REDIS_CALL_LOCK_PREFIX = 'call:lock:';
+const REDIS_CALL_FINALIZE_PREFIX = 'call:finalize:';
+const REDIS_CALL_DISCONNECT_PREFIX = 'call:disconnect:';
+const REDIS_CALL_RING_DEADLINES = 'call:ring_deadlines';
+
+interface PersistedCall {
   callId: string;
   conversationId: string;
   conversationType: ConversationType;
@@ -25,18 +42,18 @@ interface InternalCall {
   kind: CallKind;
   initiatorId: string;
   initiatorName: string;
-  participants: Map<string, CallParticipantDTO>;
-  invitedIds: Set<string>;
-  ringingTargets: Map<string, CallCalleeDTO>;
+  participants: Record<string, CallParticipantDTO>;
+  invitedIds: string[];
+  ringingTargets: Record<string, CallCalleeDTO>;
   everConnected: boolean;
-  startedAt: Date;
-  connectedAt: Date | null;
-  ringTimer: ReturnType<typeof setTimeout> | null;
+  startedAt: string;
+  connectedAt: string | null;
   finalized: boolean;
   isLounge?: boolean;
 }
 
 export interface CallServiceDeps {
+  redis?: Redis;
   emitter: RealtimeEmitter;
   messageService: MessageService;
   presence?: PresenceService;
@@ -51,8 +68,8 @@ export interface CallServiceDeps {
 }
 
 export interface CallService {
-  getActiveForConversation(conversationId: string): ActiveCallDTO | null;
-  getPendingIncomingForUser(userId: string): ActiveCallDTO[];
+  getActiveForConversation(conversationId: string): Promise<ActiveCallDTO | null>;
+  getPendingIncomingForUser(userId: string): Promise<ActiveCallDTO[]>;
   inviteOrJoin(
     actorId: string,
     conversationId: string,
@@ -70,18 +87,19 @@ export interface CallService {
   leave(actorId: string, callId: string): Promise<void>;
   leaveByConversation(conversationId: string, userId: string): Promise<void>;
   handleUserDisconnect(userId: string): Promise<void>;
-  handleUserReconnect(userId: string): void;
-  assertParticipant(callId: string, userId: string, peerUserId?: string): InternalCall | null;
+  handleUserReconnect(userId: string): Promise<void>;
+  assertParticipant(callId: string, userId: string, peerUserId?: string): Promise<boolean>;
   updateMediaState(
     userId: string,
     callId: string,
     mediaState: CallMediaStateDTO,
-  ): { call: ActiveCallDTO; recipients: string[] } | null;
-  getCallRecipients(callId: string, excludeUserId: string): string[];
+  ): Promise<{ call: ActiveCallDTO; recipients: string[] } | null>;
+  getCallRecipients(callId: string, excludeUserId: string): Promise<string[]>;
+  sweepExpiredRings(): Promise<number>;
   stopAllTimers(): void;
 }
 
-function toDTO(call: InternalCall, viewerUserId?: string): ActiveCallDTO {
+function toDTO(call: PersistedCall, viewerUserId?: string): ActiveCallDTO {
   const conversationName =
     call.conversationType === 'direct' && viewerUserId && viewerUserId !== call.initiatorId
       ? call.initiatorName
@@ -91,18 +109,19 @@ function toDTO(call: InternalCall, viewerUserId?: string): ActiveCallDTO {
     conversationId: call.conversationId,
     kind: call.kind,
     initiatorId: call.initiatorId,
-    participants: Array.from(call.participants.values()),
-    startedAt: call.startedAt.toISOString(),
-    connectedAt: call.connectedAt ? call.connectedAt.toISOString() : null,
+    participants: Object.values(call.participants),
+    startedAt: call.startedAt,
+    connectedAt: call.connectedAt,
     maxParticipants: MAX_CALL_PARTICIPANTS,
     conversationType: call.conversationType,
     conversationName,
-    ringingTargets: Array.from(call.ringingTargets.values()),
+    ringingTargets: Object.values(call.ringingTargets),
     ...(call.isLounge ? { isLounge: true } : {}),
   };
 }
 
 export function createCallService({
+  redis,
   emitter,
   messageService,
   presence,
@@ -111,32 +130,211 @@ export function createCallService({
   onCallResolved,
   onCallEnded,
 }: CallServiceDeps): CallService {
-  const callsById = new Map<string, InternalCall>();
-  const callIdByConv = new Map<string, string>();
-  const callIdsByUser = new Map<string, Set<string>>();
+  // Local fallback maps used ONLY when `redis` is omitted (standalone unit tests).
+  const memCallsById = new Map<string, PersistedCall>();
+  const memCallIdByConv = new Map<string, string>();
+  const memCallIdsByUser = new Map<string, Set<string>>();
+  const memPendingByUser = new Map<string, Set<string>>();
+  const memRingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  let ringSweepTimer: ReturnType<typeof setInterval> | null = null;
 
-  function trackUser(userId: string, callId: string): void {
-    let set = callIdsByUser.get(userId);
-    if (!set) {
-      set = new Set();
-      callIdsByUser.set(userId, set);
+  async function readCall(callId: string): Promise<PersistedCall | null> {
+    if (!redis) {
+      return memCallsById.get(callId) ?? null;
     }
-    set.add(callId);
+    const raw = await redis.get(`${REDIS_CALL_DATA_PREFIX}${callId}`);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as PersistedCall;
+    } catch {
+      return null;
+    }
   }
 
-  function untrackUser(userId: string, callId: string): void {
-    const set = callIdsByUser.get(userId);
-    if (!set) return;
-    set.delete(callId);
-    if (set.size === 0) callIdsByUser.delete(userId);
+  async function saveCall(call: PersistedCall): Promise<void> {
+    if (!redis) {
+      memCallsById.set(call.callId, call);
+      return;
+    }
+    await redis.set(
+      `${REDIS_CALL_DATA_PREFIX}${call.callId}`,
+      JSON.stringify(call),
+      'EX',
+      CALL_TTL_SECONDS,
+    );
   }
 
-  function clearRingTimer(call: InternalCall): void {
-    if (call.ringTimer) {
-      clearTimeout(call.ringTimer);
-      call.ringTimer = null;
+  async function deleteCallRecord(call: PersistedCall): Promise<void> {
+    if (!redis) {
+      memCallsById.delete(call.callId);
+      if (memCallIdByConv.get(call.conversationId) === call.callId) {
+        memCallIdByConv.delete(call.conversationId);
+      }
+      for (const uid of Object.keys(call.participants)) {
+        const s = memCallIdsByUser.get(uid);
+        if (s) {
+          s.delete(call.callId);
+          if (s.size === 0) memCallIdsByUser.delete(uid);
+        }
+      }
+      for (const uid of call.invitedIds) {
+        const p = memPendingByUser.get(uid);
+        if (p) {
+          p.delete(call.callId);
+          if (p.size === 0) memPendingByUser.delete(uid);
+        }
+      }
+      return;
     }
+
+    const convKey = `${REDIS_CALL_CONV_PREFIX}${call.conversationId}`;
+    const existingConvCall = await redis.get(convKey);
+    const pipe = redis.pipeline();
+    pipe.del(`${REDIS_CALL_DATA_PREFIX}${call.callId}`);
+    if (existingConvCall === call.callId) {
+      pipe.del(convKey);
+    }
+    pipe.zrem(REDIS_CALL_RING_DEADLINES, call.callId);
+    for (const uid of Object.keys(call.participants)) {
+      pipe.srem(`${REDIS_CALL_USER_PREFIX}${uid}`, call.callId);
+    }
+    for (const uid of call.invitedIds) {
+      pipe.srem(`${REDIS_CALL_PENDING_PREFIX}${uid}`, call.callId);
+    }
+    await pipe.exec();
+  }
+
+  async function getConvCallId(conversationId: string): Promise<string | null> {
+    if (!redis) return memCallIdByConv.get(conversationId) ?? null;
+    return redis.get(`${REDIS_CALL_CONV_PREFIX}${conversationId}`);
+  }
+
+  async function claimConvCallId(conversationId: string, callId: string): Promise<boolean> {
+    if (!redis) {
+      if (memCallIdByConv.has(conversationId)) return false;
+      memCallIdByConv.set(conversationId, callId);
+      return true;
+    }
+    const res = await redis.set(
+      `${REDIS_CALL_CONV_PREFIX}${conversationId}`,
+      callId,
+      'EX',
+      CALL_TTL_SECONDS,
+      'NX',
+    );
+    return res === 'OK';
+  }
+
+  async function trackUser(userId: string, callId: string): Promise<void> {
+    if (!redis) {
+      let set = memCallIdsByUser.get(userId);
+      if (!set) {
+        set = new Set();
+        memCallIdsByUser.set(userId, set);
+      }
+      set.add(callId);
+      return;
+    }
+    const key = `${REDIS_CALL_USER_PREFIX}${userId}`;
+    await redis.pipeline().sadd(key, callId).expire(key, CALL_TTL_SECONDS).exec();
+  }
+
+  async function untrackUser(userId: string, callId: string): Promise<void> {
+    if (!redis) {
+      const set = memCallIdsByUser.get(userId);
+      if (!set) return;
+      set.delete(callId);
+      if (set.size === 0) memCallIdsByUser.delete(userId);
+      return;
+    }
+    await redis.srem(`${REDIS_CALL_USER_PREFIX}${userId}`, callId);
+  }
+
+  async function getUserCallIds(userId: string): Promise<string[]> {
+    if (!redis) {
+      return Array.from(memCallIdsByUser.get(userId) ?? []);
+    }
+    return redis.smembers(`${REDIS_CALL_USER_PREFIX}${userId}`);
+  }
+
+  async function addPendingInvite(userIds: string[], callId: string): Promise<void> {
+    if (userIds.length === 0) return;
+    if (!redis) {
+      for (const uid of userIds) {
+        let set = memPendingByUser.get(uid);
+        if (!set) {
+          set = new Set();
+          memPendingByUser.set(uid, set);
+        }
+        set.add(callId);
+      }
+      return;
+    }
+    const pipe = redis.pipeline();
+    for (const uid of userIds) {
+      const key = `${REDIS_CALL_PENDING_PREFIX}${uid}`;
+      pipe.sadd(key, callId);
+      pipe.expire(key, PENDING_TTL_SECONDS);
+    }
+    await pipe.exec();
+  }
+
+  async function removePendingInvite(userId: string, callId: string): Promise<void> {
+    if (!redis) {
+      const set = memPendingByUser.get(userId);
+      if (!set) return;
+      set.delete(callId);
+      if (set.size === 0) memPendingByUser.delete(userId);
+      return;
+    }
+    await redis.srem(`${REDIS_CALL_PENDING_PREFIX}${userId}`, callId);
+  }
+
+  function clearLocalRingTimer(callId: string): void {
+    const timer = memRingTimers.get(callId);
+    if (timer) {
+      clearTimeout(timer);
+      memRingTimers.delete(callId);
+    }
+  }
+
+  async function scheduleRingTimeout(callId: string, startedAtMs: number): Promise<void> {
+    const deadlineMs = startedAtMs + RING_TIMEOUT_MS;
+    if (redis) {
+      await redis.zadd(REDIS_CALL_RING_DEADLINES, deadlineMs, callId);
+    }
+    // Also attach a local timer as a fast path; the Redis finalize guard ensures exact-once execution.
+    clearLocalRingTimer(callId);
+    const timer = setTimeout(() => {
+      memRingTimers.delete(callId);
+      void expireRingingCallIfUnconnected(callId);
+    }, RING_TIMEOUT_MS);
+    timer.unref?.();
+    memRingTimers.set(callId, timer);
+  }
+
+  async function clearRingTimeout(callId: string): Promise<void> {
+    clearLocalRingTimer(callId);
+    if (redis) {
+      await redis.zrem(REDIS_CALL_RING_DEADLINES, callId);
+    }
+  }
+
+  async function claimFinalizeOnce(callId: string): Promise<boolean> {
+    if (!redis) return true;
+    const res = await redis.set(
+      `${REDIS_CALL_FINALIZE_PREFIX}${callId}`,
+      '1',
+      'EX',
+      FINALIZE_GUARD_TTL_SECONDS,
+      'NX',
+    );
+    return res === 'OK';
+  }
+
+  async function withCallLock<T>(callId: string, fn: () => Promise<T>): Promise<T> {
+    return withRedisLock(redis, `${REDIS_CALL_LOCK_PREFIX}${callId}`, 5_000, fn);
   }
 
   async function isActiveMember(conversationId: string, userId: string): Promise<boolean> {
@@ -168,15 +366,17 @@ export function createCallService({
   }
 
   async function finalizeCall(
-    call: InternalCall,
+    call: PersistedCall,
     reason: 'ended' | 'declined' | 'missed' | 'canceled',
     finalParticipantIds: string[],
   ): Promise<void> {
     if (call.finalized) return;
+    if (!(await claimFinalizeOnce(call.callId))) return;
     call.finalized = true;
-    clearRingTimer(call);
-    const missedRecipientIds = Array.from(call.invitedIds);
-    const finalParticipants = Array.from(call.participants.values());
+    await clearRingTimeout(call.callId);
+
+    const missedRecipientIds = [...call.invitedIds];
+    const finalParticipants = Object.values(call.participants);
     const finalDto: ActiveCallDTO = {
       ...toDTO(call, missedRecipientIds[0]),
       participants:
@@ -187,34 +387,29 @@ export function createCallService({
                 userId: call.initiatorId,
                 name: call.initiatorName,
                 avatarUrl: null,
-                mediaState: { audioEnabled: true, videoEnabled: call.kind === 'video', screenSharing: false },
+                mediaState: {
+                  audioEnabled: true,
+                  videoEnabled: call.kind === 'video',
+                  screenSharing: false,
+                },
               },
             ],
     };
-    callsById.delete(call.callId);
-    if (callIdByConv.get(call.conversationId) === call.callId) {
-      callIdByConv.delete(call.conversationId);
-    }
-    for (const uid of call.participants.keys()) {
-      untrackUser(uid, call.callId);
-    }
 
-    const durationSec = call.connectedAt
-      ? Math.max(0, Math.round((Date.now() - call.connectedAt.getTime()) / 1000))
-      : 0;
-    const status = call.everConnected
-      ? 'completed'
-      : reason === 'declined'
-        ? 'declined'
-        : reason === 'canceled'
-          ? 'canceled'
-          : 'missed';
+    await deleteCallRecord(call);
 
-    emitter.toConversation(call.conversationId, 'call:ended', {
-      callId: call.callId,
-      conversationId: call.conversationId,
-      reason,
-    });
+    const notifyIds = new Set<string>([
+      ...Object.keys(call.participants),
+      ...call.invitedIds,
+      ...finalParticipantIds,
+    ]);
+    for (const uid of notifyIds) {
+      emitter.toUser(uid, 'call:ended', {
+        callId: call.callId,
+        conversationId: call.conversationId,
+        reason,
+      });
+    }
     if (call.isLounge) {
       emitter.toConversation(call.conversationId, 'conversation:call-active', {
         conversationId: call.conversationId,
@@ -222,20 +417,18 @@ export function createCallService({
       });
     }
 
-    onCallResolved?.(
-      call.callId,
-      Array.from(new Set([...missedRecipientIds, ...finalParticipantIds])),
-    );
+    onCallResolved?.(call.callId, Array.from(notifyIds));
 
-    if (
-      onCallEnded &&
-      !call.everConnected &&
-      (reason === 'missed' || reason === 'canceled') &&
-      missedRecipientIds.length > 0
-    ) {
+    if (onCallEnded && (reason === 'missed' || reason === 'canceled') && missedRecipientIds.length > 0) {
       Promise.resolve(onCallEnded(finalDto, reason, missedRecipientIds)).catch(() => undefined);
     }
 
+    if (call.isLounge) return;
+
+    const durationSec = call.connectedAt
+      ? Math.max(1, Math.round((Date.now() - Date.parse(call.connectedAt)) / 1000))
+      : 0;
+    const status = call.everConnected ? 'completed' : reason === 'ended' ? 'missed' : reason;
     const label = call.kind === 'video' ? 'Video call' : 'Voice call';
     const text =
       status === 'completed'
@@ -272,18 +465,71 @@ export function createCallService({
     }
   }
 
-  function getActiveForConversation(conversationId: string): ActiveCallDTO | null {
-    const callId = callIdByConv.get(conversationId);
+  async function expireRingingCallIfUnconnected(callId: string): Promise<boolean> {
+    try {
+      return await withCallLock(callId, async () => {
+        const call = await readCall(callId);
+        if (!call || call.finalized || call.everConnected) {
+          await clearRingTimeout(callId);
+          return false;
+        }
+        await finalizeCall(call, 'missed', Object.keys(call.participants));
+        return true;
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  async function sweepExpiredRings(): Promise<number> {
+    if (!redis) return 0;
+    let expired = 0;
+    try {
+      const dueCallIds = await redis.zrangebyscore(
+        REDIS_CALL_RING_DEADLINES,
+        '-inf',
+        Date.now(),
+        'LIMIT',
+        0,
+        25,
+      );
+      for (const callId of dueCallIds) {
+        const didExpire = await expireRingingCallIfUnconnected(callId);
+        if (didExpire) expired += 1;
+      }
+    } catch {
+      // Ignore transient Redis errors; next sweep tick retries.
+    }
+    return expired;
+  }
+
+  if (redis) {
+    ringSweepTimer = setInterval(() => {
+      void sweepExpiredRings();
+    }, RING_SWEEP_INTERVAL_MS);
+    ringSweepTimer.unref?.();
+  }
+
+  async function getActiveForConversation(conversationId: string): Promise<ActiveCallDTO | null> {
+    const callId = await getConvCallId(conversationId);
     if (!callId) return null;
-    const call = callsById.get(callId);
+    const call = await readCall(callId);
     return call && !call.finalized ? toDTO(call) : null;
   }
 
-  function getPendingIncomingForUser(userId: string): ActiveCallDTO[] {
+  async function getPendingIncomingForUser(userId: string): Promise<ActiveCallDTO[]> {
+    const callIds = redis
+      ? await redis.smembers(`${REDIS_CALL_PENDING_PREFIX}${userId}`)
+      : Array.from(memPendingByUser.get(userId) ?? []);
+    if (callIds.length === 0) return [];
+
     const pending: ActiveCallDTO[] = [];
-    for (const call of callsById.values()) {
-      if (!call.finalized && call.invitedIds.has(userId)) {
+    for (const callId of callIds) {
+      const call = await readCall(callId);
+      if (call && !call.finalized && call.invitedIds.includes(userId)) {
         pending.push(toDTO(call, userId));
+      } else {
+        await removePendingInvite(userId, callId);
       }
     }
     return pending;
@@ -295,11 +541,24 @@ export function createCallService({
     kind: CallKind,
     opts?: { lounge?: boolean },
   ): Promise<{ ok: true; call: ActiveCallDTO; joinedExisting: boolean } | { ok: false; error: string }> {
-    const existingId = callIdByConv.get(conversationId);
+    const existingId = await getConvCallId(conversationId);
     if (existingId) {
       const res = await acceptOrJoin(actorId, existingId);
-      if (!res.ok) return res;
-      return { ok: true, call: res.call, joinedExisting: true };
+      if (res.ok) {
+        return { ok: true, call: res.call, joinedExisting: true };
+      }
+      if (res.error !== 'CALL_ENDED') {
+        return res;
+      }
+      // Stale conv pointer whose call already expired/ended: clear it cleanly before creating a new call.
+      if (redis) {
+        const cur = await redis.get(`${REDIS_CALL_CONV_PREFIX}${conversationId}`);
+        if (cur === existingId) {
+          await redis.del(`${REDIS_CALL_CONV_PREFIX}${conversationId}`);
+        }
+      } else if (memCallIdByConv.get(conversationId) === existingId) {
+        memCallIdByConv.delete(conversationId);
+      }
     }
 
     const conv = await Conversation.findById(conversationId, {
@@ -357,28 +616,31 @@ export function createCallService({
         : Promise.resolve(new Map<string, string>()),
     ]);
 
-    const ringingTargets = new Map<string, CallCalleeDTO>();
+    const ringingTargets: Record<string, CallCalleeDTO> = {};
     for (const user of humanUsers) {
       const uid = user._id.toString();
-      ringingTargets.set(uid, {
+      ringingTargets[uid] = {
         userId: uid,
         name: user.name ?? 'User',
         avatarUrl: user.avatarKey ? (avatarUrlMap.get(user.avatarKey) ?? null) : null,
         online: Boolean(onlineMap[uid]),
-      });
-    }
-
-    // Re-check synchronously after awaits so concurrent invites cannot orphan a call.
-    const racedId = callIdByConv.get(conversationId);
-    if (racedId) {
-      const res = await acceptOrJoin(actorId, racedId);
-      if (!res.ok) return res;
-      return { ok: true, call: res.call, joinedExisting: true };
+      };
     }
 
     const callId = crypto.randomUUID();
+    const claimed = await claimConvCallId(conversationId, callId);
+    if (!claimed) {
+      const racedId = await getConvCallId(conversationId);
+      if (racedId) {
+        const res = await acceptOrJoin(actorId, racedId);
+        if (!res.ok) return res;
+        return { ok: true, call: res.call, joinedExisting: true };
+      }
+    }
+
     const isLounge = Boolean(opts?.lounge && conv.type === 'group');
-    const call: InternalCall = {
+    const now = new Date();
+    const call: PersistedCall = {
       callId,
       conversationId,
       conversationType: conv.type,
@@ -386,29 +648,22 @@ export function createCallService({
       kind,
       initiatorId: actorId,
       initiatorName: participant.name,
-      participants: new Map([[actorId, participant]]),
-      invitedIds: isLounge ? new Set() : new Set(otherIds),
+      participants: { [actorId]: participant },
+      invitedIds: isLounge ? [] : [...otherIds],
       ringingTargets,
       everConnected: isLounge,
-      startedAt: new Date(),
-      connectedAt: isLounge ? new Date() : null,
-      ringTimer: null,
+      startedAt: now.toISOString(),
+      connectedAt: isLounge ? now.toISOString() : null,
       finalized: false,
       isLounge,
     };
 
+    await saveCall(call);
+    await trackUser(actorId, callId);
     if (!isLounge) {
-      call.ringTimer = setTimeout(() => {
-        if (!call.finalized && !call.everConnected) {
-          void finalizeCall(call, 'missed', Array.from(call.participants.keys()));
-        }
-      }, RING_TIMEOUT_MS);
-      call.ringTimer.unref?.();
+      await addPendingInvite(otherIds, callId);
+      await scheduleRingTimeout(callId, now.getTime());
     }
-
-    callsById.set(callId, call);
-    callIdByConv.set(conversationId, callId);
-    trackUser(actorId, callId);
 
     const callerDto = toDTO(call, actorId);
     if (isLounge) {
@@ -435,189 +690,247 @@ export function createCallService({
     | { ok: true; call: ActiveCallDTO; participant: CallParticipantDTO; newlyJoined: boolean }
     | { ok: false; error: string }
   > {
-    const call = callsById.get(callId);
-    if (!call || call.finalized) {
+    const initial = await readCall(callId);
+    if (!initial || initial.finalized) {
       return { ok: false, error: 'CALL_ENDED' };
     }
 
-    const allowed = await isActiveMember(call.conversationId, actorId);
+    const allowed = await isActiveMember(initial.conversationId, actorId);
     if (!allowed) {
       return { ok: false, error: 'FORBIDDEN' };
     }
-    if (call.conversationType === 'direct') {
-      const peerId = call.initiatorId !== actorId ? call.initiatorId : Array.from(call.participants.keys()).find((id) => id !== actorId);
+    if (initial.conversationType === 'direct') {
+      const peerId =
+        initial.initiatorId !== actorId
+          ? initial.initiatorId
+          : Object.keys(initial.participants).find((id) => id !== actorId);
       if (peerId && (await areUsersBlocked(actorId, peerId))) {
         return { ok: false, error: 'BLOCKED' };
       }
     }
 
-    const existing = call.participants.get(actorId);
-    if (existing) {
-      return { ok: true, call: toDTO(call), participant: existing, newlyJoined: false };
-    }
+    const participant = await loadParticipant(actorId, initial.kind);
 
-    if (call.participants.size >= MAX_CALL_PARTICIPANTS) {
-      emitter.toUser(actorId, 'call:full', {
-        callId: call.callId,
-        conversationId: call.conversationId,
-      });
-      return { ok: false, error: 'CALL_FULL' };
-    }
+    return withCallLock(callId, async () => {
+      const call = await readCall(callId);
+      if (!call || call.finalized) {
+        return { ok: false, error: 'CALL_ENDED' } as const;
+      }
 
-    const participant = await loadParticipant(actorId, call.kind);
-    if (call.finalized) return { ok: false, error: 'CALL_ENDED' };
-    if (call.participants.size >= MAX_CALL_PARTICIPANTS) {
-      emitter.toUser(actorId, 'call:full', {
-        callId: call.callId,
-        conversationId: call.conversationId,
-      });
-      return { ok: false, error: 'CALL_FULL' };
-    }
+      const existing = call.participants[actorId];
+      if (existing) {
+        return { ok: true, call: toDTO(call), participant: existing, newlyJoined: false } as const;
+      }
 
-    call.participants.set(actorId, participant);
-    call.invitedIds.delete(actorId);
-    call.ringingTargets.delete(actorId);
-    trackUser(actorId, call.callId);
-    onCallResolved?.(call.callId, [actorId]);
-    emitter.toUser(actorId, 'call:dismiss', {
-      callId: call.callId,
-      conversationId: call.conversationId,
-      reason: 'answered',
-    });
-
-    if (call.participants.size >= 2 && !call.everConnected) {
-      call.everConnected = true;
-      call.connectedAt = new Date();
-      clearRingTimer(call);
-    }
-
-    const dto = toDTO(call);
-    for (const peerId of call.participants.keys()) {
-      if (peerId !== actorId) {
-        emitter.toUser(peerId, 'call:participant-joined', {
+      const participantCount = Object.keys(call.participants).length;
+      if (participantCount >= MAX_CALL_PARTICIPANTS) {
+        emitter.toUser(actorId, 'call:full', {
           callId: call.callId,
           conversationId: call.conversationId,
-          participant,
-          participants: dto.participants,
         });
+        return { ok: false, error: 'CALL_FULL' } as const;
       }
-    }
 
-    return { ok: true, call: dto, participant, newlyJoined: true };
+      call.participants[actorId] = participant;
+      call.invitedIds = call.invitedIds.filter((id) => id !== actorId);
+      delete call.ringingTargets[actorId];
+
+      const nextCount = Object.keys(call.participants).length;
+      if (nextCount >= 2 && !call.everConnected) {
+        call.everConnected = true;
+        call.connectedAt = new Date().toISOString();
+        await clearRingTimeout(call.callId);
+      }
+
+      await saveCall(call);
+      await trackUser(actorId, call.callId);
+      await removePendingInvite(actorId, call.callId);
+
+      onCallResolved?.(call.callId, [actorId]);
+      emitter.toUser(actorId, 'call:dismiss', {
+        callId: call.callId,
+        conversationId: call.conversationId,
+        reason: 'answered',
+      });
+
+      const dto = toDTO(call);
+      for (const peerId of Object.keys(call.participants)) {
+        if (peerId !== actorId) {
+          emitter.toUser(peerId, 'call:participant-joined', {
+            callId: call.callId,
+            conversationId: call.conversationId,
+            participant,
+            participants: dto.participants,
+          });
+        }
+      }
+
+      return { ok: true, call: dto, participant, newlyJoined: true } as const;
+    });
   }
 
   async function reject(actorId: string, callId: string): Promise<void> {
-    const call = callsById.get(callId);
-    if (!call || call.finalized) return;
-    if (!call.invitedIds.has(actorId)) return;
+    await withCallLock(callId, async () => {
+      const call = await readCall(callId);
+      if (!call || call.finalized) return;
+      if (!call.invitedIds.includes(actorId)) return;
 
-    call.invitedIds.delete(actorId);
-    call.ringingTargets.delete(actorId);
-    onCallResolved?.(call.callId, [actorId]);
-    emitter.toUser(actorId, 'call:dismiss', {
-      callId: call.callId,
-      conversationId: call.conversationId,
-      reason: 'declined',
+      call.invitedIds = call.invitedIds.filter((id) => id !== actorId);
+      delete call.ringingTargets[actorId];
+      await removePendingInvite(actorId, call.callId);
+
+      onCallResolved?.(call.callId, [actorId]);
+      emitter.toUser(actorId, 'call:dismiss', {
+        callId: call.callId,
+        conversationId: call.conversationId,
+        reason: 'declined',
+      });
+
+      if (!call.everConnected && call.invitedIds.length === 0) {
+        await finalizeCall(call, 'declined', [call.initiatorId, actorId]);
+      } else {
+        await saveCall(call);
+      }
     });
-    if (!call.everConnected && call.invitedIds.size === 0) {
-      await finalizeCall(call, 'declined', [call.initiatorId, actorId]);
-    }
   }
 
   async function leave(actorId: string, callId: string): Promise<void> {
-    const call = callsById.get(callId);
-    if (!call || call.finalized) return;
+    await withCallLock(callId, async () => {
+      const call = await readCall(callId);
+      if (!call || call.finalized) return;
+      if (!call.participants[actorId]) return;
 
-    if (!call.participants.has(actorId)) return;
-    const allIds = Array.from(call.participants.keys());
-    call.participants.delete(actorId);
-    untrackUser(actorId, call.callId);
+      const allIds = Object.keys(call.participants);
+      delete call.participants[actorId];
+      await untrackUser(actorId, call.callId);
 
-    for (const peerId of call.participants.keys()) {
-      emitter.toUser(peerId, 'call:participant-left', {
-        callId: call.callId,
-        conversationId: call.conversationId,
-        userId: actorId,
-      });
-    }
+      const remainingIds = Object.keys(call.participants);
+      for (const peerId of remainingIds) {
+        emitter.toUser(peerId, 'call:participant-left', {
+          callId: call.callId,
+          conversationId: call.conversationId,
+          userId: actorId,
+        });
+      }
 
-    if (call.participants.size === 0 || (call.everConnected && call.participants.size <= 1)) {
-      const reason = call.everConnected
-        ? 'ended'
-        : actorId === call.initiatorId
-          ? 'canceled'
-          : 'missed';
-      await finalizeCall(call, reason, allIds);
-    }
+      if (remainingIds.length === 0 || (call.everConnected && remainingIds.length <= 1)) {
+        const reason = call.everConnected
+          ? 'ended'
+          : actorId === call.initiatorId
+            ? 'canceled'
+            : 'missed';
+        await finalizeCall(call, reason, allIds);
+      } else {
+        await saveCall(call);
+      }
+    });
   }
 
   async function leaveByConversation(conversationId: string, userId: string): Promise<void> {
-    const callId = callIdByConv.get(conversationId);
+    const callId = await getConvCallId(conversationId);
     if (!callId) return;
     await leave(userId, callId);
   }
 
   async function handleUserDisconnect(userId: string): Promise<void> {
-    const set = callIdsByUser.get(userId);
-    if (!set || set.size === 0) return;
+    const activeIds = await getUserCallIds(userId);
+    if (activeIds.length === 0) return;
+
+    const disconnectToken = crypto.randomUUID();
+    if (redis) {
+      await redis.set(
+        `${REDIS_CALL_DISCONNECT_PREFIX}${userId}`,
+        disconnectToken,
+        'EX',
+        DISCONNECT_KEY_TTL_SECONDS,
+      );
+    }
+
     if (disconnectTimers.has(userId)) return;
-    // Give mobile devices 15s to recover from Wi-Fi/5G handoffs or brief backgrounding before dropping the call.
+    // Give mobile devices 15s to recover from Wi-Fi/5G handoffs or reconnect to another replica before dropping.
     const timer = setTimeout(() => {
       disconnectTimers.delete(userId);
-      const current = callIdsByUser.get(userId);
-      if (!current || current.size === 0) return;
-      for (const callId of Array.from(current)) {
-        void leave(userId, callId);
-      }
-    }, 15_000);
+      void (async () => {
+        if (redis) {
+          const currentToken = await redis.get(`${REDIS_CALL_DISCONNECT_PREFIX}${userId}`);
+          if (!currentToken) {
+            // Reconnected on this or another replica during the grace window.
+            return;
+          }
+          if (presence) {
+            const online = await presence.isOnline([userId]).catch(() => ({} as Record<string, boolean>));
+            if (online[userId]) {
+              await redis.del(`${REDIS_CALL_DISCONNECT_PREFIX}${userId}`).catch(() => undefined);
+              return;
+            }
+          }
+          await redis.del(`${REDIS_CALL_DISCONNECT_PREFIX}${userId}`).catch(() => undefined);
+        }
+        const current = await getUserCallIds(userId);
+        for (const callId of current) {
+          await leave(userId, callId);
+        }
+      })();
+    }, DISCONNECT_GRACE_MS);
     timer.unref?.();
     disconnectTimers.set(userId, timer);
   }
 
-  function handleUserReconnect(userId: string): void {
+  async function handleUserReconnect(userId: string): Promise<void> {
     const timer = disconnectTimers.get(userId);
     if (timer) {
       clearTimeout(timer);
       disconnectTimers.delete(userId);
     }
+    if (redis) {
+      await redis.del(`${REDIS_CALL_DISCONNECT_PREFIX}${userId}`).catch(() => undefined);
+    }
   }
 
-  function assertParticipant(
+  async function assertParticipant(
     callId: string,
     userId: string,
     peerUserId?: string,
-  ): InternalCall | null {
-    const call = callsById.get(callId);
-    if (!call || call.finalized) return null;
-    if (!call.participants.has(userId)) return null;
-    if (peerUserId && !call.participants.has(peerUserId)) return null;
-    return call;
+  ): Promise<boolean> {
+    const call = await readCall(callId);
+    if (!call || call.finalized) return false;
+    if (!call.participants[userId]) return false;
+    if (peerUserId && !call.participants[peerUserId]) return false;
+    return true;
   }
 
-  function updateMediaState(
+  async function updateMediaState(
     userId: string,
     callId: string,
     mediaState: CallMediaStateDTO,
-  ): { call: ActiveCallDTO; recipients: string[] } | null {
-    const call = assertParticipant(callId, userId);
-    if (!call) return null;
-    const participant = call.participants.get(userId);
-    if (!participant) return null;
-    participant.mediaState = mediaState;
-    const recipients = Array.from(call.participants.keys()).filter((id) => id !== userId);
-    return { call: toDTO(call), recipients };
+  ): Promise<{ call: ActiveCallDTO; recipients: string[] } | null> {
+    return withCallLock(callId, async () => {
+      const call = await readCall(callId);
+      if (!call || call.finalized) return null;
+      const participant = call.participants[userId];
+      if (!participant) return null;
+      participant.mediaState = mediaState;
+      await saveCall(call);
+      const recipients = Object.keys(call.participants).filter((id) => id !== userId);
+      return { call: toDTO(call), recipients };
+    });
   }
 
-  function getCallRecipients(callId: string, excludeUserId: string): string[] {
-    const call = callsById.get(callId);
-    if (!call || call.finalized || !call.participants.has(excludeUserId)) return [];
-    return Array.from(call.participants.keys()).filter((id) => id !== excludeUserId);
+  async function getCallRecipients(callId: string, excludeUserId: string): Promise<string[]> {
+    const call = await readCall(callId);
+    if (!call || call.finalized || !call.participants[excludeUserId]) return [];
+    return Object.keys(call.participants).filter((id) => id !== excludeUserId);
   }
 
   function stopAllTimers(): void {
-    for (const call of callsById.values()) {
-      clearRingTimer(call);
+    if (ringSweepTimer) {
+      clearInterval(ringSweepTimer);
+      ringSweepTimer = null;
     }
+    for (const timer of memRingTimers.values()) {
+      clearTimeout(timer);
+    }
+    memRingTimers.clear();
     for (const timer of disconnectTimers.values()) {
       clearTimeout(timer);
     }
@@ -637,6 +950,7 @@ export function createCallService({
     assertParticipant,
     updateMediaState,
     getCallRecipients,
+    sweepExpiredRings,
     stopAllTimers,
   };
 }

@@ -150,6 +150,7 @@ export function createApp(deps: AppDeps): express.Express {
   const callService =
     deps.callService ??
     createCallService({
+      redis: deps.redis,
       emitter,
       messageService,
       storage,

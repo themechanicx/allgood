@@ -60,7 +60,7 @@ describe('WebRTC calls, allgood? Rooms, and Web Push routes', () => {
     };
     const messageService = createMessageService({ emitter });
     const conversationService = createConversationService({ messageService, emitter, presence });
-    const callService = createCallService({ emitter, messageService, presence });
+    const callService = createCallService({ redis, emitter, messageService, presence });
 
     const app = createApp({
       redis,
@@ -82,8 +82,8 @@ describe('WebRTC calls, allgood? Rooms, and Web Push routes', () => {
       presence,
       conversationService,
       webOrigin: 'http://localhost:3000',
-      onUserConnected: (uid) => {
-        for (const call of callService.getPendingIncomingForUser(uid)) {
+      onUserConnected: async (uid) => {
+        for (const call of await callService.getPendingIncomingForUser(uid)) {
           emitter.toUser(uid, 'call:incoming', call);
         }
       },
