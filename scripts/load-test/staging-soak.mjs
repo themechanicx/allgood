@@ -665,6 +665,9 @@ async function main() {
       sockets.push(p.sockA, p.sockB);
     }
     wsConnectMs.sort((a, b) => a - b);
+    // Allow both replicas to finish async post-connect `socket.join(conv:*)` room subscription
+    // (on sub-ms co-located Linux RTT, `connect` can resolve before Conversation.find + join completes).
+    await new Promise((r) => setTimeout(r, 400));
 
     const fanoutLatencies = [];
     let duplicateMessages = 0;

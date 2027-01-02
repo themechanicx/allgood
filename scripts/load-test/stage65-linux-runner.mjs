@@ -470,6 +470,7 @@ async function main() {
     const sockA = await connectSocket('http://127.0.0.1:4211', regA.json.accessToken, '198.51.100.11');
     const sockB = await connectSocket('http://127.0.0.1:4212', regB.json.accessToken, '198.51.100.12');
     sockets.push(sockA, sockB);
+    await new Promise((r) => setTimeout(r, 400));
 
     const inv = await new Promise((resolve) => {
       sockA.emit('call:invite', { conversationId: convId, kind: 'audio' }, resolve);
@@ -493,7 +494,7 @@ async function main() {
     // Reconnect Alice through proxy (lands on B or C) within grace window
     const sockAReconn = await connectSocket(proxy.url, regA.json.accessToken, '198.51.100.11');
     sockets.push(sockAReconn);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 400));
 
     const activeAfter = await apiJson(proxy.url, `/api/calls/active/${convId}`, {
       token: regB.json.accessToken,
