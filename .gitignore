@@ -6,6 +6,8 @@ next-env.d.ts
 *.tsbuildinfo
 .env
 .env.local
+.env.staging
+.env.*.local
 coverage/
 playwright-report/
 test-results/
