@@ -2,10 +2,25 @@
 # NOTE: Production `render.yaml` remains on `plan: free` untouched until you explicitly approve
 # any billing or production infrastructure upgrade.
 #
+# Blueprint discovery note: Render auto-discovery reads `render.yaml` only, so this file
+# (`render.staging.yaml`) must be applied manually via Render Dashboard ("New Web Service"
+# linked to branch `staging/stage6-5`) without modifying production `render.yaml`.
+#
+# Infrastructure & connection sizing:
+# - Use a dedicated, physically isolated staging MongoDB Atlas cluster in `us-west-2`
+#   (separate Atlas project from production `relay-cluster`) and Oregon Render Key Value
+#   internal URL (`rediss://` / internal VPC Redis URL).
+# - MongoDB pool (`apps/server/src/db.ts`): maxPoolSize=30 per replica
+#   (60 steady-state across 2 replicas; 120 peak during a rolling deploy).
+# - Redis clients: 4 persistent connections per replica (main, Socket.IO pub/sub, Push SSE sub)
+#   (8 steady-state across 2 replicas; 16 peak during a rolling deploy).
+#
 # Use this blueprint ONLY with dedicated non-production STAGING MongoDB Atlas and STAGING Redis.
 services:
   - type: web
     name: allgood-server-staging
+    branch: staging/stage6-5
+    autoDeploy: false
     runtime: node
     plan: standard # 2 GB RAM, 1 CPU per instance; supports multi-instance horizontal scaling
     numInstances: 2
