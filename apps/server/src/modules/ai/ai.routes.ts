@@ -64,6 +64,28 @@ function wrapUntrustedUserText(text: string): string {
   return `<user_text>\n${sanitized}\n</user_text>`;
 }
 
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function parseGoogleGtxResponse(json: unknown): string {
+  if (!Array.isArray(json) || !Array.isArray(json[0])) return '';
+  const parts: string[] = [];
+  for (const seg of json[0] as unknown[]) {
+    if (Array.isArray(seg) && typeof seg[0] === 'string' && seg[0].trim()) {
+      parts.push(seg[0]);
+    }
+  }
+  return parts.join('').trim();
+}
+
+function parseGoogleClients5Response(json: unknown): string {
+  if (!Array.isArray(json) || json.length === 0) return '';
+  const first = json[0];
+  if (typeof first === 'string') return first.trim();
+  if (Array.isArray(first) && typeof first[0] === 'string') return first[0].trim();
+  return '';
+}
+
 export function createAiRouter({
   requireAuth,
   redis,
@@ -75,6 +97,8 @@ export function createAiRouter({
   const translateLimit = rateLimit(redis, 'translate', 120, 60, { scope: 'userOrIp' });
   const aiGenLimit = rateLimit(redis, 'ai:gen', 30, 60, { scope: 'userOrIp' });
   const geminiBreaker = new CircuitBreaker('gemini', { failureThreshold: 5, cooldownMs: 30_000 });
+  const googleGtxBreaker = new CircuitBreaker('google-gtx', { failureThreshold: 5, cooldownMs: 30_000 });
+  const googleC5Breaker = new CircuitBreaker('google-c5', { failureThreshold: 5, cooldownMs: 30_000 });
   const myMemoryBreaker = new CircuitBreaker('mymemory', { failureThreshold: 5, cooldownMs: 30_000 });
 
   async function consumeBudget(
@@ -172,7 +196,7 @@ export function createAiRouter({
       res.status(200).json({
         enabled: hasGemini,
         translateReady: true,
-        provider: hasGemini ? 'gemini' : hasLibre ? 'libretranslate' : 'mymemory',
+        provider: hasGemini ? 'gemini' : hasLibre ? 'libretranslate' : 'google-gtx',
         dailyBudgetChars,
         usedChars,
       });
@@ -207,19 +231,20 @@ export function createAiRouter({
         targetLang?: string;
       };
       const target = normalizeLangCode(targetLang, 'en');
-      const source =
-        !sourceLang || sourceLang.trim().toLowerCase() === 'auto'
-          ? detectScriptLang(text)
-          : normalizeLangCode(sourceLang, detectScriptLang(text));
-
-      if (source === target) {
+      const isAutoSource = !sourceLang || sourceLang.trim().toLowerCase() === 'auto';
+      const scriptLang = detectScriptLang(text);
+      const source = isAutoSource ? scriptLang : normalizeLangCode(sourceLang, scriptLang);
+      // Only short-circuit when source was explicitly given and script doesn't contradict target.
+      const scriptContradictsTarget = scriptLang !== 'en' && scriptLang !== target;
+      if (!isAutoSource && source === target && !scriptContradictsTarget) {
         res.status(200).json({ result: text, provider: 'noop', cached: false });
         return;
       }
+      const googleSource = isAutoSource || scriptContradictsTarget ? 'auto' : source;
 
       const hash = crypto
         .createHash('sha256')
-        .update(`${source}|${target}|${text}`)
+        .update(`${googleSource}|${target}|${text}`)
         .digest('hex')
         .slice(0, 32);
       const cacheKey = `tr:${hash}`;
@@ -283,11 +308,67 @@ export function createAiRouter({
         }
       }
 
-      // 3) Zero-key public MyMemory fallback so Live Dub works out-of-the-box.
+      // 3) Zero-key Google Translate gtx endpoint (supports auto-detect & Hinglish, works from cloud IPs).
       if (!translated) {
         try {
+          const candidate = await googleGtxBreaker.exec(async () => {
+            const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(googleSource)}&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text.slice(0, 1500))}`;
+            const resp = await fetchFn(url, {
+              headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
+              signal: AbortSignal.timeout(5000),
+            });
+            if (!resp.ok) {
+              throw new Error(`gtx_http_${resp.status}`);
+            }
+            const json: unknown = await resp.json();
+            const parsed = parseGoogleGtxResponse(json);
+            if (!parsed) {
+              throw new Error('gtx_empty');
+            }
+            return parsed;
+          });
+          if (candidate) {
+            translated = candidate;
+            provider = 'google-gtx';
+          }
+        } catch {
+          translated = '';
+        }
+      }
+
+      // 4) Zero-key Google clients5 fallback endpoint.
+      if (!translated) {
+        try {
+          const candidate = await googleC5Breaker.exec(async () => {
+            const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(googleSource)}&tl=${encodeURIComponent(target)}&q=${encodeURIComponent(text.slice(0, 1500))}`;
+            const resp = await fetchFn(url, {
+              headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
+              signal: AbortSignal.timeout(5000),
+            });
+            if (!resp.ok) {
+              throw new Error(`clients5_http_${resp.status}`);
+            }
+            const json: unknown = await resp.json();
+            const parsed = parseGoogleClients5Response(json);
+            if (!parsed) {
+              throw new Error('clients5_empty');
+            }
+            return parsed;
+          });
+          if (candidate) {
+            translated = candidate;
+            provider = 'google-c5';
+          }
+        } catch {
+          translated = '';
+        }
+      }
+
+      // 5) Zero-key public MyMemory fallback (with de= contact param for 10x quota + clean MT filter).
+      if (!translated && source !== target) {
+        try {
           const candidate = await myMemoryBreaker.exec(async () => {
-            const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(`${source}|${target}`)}&mt=1`;
+            const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(`${source}|${target}`)}&mt=1&de=support@allgoodchat.app`;
             const resp = await fetchFn(url, { signal: AbortSignal.timeout(5000) });
             if (!resp.ok) {
               throw new Error(`mymemory_http_${resp.status}`);

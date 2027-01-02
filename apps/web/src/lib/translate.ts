@@ -13,6 +13,55 @@ interface TranslatorGlobal {
   create(opts: { sourceLanguage: string; targetLanguage: string }): Promise<TranslatorInstance>;
 }
 
+async function translateDirectFromClient(
+  text: string,
+  source: string,
+  target: string,
+): Promise<{ result: string; provider: string } | null> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
+
+  // 1) Direct CORS-enabled Google Translate gtx from user's own IP (never blocked by shared Render NAT).
+  try {
+    const sl = source || 'auto';
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text.slice(0, 1500))}`;
+    const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (resp.ok) {
+      const json: unknown = await resp.json();
+      if (Array.isArray(json) && Array.isArray(json[0])) {
+        const out = (json[0] as unknown[])
+          .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+          .join('')
+          .trim();
+        if (out) return { result: out, provider: 'client-gtx' };
+      }
+    }
+  } catch {
+    // Try secondary CORS-enabled fallback below.
+  }
+
+  // 2) Direct MyMemory from user's own IP when explicit source differs from target.
+  if (source !== 'auto' && source !== target) {
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(`${source}|${target}`)}&mt=1&de=support@allgoodchat.app`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (resp.ok) {
+        const json = (await resp.json()) as {
+          responseData?: { translatedText?: string };
+          responseStatus?: number;
+        };
+        const out = json.responseData?.translatedText?.trim() ?? '';
+        if (out && json.responseStatus !== 403 && json.responseStatus !== 429) {
+          return { result: out, provider: 'client-mymemory' };
+        }
+      }
+    } catch {
+      // Fall through to unavailable fallback.
+    }
+  }
+
+  return null;
+}
+
 export async function translateText(
   text: string,
   targetLang: string,
@@ -49,6 +98,7 @@ export async function translateText(
     }
   }
 
+  let consentBlocked = false;
   try {
     const res = await apiFetch<{ result: string; provider?: string; unavailable?: boolean }>(
       '/api/ai/translate',
@@ -60,15 +110,35 @@ export async function translateText(
     const out = res.result?.trim() || trimmed;
     if (!res.unavailable && out) {
       CLIENT_TRANSLATE_CACHE.set(key, out);
+      return {
+        result: out,
+        provider: res.provider ?? 'server',
+        unavailable: false,
+      };
     }
-    return {
-      result: out,
-      provider: res.provider ?? 'server',
-      unavailable: res.unavailable,
-    };
-  } catch {
-    return { result: trimmed, provider: 'fallback', unavailable: true };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: unknown }).status ?? 0)
+        : 0;
+    if (code === 'CONSENT_WITHDRAWN' || status === 401 || status === 403) {
+      consentBlocked = true;
+    }
   }
+
+  if (!consentBlocked) {
+    const direct = await translateDirectFromClient(trimmed, source, target);
+    if (direct?.result) {
+      CLIENT_TRANSLATE_CACHE.set(key, direct.result);
+      return { result: direct.result, provider: direct.provider, unavailable: false };
+    }
+  }
+
+  return { result: trimmed, provider: 'fallback', unavailable: true };
 }
 
 let pendingSpeakTimer: ReturnType<typeof setTimeout> | null = null;

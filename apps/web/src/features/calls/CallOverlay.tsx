@@ -591,65 +591,71 @@ export function CallOverlay() {
     };
   }, [activeCall?.connectedAt, liveDubActive, speakLang]);
 
-  // Translate captions automatically + run Family Scam Shield analysis on remote final captions.
+  // Translate all final captions automatically + run Family Scam Shield analysis on remote final captions.
   useEffect(() => {
     if (!activeCall || captions.length === 0) return;
-    const latest = captions[captions.length - 1];
-    if (!latest) return;
-    const isMine = latest.fromUserId === me?.id;
-
-    if (!isMine && scamShieldEnabled && latest.isFinal) {
-      const check = analyzeScamText(latest.text);
-      if (check.level === 'danger') {
-        setScamAlert(check);
-        setScamAlertExcerpt(latest.text.slice(0, 180));
-        if (!guardianSent && me?.guardianUserId && check.category) {
-          setGuardianSent(true);
-          void apiFetch('/api/safety/scam-alert', {
-            method: 'POST',
-            body: JSON.stringify({
-              source: 'call',
-              category: check.category,
-              score: check.score,
-              signals: check.signals,
-              excerpt: latest.text.slice(0, 180),
-              suspectUserId: latest.fromUserId,
-              conversationId: activeCall.conversationId,
-              callId: activeCall.callId,
-            }),
-          }).catch(() => undefined);
-        }
-      }
-    }
-
-    if (!latest.isFinal || translatedIdsRef.current.has(latest.id)) return;
-    const shouldTranslateSelf = isMine && liveDubActive && speakLang !== targetLang;
-    const shouldTranslateRemote = !isMine && (liveDubActive || latest.lang !== targetLang);
-    if (!shouldTranslateSelf && !shouldTranslateRemote) return;
-
-    translatedIdsRef.current.add(latest.id);
     const tgtMeta = LIVE_DUB_LANGUAGES.find((l) => l.code === targetLang);
-    const srcLang = isMine ? speakLang : latest.lang;
-    void translateText(latest.text, targetLang, srcLang).then((res) => {
-      if (res.result) {
-        updateCaptionTranslation(latest.id, res.result, targetLang);
-        if (
-          !isMine &&
-          liveDubActive &&
-          dubAudioEnabled &&
-          !res.unavailable &&
-          res.result !== latest.text
-        ) {
-          speakTranslated(res.result, tgtMeta?.bcp47 ?? 'en-US');
+
+    for (const item of captions) {
+      const isMine = item.fromUserId === me?.id;
+
+      if (!isMine && scamShieldEnabled && item.isFinal) {
+        const check = analyzeScamText(item.text);
+        if (check.level === 'danger') {
+          setScamAlert(check);
+          setScamAlertExcerpt(item.text.slice(0, 180));
+          if (!guardianSent && me?.guardianUserId && check.category) {
+            setGuardianSent(true);
+            void apiFetch('/api/safety/scam-alert', {
+              method: 'POST',
+              body: JSON.stringify({
+                source: 'call',
+                category: check.category,
+                score: check.score,
+                signals: check.signals,
+                excerpt: item.text.slice(0, 180),
+                suspectUserId: item.fromUserId,
+                conversationId: activeCall.conversationId,
+                callId: activeCall.callId,
+              }),
+            }).catch(() => undefined);
+          }
         }
       }
-    });
+
+      const dedupeKey = `${item.id}:${targetLang}`;
+      if (!item.isFinal || translatedIdsRef.current.has(dedupeKey)) continue;
+      const shouldTranslateSelf = isMine && (liveDubActive || liveDubOpen) && speakLang !== targetLang;
+      const shouldTranslateRemote = !isMine && (liveDubActive || liveDubOpen || item.lang !== targetLang);
+      if (!shouldTranslateSelf && !shouldTranslateRemote) continue;
+
+      translatedIdsRef.current.add(dedupeKey);
+      // Use auto-detect so Romanized/Hinglish speech and mismatched Speak dropdowns always translate.
+      void translateText(item.text, targetLang, 'auto').then((res) => {
+        if (res.unavailable) {
+          setDubError('Translation temporarily unreachable — retrying on next caption');
+          return;
+        }
+        if (res.result) {
+          updateCaptionTranslation(item.id, res.result, targetLang);
+          if (
+            !isMine &&
+            liveDubActive &&
+            dubAudioEnabled &&
+            res.result !== item.text
+          ) {
+            speakTranslated(res.result, tgtMeta?.bcp47 ?? 'en-US');
+          }
+        }
+      });
+    }
   }, [
     activeCall,
     captions,
     dubAudioEnabled,
     guardianSent,
     liveDubActive,
+    liveDubOpen,
     me?.guardianUserId,
     me?.id,
     scamShieldEnabled,
@@ -1417,6 +1423,7 @@ export function CallOverlay() {
                     e.preventDefault();
                     const text = dubDraft.trim();
                     if (!text) return;
+                    primeSpeechSynthesis();
                     callManager.sendCollab('caption', {
                       id: `cap-m-${Date.now()}`,
                       text,

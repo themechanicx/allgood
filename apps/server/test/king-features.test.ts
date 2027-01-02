@@ -152,13 +152,22 @@ describe('King Feature Trio: Zero-Leak Vault, allgood? Live Dub, Family Scam Shi
   });
 
   it('translates via zero-key backend with Redis caching, same-language noop, and graceful fallback', async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        responseStatus: 200,
-        responseData: { translatedText: 'Hello brother, meet tomorrow' },
-      }),
-    })) as unknown as typeof fetch;
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes('translate.googleapis.com')) {
+        return {
+          ok: true,
+          json: async () => [[['Hello brother, meet tomorrow', 'नमस्ते भाई कल मिलते हैं']], null, 'hi'],
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          responseStatus: 200,
+          responseData: { translatedText: 'Hello brother, meet tomorrow' },
+        }),
+      };
+    }) as unknown as typeof fetch;
 
     const { app } = makeApp({ fetchFn: fetchMock });
     const alice = await register(app, 'alice-dub@king.test', 'Alice');
@@ -197,8 +206,8 @@ describe('King Feature Trio: Zero-Leak Vault, allgood? Live Dub, Family Scam Shi
     expect(tr2.body.cached).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Upstream failure returns graceful fallback instead of crashing call
-    (fetchMock as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('network down'));
+    // Upstream failure across all providers returns graceful fallback instead of crashing call
+    (fetchMock as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('network down'));
     const trFail = await request(app)
       .post('/api/ai/translate')
       .set('Authorization', `Bearer ${alice.token}`)
